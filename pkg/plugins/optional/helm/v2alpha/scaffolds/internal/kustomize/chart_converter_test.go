@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/extractor"
 )
 
@@ -49,6 +50,11 @@ const (
 	testNamespaceTestProjectSystem    = "test-project-system"
 	testManagedByKustomize            = "kustomize"
 	testWebhookCertsVolume            = "webhook-certs"
+
+	controlPlaneSelector = labelControlPlaneKey + ": " + labelControlPlaneValue
+	// teamLabelKey and teamLabelValue are a label that config/ adds.
+	teamLabelKey   = "crew.testproject.org/team"
+	teamLabelValue = "deck"
 )
 
 func extractDeploymentConfig(deployment *unstructured.Unstructured) map[string]any {
@@ -187,7 +193,221 @@ var _ = Describe("ChartConverter", func() {
 		})
 	})
 
-	Context("ExtractDeploymentConfig", func() {
+	Context("the selector of the manager pods", func() {
+		var templatedName string
+		BeforeEach(func() { templatedName = common.NameLabelLine(testProjectName) })
+
+		setSelector := func(matchLabels, podLabels map[string]any) {
+			Expect(unstructured.SetNestedMap(resources.Deployment.Object, matchLabels,
+				"spec", "selector", "matchLabels")).To(Succeed())
+			Expect(unstructured.SetNestedMap(resources.Deployment.Object, podLabels,
+				"spec", "template", "metadata", "labels")).To(Succeed())
+		}
+
+		const valuesLine = "  values:"
+
+		requirement := func(key, operator string, values ...any) map[string]any {
+			expression := map[string]any{"key": key, "operator": operator}
+			if len(values) > 0 {
+				expression["values"] = values
+			}
+			return expression
+		}
+		setExpressions := func(requirements ...any) {
+			Expect(unstructured.SetNestedSlice(resources.Deployment.Object, requirements,
+				"spec", "selector", "matchExpressions")).To(Succeed())
+		}
+
+		It("keeps the scaffolded selector of control-plane and the name label", func() {
+			setSelector(
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName},
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName},
+			)
+
+			Expect(converter.ManagerPodSelector()).To(Equal([]string{templatedName, controlPlaneSelector}))
+		})
+
+		It("adds the name label of the pods when the Deployment selects by control-plane alone", func() {
+			setSelector(
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue},
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName},
+			)
+
+			Expect(converter.ManagerPodSelector()).To(Equal([]string{templatedName, controlPlaneSelector}))
+		})
+
+		It("adds the control-plane label of the pods when the Deployment selects by the name label alone", func() {
+			setSelector(
+				map[string]any{testLabelAppKubernetesIOName: testProjectName},
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName},
+			)
+
+			Expect(converter.ManagerPodSelector()).To(Equal([]string{templatedName, controlPlaneSelector}))
+		})
+
+		It("gives only the name label when the pods have no control-plane label", func() {
+			setSelector(
+				map[string]any{testLabelAppKubernetesIOName: testProjectName},
+				map[string]any{testLabelAppKubernetesIOName: testProjectName},
+			)
+
+			Expect(converter.ManagerPodSelector()).To(Equal([]string{templatedName}))
+		})
+
+		It("keeps the name label literal when the namePrefix is not the project name", func() {
+			converter = NewChartConverter(
+				resources, "fleet", testProjectName, testNamespaceTestSystem, "dist", make(map[string]string),
+			)
+			setSelector(
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue},
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName},
+			)
+
+			Expect(converter.ManagerPodSelector()).To(Equal([]string{
+				"app.kubernetes.io/name: test-project", controlPlaneSelector,
+			}))
+		})
+
+		It("gives only the labels of the Deployment selector when the pods have no name label", func() {
+			setSelector(
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue},
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue},
+			)
+
+			Expect(converter.ManagerPodSelector()).To(Equal([]string{controlPlaneSelector}))
+		})
+
+		It("keeps a label kustomize adds to the selector with includeSelectors", func() {
+			setSelector(
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, teamLabelKey: teamLabelValue},
+				map[string]any{
+					labelControlPlaneKey: labelControlPlaneValue, teamLabelKey: teamLabelValue,
+					testLabelAppKubernetesIOName: testProjectName,
+				},
+			)
+
+			Expect(converter.ManagerPodSelector()).To(Equal([]string{
+				templatedName, controlPlaneSelector, teamLabelKey + ": " + teamLabelValue,
+			}))
+		})
+
+		It("returns the matchExpressions of the Deployment selector next to its matchLabels", func() {
+			setSelector(
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue},
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName},
+			)
+			setExpressions(requirement("tier", "NotIn", "canary"),
+				requirement(testLabelAppKubernetesIOName, "In", testProjectName))
+
+			matchLabels, matchExpressions := converter.ManagerPodSelector()
+			Expect(matchLabels).To(Equal([]string{templatedName, controlPlaneSelector}))
+			Expect(matchExpressions).To(Equal([]string{
+				"- key: tier", "  operator: NotIn", valuesLine, "  - canary",
+				"- key: " + testLabelAppKubernetesIOName, "  operator: In", valuesLine,
+				`  - {{ include "` + testProjectName + `.name" . | quote }}`,
+			}))
+		})
+
+		It("adds the name and control-plane labels of the pods when the selector has only matchExpressions", func() {
+			setExpressions(requirement(labelControlPlaneKey, "In", labelControlPlaneValue))
+			unstructured.RemoveNestedField(resources.Deployment.Object, "spec", "selector", "matchLabels")
+			Expect(unstructured.SetNestedMap(resources.Deployment.Object,
+				map[string]any{labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName},
+				"spec", "template", "metadata", "labels")).To(Succeed())
+
+			matchLabels, matchExpressions := converter.ManagerPodSelector()
+			Expect(matchLabels).To(Equal([]string{templatedName, controlPlaneSelector}))
+			Expect(matchExpressions).To(Equal([]string{
+				"- key: " + labelControlPlaneKey, "  operator: In", valuesLine, "  - " + labelControlPlaneValue,
+			}))
+		})
+
+		It("returns only the matchExpressions when the selector has no matchLabels and the pods no name label", func() {
+			setExpressions(requirement("tier", "Exists"))
+			unstructured.RemoveNestedField(resources.Deployment.Object, "spec", "selector", "matchLabels")
+			Expect(unstructured.SetNestedMap(resources.Deployment.Object, map[string]any{"tier": "backend"},
+				"spec", "template", "metadata", "labels")).To(Succeed())
+
+			matchLabels, matchExpressions := converter.ManagerPodSelector()
+			Expect(matchLabels).To(BeEmpty())
+			Expect(matchExpressions).To(Equal([]string{"- key: tier", "  operator: Exists"}))
+		})
+
+		It("returns nothing when the Deployment has no selector", func() {
+			Expect(unstructured.SetNestedMap(resources.Deployment.Object,
+				map[string]any{testLabelAppKubernetesIOName: testProjectName},
+				"spec", "template", "metadata", "labels")).To(Succeed())
+
+			Expect(converter.ManagerPodSelector()).To(BeNil())
+		})
+
+		It("returns nil when there is no manager Deployment", func() {
+			resources.Deployment = nil
+
+			Expect(converter.ManagerPodSelector()).To(BeNil())
+		})
+	})
+
+	Context("the selector of the metrics Service", func() {
+		metricsService := func(labels map[string]string) *unstructured.Unstructured {
+			service := &unstructured.Unstructured{}
+			service.SetAPIVersion("v1")
+			service.SetKind("Service")
+			service.SetName("test-project-controller-manager-metrics-service")
+			service.SetLabels(labels)
+			return service
+		}
+
+		It("selects by the name and control-plane labels only", func() {
+			service := metricsService(map[string]string{
+				labelControlPlaneKey:              labelControlPlaneValue,
+				testLabelAppKubernetesIOName:      testProjectName,
+				testLabelAppKubernetesIOManagedBy: testManagedByKustomize,
+				teamLabelKey:                      teamLabelValue,
+			})
+
+			Expect(converter.metricsServiceSelector(service)).To(Equal([]string{
+				common.NameLabelLine(testProjectName),
+				controlPlaneSelector,
+			}))
+		})
+
+		// One of those labels alone can also be on the webhook Service or another project's Service.
+		DescribeTable("selects by every label of a Service without the name or the control-plane label",
+			func(labels map[string]string, want []string) {
+				Expect(converter.metricsServiceSelector(metricsService(labels))).To(Equal(want))
+			},
+			Entry("control-plane and a label of the project",
+				map[string]string{labelControlPlaneKey: labelControlPlaneValue, teamLabelKey: teamLabelValue},
+				[]string{controlPlaneSelector, teamLabelKey + ": " + teamLabelValue}),
+			Entry("only a label of the project",
+				map[string]string{teamLabelKey: teamLabelValue}, []string{teamLabelKey + ": " + teamLabelValue}),
+			Entry("only the control-plane label",
+				map[string]string{labelControlPlaneKey: labelControlPlaneValue}, []string{controlPlaneSelector}),
+			Entry("the name label and a label of the project",
+				map[string]string{testLabelAppKubernetesIOName: testProjectName, teamLabelKey: teamLabelValue},
+				[]string{common.NameLabelLine(testProjectName), teamLabelKey + ": " + teamLabelValue}),
+		)
+
+		It("returns nil when the Service has no labels", func() {
+			Expect(converter.metricsServiceSelector(metricsService(nil))).To(BeNil())
+		})
+
+		It("keeps the name label literal when the namePrefix is not the project name", func() {
+			converter = NewChartConverter(
+				resources, "fleet", testProjectName, testNamespaceTestSystem, "dist", make(map[string]string),
+			)
+			service := metricsService(map[string]string{
+				labelControlPlaneKey: labelControlPlaneValue, testLabelAppKubernetesIOName: testProjectName,
+			})
+
+			Expect(converter.metricsServiceSelector(service)).To(Equal([]string{
+				"app.kubernetes.io/name: test-project", controlPlaneSelector,
+			}))
+		})
+	})
+
+	Context("extracting the config of the manager Deployment", func() {
 		It("should extract deployment configuration correctly", func() {
 			// Set up deployment with environment variables
 			containers := []any{
@@ -673,8 +893,7 @@ var _ = Describe("ChartConverter", func() {
 
 			// Verify Helm templates are applied
 			Expect(contentStr).To(ContainSubstring("{{ .Release.Namespace }}"))
-			Expect(contentStr).To(ContainSubstring("app.kubernetes.io/name:"))
-			Expect(contentStr).To(ContainSubstring("app.kubernetes.io/managed-by:"))
+			Expect(contentStr).To(ContainSubstring(`{{- include "` + testProjectName + `.mergedLabels" (dict "context" $`))
 		})
 
 		It("should place custom Service in extras directory", func() {
@@ -844,12 +1063,7 @@ var _ = Describe("ChartConverter", func() {
 			Expect(err).NotTo(HaveOccurred())
 			contentStr := string(content)
 
-			// Verify all standard Helm labels are present
-			Expect(contentStr).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(contentStr).To(ContainSubstring("app.kubernetes.io/instance: {{ .Release.Name }}"))
-			Expect(contentStr).To(ContainSubstring("app.kubernetes.io/managed-by: {{ .Release.Service }}"))
-			Expect(contentStr).To(ContainSubstring(
-				`helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}`))
+			Expect(contentStr).To(ContainSubstring(`{{- include "` + testProjectName + `.mergedLabels" (dict "context" $`))
 		})
 
 		It("should not place webhook or metrics services in extras", func() {
@@ -898,4 +1112,68 @@ var _ = Describe("ChartConverter", func() {
 			Expect(exists).To(BeTrue())
 		})
 	})
+})
+
+var _ = Describe("findMetricsService", func() {
+	services := func(names ...string) []*unstructured.Unstructured {
+		list := make([]*unstructured.Unstructured, 0, len(names))
+		for _, name := range names {
+			service := &unstructured.Unstructured{}
+			service.SetKind("Service")
+			service.SetName(name)
+			list = append(list, service)
+		}
+		return list
+	}
+	const (
+		managerService = "test-project-controller-manager-metrics-service"
+		webhookService = "test-project-webhook-service"
+	)
+
+	DescribeTable("finds the metrics Service of the manager",
+		func(names []string, want string) {
+			found := findMetricsService(services(names...), managerService, nil)
+			if want == "" {
+				Expect(found).To(BeNil())
+				return
+			}
+			Expect(found).NotTo(BeNil())
+			Expect(found.GetName()).To(Equal(want))
+		},
+		Entry("the Service named after the manager, also when another metrics Service is listed first",
+			[]string{webhookService, "test-project-aux-metrics-service", managerService},
+			managerService),
+		Entry("the first Service named *-metrics-service when no Service is named after the manager",
+			[]string{webhookService, "fleet-metrics-service", "sailor-metrics-service"},
+			"fleet-metrics-service"),
+		Entry("no Service when none is a metrics Service",
+			[]string{webhookService, "test-project-metrics"}, ""),
+		Entry("no Service when there are no Services", nil, ""),
+	)
+
+	DescribeTable("finds a renamed metrics Service of the manager by the pods it selects",
+		func(managerSelector map[string]any, want string) {
+			const role = "role"
+			manager := &unstructured.Unstructured{Object: map[string]any{}}
+			Expect(unstructured.SetNestedMap(manager.Object,
+				map[string]any{role: "manager", "tier": "backend"},
+				"spec", "template", "metadata", "labels")).To(Succeed())
+			list := services("sample-aux-metrics-service", "sample-operator-metrics-service")
+			Expect(unstructured.SetNestedMap(list[0].Object, map[string]any{role: "aux"},
+				"spec", "selector")).To(Succeed())
+			if managerSelector != nil {
+				Expect(unstructured.SetNestedMap(list[1].Object, managerSelector, "spec", "selector")).To(Succeed())
+			}
+
+			found := findMetricsService(list, managerService, manager)
+			Expect(found).NotTo(BeNil())
+			Expect(found.GetName()).To(Equal(want))
+		},
+		Entry("the Service whose selector the manager pods carry",
+			map[string]any{"role": "manager"}, "sample-operator-metrics-service"),
+		Entry("the first Service named *-metrics-service when no Service selects the manager pods",
+			map[string]any{"role": "sailor"}, "sample-aux-metrics-service"),
+		Entry("the first Service named *-metrics-service when the other one has no selector",
+			nil, "sample-aux-metrics-service"),
+	)
 })

@@ -154,7 +154,7 @@ crd:
   keep: true
 
   ## Custom CRD annotations
-  ## Note: helm.sh/resource-policy is controlled by keep
+  ## Note: a value for helm.sh/resource-policy replaces the one that keep sets
   ##
   # annotations: {}
 

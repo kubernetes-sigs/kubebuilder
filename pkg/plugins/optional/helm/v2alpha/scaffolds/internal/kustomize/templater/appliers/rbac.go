@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
 // This file contains RBAC and ServiceAccount name/enable transformations:
@@ -115,8 +117,8 @@ func templateServiceAccountSubject(lines []string, detectedPrefix, chartName str
 		(namespace != "" && namespace != `""` && namespace != "null" && namespace != "{{ .Release.Namespace }}") {
 		return
 	}
-	if name == controllerManagerName || name == detectedPrefix+"-"+controllerManagerName ||
-		name == ResourceNameTemplate(chartName, controllerManagerName) {
+	if name == common.ControlPlaneManager || name == detectedPrefix+"-"+common.ControlPlaneManager ||
+		name == ResourceNameTemplate(chartName, common.ControlPlaneManager) {
 		colon := strings.IndexByte(lines[nameLine], ':')
 		lines[nameLine] = lines[nameLine][:colon+1] + ` {{ include "` + chartName + `.serviceAccountName" . }}`
 	}
@@ -126,9 +128,9 @@ func templateServiceAccountSubject(lines []string, detectedPrefix, chartName str
 // A label or selector with the same key is left unchanged.
 func TemplateServiceAccountNameInDeployment(detectedPrefix, chartName, yamlContent string) string {
 	managerNames := []string{
-		ResourceNameTemplate(chartName, controllerManagerName),
-		detectedPrefix + "-" + controllerManagerName,
-		controllerManagerName,
+		ResourceNameTemplate(chartName, common.ControlPlaneManager),
+		detectedPrefix + "-" + common.ControlPlaneManager,
+		common.ControlPlaneManager,
 	}
 
 	lines := strings.Split(yamlContent, "\n")
@@ -178,7 +180,6 @@ func podSpecFieldIndex(lines []string, field string) int {
 
 // TemplateServiceAccount applies all ServiceAccount-specific transformations.
 func TemplateServiceAccount(detectedPrefix, chartName, yamlContent string) string {
-	yamlContent = AddServiceAccountLabelsAndAnnotations(yamlContent)
 	yamlContent = TemplateServiceAccountName(detectedPrefix, chartName, yamlContent)
 	yamlContent = WrapServiceAccountWithEnabledConditional(yamlContent)
 	return yamlContent

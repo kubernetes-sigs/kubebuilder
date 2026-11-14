@@ -22,6 +22,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	sigsyaml "sigs.k8s.io/yaml"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
 const (
@@ -393,7 +395,7 @@ var _ = Describe("FindManagerContainerRange", func() {
 			specKey: map[string]any{
 				"template": map[string]any{
 					metadataKey: map[string]any{
-						"annotations": map[string]any{
+						annotationsField: map[string]any{
 							"kubectl.kubernetes.io/default-container": managerVal,
 						},
 					},
@@ -403,7 +405,7 @@ var _ = Describe("FindManagerContainerRange", func() {
 								nameKey:  "sidecar",
 								imageKey: "sidecar:v1",
 								"env": []any{
-									map[string]any{nameKey: "SIDECAR_MODE", "value": "active"},
+									map[string]any{nameKey: "SIDECAR_MODE", envValueKey: "active"},
 								},
 								"resources": map[string]any{
 									"limits": map[string]any{cpuKey: "100m", memoryKey: "64Mi"},
@@ -414,7 +416,7 @@ var _ = Describe("FindManagerContainerRange", func() {
 								imageKey: "controller:latest",
 								"args":   []any{"--leader-elect", "--health-probe-bind-address=:8081"},
 								"env": []any{
-									map[string]any{nameKey: "MANAGER_ENV", "value": "production"},
+									map[string]any{nameKey: "MANAGER_ENV", envValueKey: "production"},
 								},
 								"resources": map[string]any{
 									"limits":   map[string]any{cpuKey: "500m", memoryKey: "128Mi"},
@@ -455,7 +457,7 @@ var _ = Describe("FindManagerContainerRange", func() {
 			specKey: map[string]any{
 				"template": map[string]any{
 					metadataKey: map[string]any{
-						"annotations": map[string]any{
+						annotationsField: map[string]any{
 							"kubectl.kubernetes.io/default-container": managerVal,
 						},
 					},
@@ -555,5 +557,171 @@ spec:
 		rangeContent := strings.Join(lines[start:end+1], "\n")
 		Expect(rangeContent).To(ContainSubstring("name: manager"))
 		Expect(rangeContent).To(ContainSubstring(".Values.manager.env"))
+	})
+})
+
+// withPodLabel adds a label line to the pod template of deployment.
+func withPodLabel(deployment, label string) string {
+	const lastPodLabel = "        control-plane: controller-manager\n"
+	Expect(strings.Count(deployment, lastPodLabel)).To(Equal(1))
+	return strings.Replace(deployment, lastPodLabel, lastPodLabel+label, 1)
+}
+
+// defaultContainerDeployment returns a Deployment with a container "sidecar" before "manager" and the
+// given Deployment and pod template annotations. An empty string leaves out that block.
+func defaultContainerDeployment(deploymentAnnotations, podAnnotations string) string {
+	content := `apiVersion: apps/v1
+kind: Deployment
+metadata:
+`
+	if deploymentAnnotations != "" {
+		content += "  annotations:\n" + deploymentAnnotations
+	}
+	content += `  name: controller-manager
+spec:
+  template:
+    metadata:
+`
+	if podAnnotations != "" {
+		content += "      annotations:\n" + podAnnotations
+	}
+	return content + `      labels:
+        control-plane: controller-manager
+    spec:
+      containers:
+      - args:
+        - --sidecar-mode
+        image: sidecar:v1
+        name: sidecar
+      - args:
+        - --leader-elect
+        image: controller:latest
+        name: manager
+`
+}
+
+var _ = Describe("GetDefaultContainerName", func() {
+	defaultContainer := func(indent, name string) string {
+		return indent + common.DefaultContainerAnnotation + ": " + name + "\n"
+	}
+	const (
+		deploymentIndent = "    "
+		podIndent        = "        "
+	)
+	// A volume claim template that names the sidecar container, which kubectl does not read.
+	const volumeClaimTemplateNamingOther = `      volumes:
+      - ephemeral:
+          volumeClaimTemplate:
+            metadata:
+              annotations:
+                kubectl.kubernetes.io/default-container: sidecar
+        name: sailor-claim
+`
+	const deploymentWithoutPodMetadata = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller-manager
+spec:
+  template:
+    spec:
+      containers:
+      - image: sidecar:v1
+        name: sidecar
+      - image: controller:latest
+        name: manager
+`
+	// A multi-line annotation of the Deployment whose text has the keys of a pod template.
+	const noteLikePodTemplate = `    crew.testproject.org/note: |
+      template:
+        metadata:
+          annotations:
+            kubectl.kubernetes.io/default-container: sidecar
+`
+
+	DescribeTable("returns the container the pod template annotation names, or the Deployment one when the pods have none",
+		func(content, want string) {
+			Expect(GetDefaultContainerName(content)).To(Equal(want))
+
+			start, end := FindManagerContainerRange(content)
+			Expect(start).To(BeNumerically(">=", 0))
+			lines := strings.Split(content, "\n")
+			Expect(strings.Join(lines[start:end+1], "\n")).To(ContainSubstring("name: " + want))
+			Expect(lines[start-1]).NotTo(ContainSubstring("name: " + want))
+		},
+		Entry("an annotation only on the pod template, naming manager",
+			defaultContainerDeployment("", defaultContainer(podIndent, managerVal)), managerVal),
+		Entry("an annotation only in a volume claim template: the container named manager",
+			defaultContainerDeployment("", "")+volumeClaimTemplateNamingOther, managerVal),
+		Entry("an annotation only on the pod template, naming the sidecar container",
+			defaultContainerDeployment("", defaultContainer(podIndent, otherValue)), otherValue),
+		Entry("the same annotation on the Deployment and the pod template",
+			defaultContainerDeployment(defaultContainer(deploymentIndent, managerVal),
+				defaultContainer(podIndent, managerVal)), managerVal),
+		Entry("different annotations on the Deployment and the pod template: the pod template one",
+			defaultContainerDeployment(defaultContainer(deploymentIndent, otherValue),
+				defaultContainer(podIndent, managerVal)), managerVal),
+		Entry("an annotation in the text of a multi-line Deployment annotation: the pod template one",
+			defaultContainerDeployment(deploymentIndent+"crew.testproject.org/note: |\n"+
+				defaultContainer(deploymentIndent+"  ", otherValue),
+				defaultContainer(podIndent, managerVal)), managerVal),
+		Entry("an annotation only in the text of a multi-line pod annotation: the container named manager",
+			defaultContainerDeployment("", podIndent+"crew.testproject.org/note: |\n"+
+				defaultContainer(podIndent+"  ", otherValue)), managerVal),
+		Entry("an annotation only on the Deployment: the container it names",
+			defaultContainerDeployment(defaultContainer(deploymentIndent, otherValue), ""), otherValue),
+		Entry("an empty quoted pod annotation: the container the Deployment annotation names",
+			defaultContainerDeployment(defaultContainer(deploymentIndent, otherValue),
+				defaultContainer(podIndent, `""`)), otherValue),
+		Entry("a quoted pod annotation: the container it names, without the quotes",
+			defaultContainerDeployment("", defaultContainer(podIndent, `"`+otherValue+`"`)), otherValue),
+		Entry("no default-container annotation: the container named manager",
+			defaultContainerDeployment("", ""), managerVal),
+		Entry("an annotation in a volume claim template, pods without metadata: the container named manager",
+			deploymentWithoutPodMetadata+volumeClaimTemplateNamingOther, managerVal),
+		Entry("the key as a pod label, with another pod annotation: the container named manager",
+			withPodLabel(defaultContainerDeployment("", podIndent+"crew.testproject.org/shift: night\n"),
+				defaultContainer(podIndent, otherValue)), managerVal),
+		Entry("a Deployment annotation whose text looks like a pod template: the pod template annotation",
+			defaultContainerDeployment(noteLikePodTemplate, defaultContainer(podIndent, managerVal)), managerVal),
+		Entry("the key as a pod label, with no pod annotations: the container named manager",
+			withPodLabel(defaultContainerDeployment("", ""), defaultContainer(podIndent, otherValue)), managerVal),
+		Entry("the key as a pod label with another value than the pod annotation: the pod annotation",
+			withPodLabel(defaultContainerDeployment("", defaultContainer(podIndent, managerVal)),
+				defaultContainer(podIndent, otherValue)), managerVal),
+		Entry("the key as a pod label, with a pod annotation naming the sidecar container: that container",
+			withPodLabel(defaultContainerDeployment("", defaultContainer(podIndent, otherValue)),
+				defaultContainer(podIndent, managerVal)), otherValue),
+	)
+
+	It("reads the first annotation in content with no pod template", func() {
+		content := "metadata:\n  annotations:\n" + defaultContainer("    ", otherValue) +
+			"spec:\n  containers:\n  - name: " + otherValue + "\n"
+
+		Expect(GetDefaultContainerName(content)).To(Equal(otherValue))
+	})
+
+	// A project can name its container another way and set the annotation only on the Deployment.
+	It("templates the container that the Deployment annotation names", func() {
+		content := defaultContainerDeployment(defaultContainer(deploymentIndent, otherValue), "")
+
+		templated := TemplateDeploymentFields("test-project", "test-project", content)
+		start, end := FindManagerContainerRange(templated)
+		Expect(start).To(BeNumerically(">=", 0), "got:\n%s", templated)
+		container := strings.Join(strings.Split(templated, "\n")[start:end+1], "\n")
+		Expect(container).To(ContainSubstring(".Values.manager.image.repository"))
+		Expect(container).NotTo(ContainSubstring("sidecar:v1"))
+		Expect(templated).To(ContainSubstring("        image: controller:latest\n"))
+
+		By("the values can replace the annotation, which the chart renders after the container")
+		metadata := deploymentMetadataSlice(templateManagerMetadata(testChartName, templated))
+		for value, want := range map[string]string{"": otherValue, "replaced": "replaced"} {
+			values := map[string]any{}
+			if value != "" {
+				values[managerVal] = map[string]any{annotationsField: map[string]any{common.DefaultContainerAnnotation: value}}
+			}
+			rendered, err := renderTemplate(metadata, values)
+			Expect(err).NotTo(HaveOccurred(), "template:\n%s", metadata)
+			Expect(annotationsOf(decodeResource(rendered))).To(HaveKeyWithValue(common.DefaultContainerAnnotation, want))
+		}
 	})
 })

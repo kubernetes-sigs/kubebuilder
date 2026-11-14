@@ -187,14 +187,8 @@ data:
 				"ConfigMap name should be preserved as-is when it doesn't match project prefix")
 
 			// Verify standard Helm labels
-			Expect(configMapContent).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`),
-				"ConfigMap should have app.kubernetes.io/name label")
-			Expect(configMapContent).To(ContainSubstring("app.kubernetes.io/instance: {{ .Release.Name }}"),
-				"ConfigMap should have app.kubernetes.io/instance label")
-			Expect(configMapContent).To(ContainSubstring("app.kubernetes.io/managed-by: {{ .Release.Service }}"),
-				"ConfigMap should have app.kubernetes.io/managed-by label")
-			Expect(configMapContent).To(ContainSubstring(`helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}`),
-				"ConfigMap should have helm.sh/chart label")
+			Expect(configMapContent).To(ContainSubstring(`{{- include "test-project.mergedLabels" (dict "context" $`),
+				"ConfigMap should have the Helm labels")
 
 			// Verify data is preserved
 			Expect(configMapContent).To(ContainSubstring("key1: value1"),
@@ -217,10 +211,8 @@ data:
 				"Secret name should be preserved as-is when it doesn't match project prefix")
 
 			// Verify standard Helm labels
-			Expect(secretContent).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`),
-				"Secret should have app.kubernetes.io/name label")
-			Expect(secretContent).To(ContainSubstring("app.kubernetes.io/managed-by: {{ .Release.Service }}"),
-				"Secret should have app.kubernetes.io/managed-by label")
+			Expect(secretContent).To(ContainSubstring(`{{- include "test-project.mergedLabels" (dict "context" $`),
+				"Secret should have the Helm labels")
 
 			// Verify data is preserved
 			Expect(secretContent).To(ContainSubstring("password: c2VjcmV0Cg=="),
@@ -285,7 +277,7 @@ spec:
 			serviceContent := string(content)
 
 			Expect(serviceContent).To(ContainSubstring("namespace: {{ .Release.Namespace }}"))
-			Expect(serviceContent).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`))
+			Expect(serviceContent).To(ContainSubstring(`{{- include "test-project.mergedLabels" (dict "context" $`))
 		})
 
 		It("should not place webhook or metrics services in extras", func() {
@@ -759,7 +751,7 @@ spec:
 				"Role should preserve explicit namespace for cross-namespace permissions")
 
 			// Verify standard Helm labels
-			Expect(roleContentStr).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`),
+			Expect(roleContentStr).To(ContainSubstring(`{{- include "test-project.mergedLabels" (dict "context" $`),
 				"Role should have templated app.kubernetes.io/name label")
 
 			// Verify name is templated
@@ -828,7 +820,8 @@ spec:
 				"RoleBinding metadata namespace should be templated for project namespace")
 
 			// Verify standard Helm labels
-			Expect(projBindingContentStr).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`),
+			Expect(projBindingContentStr).To(ContainSubstring(
+				`{{- include "test-project.mergedLabels" (dict "context" $`),
 				"RoleBinding should have templated labels")
 
 			By("verifying production RoleBinding has proper Helm templating")
@@ -1122,7 +1115,7 @@ spec:
 				"Helm conditional should be present and NOT escaped")
 			Expect(crdStr).To(ContainSubstring("namespace: {{ .Release.Namespace }}"),
 				"Helm namespace template should be present and NOT escaped")
-			Expect(crdStr).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`),
+			Expect(crdStr).To(ContainSubstring(`{{- include "test-project.mergedLabels" (dict "context" $`),
 				"Helm label template should be present and NOT escaped")
 		})
 	})

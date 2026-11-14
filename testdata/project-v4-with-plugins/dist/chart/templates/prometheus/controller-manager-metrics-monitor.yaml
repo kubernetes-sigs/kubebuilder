@@ -2,21 +2,13 @@
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  labels:
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . }}
-    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    control-plane: controller-manager
-    {{- with .Values.prometheus.labels }}
-    {{- with omit . "app.kubernetes.io/managed-by" "app.kubernetes.io/name" "helm.sh/chart" "app.kubernetes.io/instance" "control-plane" }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
-    {{- end }}
-  {{- with .Values.prometheus.annotations }}
+  {{- with include "project-v4-with-plugins.mergedAnnotations" (dict "values" .Values.prometheus.annotations) }}
   annotations:
-    {{- toYaml . | nindent 4 }}
+    {{- . | nindent 4 }}
   {{- end }}
+  {{- $manifestLabels := dict "control-plane" "controller-manager" }}
+  labels:
+    {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $ "manifest" $manifestLabels "values" .Values.prometheus.labels) | nindent 4 }}
   name: {{ include "project-v4-with-plugins.resourceName" (dict "suffix" "controller-manager-metrics-monitor" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
@@ -48,6 +40,6 @@ spec:
     {{- end }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . }}
+      app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . | quote }}
       control-plane: controller-manager
 {{- end }}

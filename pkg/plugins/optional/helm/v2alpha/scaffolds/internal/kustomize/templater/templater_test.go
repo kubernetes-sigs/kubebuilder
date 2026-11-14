@@ -17,6 +17,7 @@ limitations under the License.
 package templater
 
 import (
+	"maps"
 	"regexp"
 	"strings"
 
@@ -62,12 +63,7 @@ var _ = Describe("Templater", func() {
 	var templater *Templater
 
 	BeforeEach(func() {
-		templater = &Templater{
-			detectedPrefix:   testProjectName,
-			chartName:        testProjectName,
-			managerNamespace: testProjectSystemNamespace,
-			roleNamespaces:   nil,
-		}
+		templater = NewTemplater(testProjectName, testProjectName, testProjectSystemNamespace, nil)
 	})
 
 	// No global labels injection is performed by v2-alpha
@@ -96,18 +92,13 @@ spec:
 
 			result := templater.ApplyHelmSubstitutions(content, deploymentResource)
 
-			// Should replace kustomize managed-by with Helm template
-			Expect(result).To(ContainSubstring("app.kubernetes.io/managed-by: {{ .Release.Service }}"))
-			// Should replace app.kubernetes.io/name with chart name template
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).To(ContainSubstring("control-plane: controller-manager"))
+			// The Helm labels replace the kustomize ones, and the labels from config/ stay
+			Expect(renderMetadata(result, nil).Labels).To(Equal(withHelmLabels(map[string]string{
+				controlPlaneKey: managerName,
+			})))
 
 			// Should substitute namespace
 			Expect(result).To(ContainSubstring("namespace: {{ .Release.Namespace }}"))
-
-			// Should NOT add extra Helm metadata injection
-			Expect(result).NotTo(ContainSubstring(`{{- include "chart.labels"`))
-			Expect(result).NotTo(ContainSubstring(`{{- include "chart.annotations"`))
 		})
 
 		It("should handle cert-manager annotations with proper indentation", func() {
@@ -128,10 +119,8 @@ webhooks:
 
 			result := templater.ApplyHelmSubstitutions(content, resource)
 
-			// Should have proper conditional formatting without extra spaces
-			Expect(result).To(ContainSubstring("{{- if .Values.certManager.enabled }}"))
-			Expect(result).To(ContainSubstring("cert-manager.io/inject-ca-from:"))
-			Expect(result).To(ContainSubstring("{{- end }}"))
+			// The annotation renders only when cert-manager is enabled
+			expectInjectCAFromFollowsCertManager(result)
 
 			// Should NOT have extra blank lines or improper indentation
 			Expect(result).NotTo(ContainSubstring("{{- if .Values.certManager.enabled }}\n\n"))
@@ -359,10 +348,6 @@ metadata:
 
 			// Should preserve existing kustomize annotations as-is
 			Expect(result).To(ContainSubstring("cert-manager.io/inject-ca-from"))
-
-			// Should NOT add extra Helm metadata injection
-			Expect(result).NotTo(ContainSubstring(`{{- include "chart.labels"`))
-			Expect(result).NotTo(ContainSubstring(`{{- include "chart.annotations"`))
 		})
 
 		It("should template imagePullSecrets", func() {
@@ -613,25 +598,6 @@ metadata:
 			// Should be wrapped with prometheus and metrics enabled conditional
 			Expect(result).To(ContainSubstring("{{- if and .Values.prometheus.enabled .Values.metrics.enabled }}"))
 			Expect(result).To(ContainSubstring("{{- end }}"))
-		})
-
-		It("should honor .Values.prometheus.labels and .Values.prometheus.annotations for ServiceMonitor", func() {
-			serviceMonitorResource := &unstructured.Unstructured{}
-			serviceMonitorResource.SetAPIVersion("monitoring.coreos.com/v1")
-			serviceMonitorResource.SetKind("ServiceMonitor")
-			serviceMonitorResource.SetName("test-project-controller-manager-metrics-monitor")
-
-			content := `apiVersion: monitoring.coreos.com/v1
-kind: ServiceMonitor
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project
-  name: test-project-controller-manager-metrics-monitor`
-
-			result := templater.ApplyHelmSubstitutions(content, serviceMonitorResource)
-
-			Expect(result).To(ContainSubstring("{{- with .Values.prometheus.labels }}"))
-			Expect(result).To(ContainSubstring("{{- with .Values.prometheus.annotations }}"))
 		})
 
 		It("should add networkPolicy conditional for NetworkPolicy resources", func() {
@@ -1070,7 +1036,7 @@ metadata:
 			Expect(result).To(ContainSubstring("{{- if .Values.webhook.enabled }}"))
 			Expect(result).To(ContainSubstring("{{- end }}"))
 			// Cert-manager annotation should still be conditional on certManager.enabled
-			Expect(result).To(ContainSubstring("{{- if .Values.certManager.enabled }}"))
+			expectInjectCAFromFollowsCertManager(result)
 		})
 
 		DescribeTable("should add crd.enabled conditional and resource-policy annotation for CRDs",
@@ -1089,77 +1055,14 @@ spec:
 
 				result := templater.ApplyHelmSubstitutions(content, crdResource)
 
-				// Should be wrapped with crd.enabled conditional
 				Expect(result).To(ContainSubstring("{{- if .Values.crd.enabled }}"))
-				Expect(result).To(ContainSubstring("{{- end }}"))
-				// Should have resource-policy annotation for helm uninstall protection
-				Expect(result).To(ContainSubstring("{{- if .Values.crd.keep }}"))
-				Expect(result).To(ContainSubstring(`"helm.sh/resource-policy": keep`))
-				// Injected annotations should use 2-space indentation matching sigs.k8s.io/yaml output.
-				// annotations: at 2-space indent, values at 4-space indent.
-				expectedAnnotations := "  annotations:\n" +
-					"    {{- if .Values.crd.keep }}\n" +
-					"    \"helm.sh/resource-policy\": keep\n" +
-					"    {{- end }}"
-				Expect(result).To(ContainSubstring(expectedAnnotations))
-				// Should merge .Values.crd.annotations without duplicating the resource-policy key,
-				// and add a guarded .Values.crd.labels block since the CRD had no labels
-				Expect(result).To(ContainSubstring(expectedAnnotations + "\n" +
-					"    {{- with .Values.crd.annotations }}\n" +
-					`    {{- with omit . "helm.sh/resource-policy" }}`))
-				Expect(result).To(ContainSubstring("  {{- with .Values.crd.labels }}\n" +
-					"  labels:\n" +
-					"    {{- toYaml . | nindent 4 }}\n" +
-					"  {{- end }}\n" +
-					"  name: guestbooks.example.com"))
-				// Null metadata maps are treated as empty, so no second labels or annotations key is added
-				Expect(result).NotTo(ContainSubstring(": null"))
+				expectResourcePolicyFollowsKeep(result)
+				Expect(renderMetadata(result, nil).Labels).To(Equal(withHelmLabels(nil)))
+				Expect(result).NotTo(ContainSubstring(": null"), "an empty map must not render a second key")
 			},
 			Entry("when the CRD has no labels or annotations", ""),
 			Entry("when the CRD has null labels and annotations", "  annotations: null\n  labels: null\n"),
 		)
-
-		It("should add resource-policy annotation to CRDs that already have annotations, replacing their own", func() {
-			crdResource := &unstructured.Unstructured{}
-			crdResource.SetAPIVersion("apiextensions.k8s.io/v1")
-			crdResource.SetKind("CustomResourceDefinition")
-			crdResource.SetName("configs.example.com")
-
-			content := `apiVersion: apiextensions.k8s.io/v1
-kind: CustomResourceDefinition
-metadata:
-  annotations:
-    controller-gen.kubebuilder.io/version: v0.17.0
-    helm.sh/resource-policy: keep
-  name: configs.example.com
-spec:
-  group: example.com`
-
-			result := templater.ApplyHelmSubstitutions(content, crdResource)
-
-			// Should be wrapped with crd.enabled conditional
-			Expect(result).To(ContainSubstring("{{- if .Values.crd.enabled }}"))
-			// Should have resource-policy annotation
-			Expect(result).To(ContainSubstring("{{- if .Values.crd.keep }}"))
-			Expect(result).To(ContainSubstring(`"helm.sh/resource-policy": keep`))
-			// Should preserve existing annotation
-			Expect(result).To(ContainSubstring("controller-gen.kubebuilder.io/version"))
-			// Injected annotation should be at same indent as existing annotations (4 spaces)
-			expectedAnnotations := "  annotations:\n" +
-				"    {{- if .Values.crd.keep }}\n" +
-				"    \"helm.sh/resource-policy\": keep\n" +
-				"    {{- end }}\n" +
-				"    controller-gen.kubebuilder.io/version"
-			Expect(result).To(ContainSubstring(expectedAnnotations))
-			// Should merge .Values.crd.annotations, omitting the keys the CRD already sets
-			Expect(result).To(ContainSubstring("    controller-gen.kubebuilder.io/version: v0.17.0\n" +
-				"    {{- with .Values.crd.annotations }}\n" +
-				`    {{- with omit . "helm.sh/resource-policy" "controller-gen.kubebuilder.io/version" }}`))
-			Expect(result).To(ContainSubstring("  {{- with .Values.crd.labels }}\n  labels:\n"))
-			// The CRD's own resource-policy is replaced by the crd.keep guarded entry, so crd.keep controls it
-			Expect(strings.Count(result, "helm.sh/resource-policy")).To(Equal(2))
-			Expect(result).NotTo(ContainSubstring("    helm.sh/resource-policy: keep"))
-		})
 
 		It("should add resource-policy to the CRD's own metadata, not to a nested schema annotations key", func() {
 			crdResource := &unstructured.Unstructured{}
@@ -1189,16 +1092,7 @@ metadata:
 
 			result := templater.ApplyHelmSubstitutions(content, crdResource)
 
-			// The resource-policy guard goes into a new top-level annotations block, and
-			// .Values.crd.annotations cannot override it
-			Expect(result).To(ContainSubstring("metadata:\n" +
-				"  annotations:\n" +
-				"    {{- if .Values.crd.keep }}\n" +
-				"    \"helm.sh/resource-policy\": keep\n" +
-				"    {{- end }}\n" +
-				"    {{- with .Values.crd.annotations }}\n" +
-				`    {{- with omit . "helm.sh/resource-policy" }}`))
-			Expect(strings.Count(result, "helm.sh/resource-policy")).To(Equal(2))
+			expectResourcePolicyFollowsKeep(result)
 			// The nested schema is left untouched
 			Expect(result).To(ContainSubstring(schema))
 		})
@@ -1385,221 +1279,6 @@ spec:
 		})
 	})
 
-	Context("app.kubernetes.io/name label templating", func() {
-		It("should template app.kubernetes.io/name for Deployment", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project
-    control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for Service", func() {
-			service := &unstructured.Unstructured{}
-			service.SetAPIVersion("v1")
-			service.SetKind("Service")
-			service.SetName("test-project-webhook-service")
-
-			content := `apiVersion: v1
-kind: Service
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, service)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for ServiceAccount", func() {
-			sa := &unstructured.Unstructured{}
-			sa.SetAPIVersion("v1")
-			sa.SetKind("ServiceAccount")
-			sa.SetName("test-project-controller-manager")
-
-			content := `apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, sa)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for ClusterRole", func() {
-			clusterRole := &unstructured.Unstructured{}
-			clusterRole.SetAPIVersion("rbac.authorization.k8s.io/v1")
-			clusterRole.SetKind("ClusterRole")
-			clusterRole.SetName("test-project-manager-role")
-
-			content := `apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, clusterRole)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for Role", func() {
-			role := &unstructured.Unstructured{}
-			role.SetAPIVersion("rbac.authorization.k8s.io/v1")
-			role.SetKind("Role")
-			role.SetName("test-project-leader-election-role")
-
-			content := `apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, role)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for RoleBinding", func() {
-			rb := &unstructured.Unstructured{}
-			rb.SetAPIVersion("rbac.authorization.k8s.io/v1")
-			rb.SetKind("RoleBinding")
-			rb.SetName("test-project-leader-election-rolebinding")
-
-			content := `apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, rb)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for ClusterRoleBinding", func() {
-			crb := &unstructured.Unstructured{}
-			crb.SetAPIVersion("rbac.authorization.k8s.io/v1")
-			crb.SetKind("ClusterRoleBinding")
-			crb.SetName("test-project-manager-rolebinding")
-
-			content := `apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, crb)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for Certificate", func() {
-			cert := &unstructured.Unstructured{}
-			cert.SetAPIVersion("cert-manager.io/v1")
-			cert.SetKind("Certificate")
-			cert.SetName("test-project-serving-cert")
-
-			content := `apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, cert)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template app.kubernetes.io/name for Issuer", func() {
-			issuer := &unstructured.Unstructured{}
-			issuer.SetAPIVersion("cert-manager.io/v1")
-			issuer.SetKind("Issuer")
-			issuer.SetName("test-project-selfsigned-issuer")
-
-			content := `apiVersion: cert-manager.io/v1
-kind: Issuer
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, issuer)
-
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should handle label already templated without breaking", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    app.kubernetes.io/name: {{ include "test-project.name" . }}
-    control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should keep the template as-is
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).ToNot(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
-		It("should template multiple occurrences in same resource", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: test-project
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: test-project`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// All three should be templated
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
-			// Count occurrences - should be 3
-			count := strings.Count(result, "app.kubernetes.io/name: {{ include \"test-project.name\" . }}")
-			Expect(count).To(Equal(3))
-		})
-	})
-
 	Context("existing Go template syntax escaping", func() {
 		It("should escape existing Go template syntax in CRD samples", func() {
 			crdResource := &unstructured.Unstructured{}
@@ -1779,7 +1458,7 @@ data:
 
 			// Helm templates should still be added normally
 			Expect(result).To(ContainSubstring("namespace: {{ .Release.Namespace }}"))
-			Expect(result).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`))
+			Expect(renderMetadata(result, nil).Labels).To(HaveKeyWithValue(nameLabelKey, testProjectName))
 		})
 
 		It("should handle content without any templates", func() {
@@ -1876,7 +1555,7 @@ rules:
 				"explicit namespace should NOT be templated to Release.Namespace")
 
 			// Labels should still be templated
-			Expect(result).To(ContainSubstring(`app.kubernetes.io/name: {{ include "test-project.name" . }}`))
+			Expect(renderMetadata(result, nil).Labels).To(HaveKeyWithValue(nameLabelKey, testProjectName))
 
 			// Name should be templated
 			Expect(result).To(ContainSubstring(`name: {{ include "test-project.resourceName"`))
@@ -1958,8 +1637,7 @@ subjects:
 			result := templater.ApplyHelmSubstitutions(content, roleBindingResource)
 
 			// RoleBinding metadata namespace should be preserved
-			Expect(result).To(ContainSubstring("metadata:\n  name:"))
-			Expect(result).To(ContainSubstring("namespace: infrastructure"),
+			Expect(result).To(ContainSubstring("\n  namespace: infrastructure\n"),
 				"RoleBinding metadata namespace should be preserved")
 
 			// Subject namespace should be templated (references the controller namespace)
@@ -2304,7 +1982,7 @@ stringData:
 			Expect(result).To(ContainSubstring("namespace: {{ .Release.Namespace }}"))
 
 			// Annotation value templated
-			Expect(result).To(ContainSubstring("source: {{ .Release.Namespace }}/config"))
+			Expect(renderMetadata(result, nil).Annotations).To(HaveKeyWithValue("source", "ns/config"))
 
 			// DNS names in data templated
 			Expect(result).To(ContainSubstring("postgresql://db.{{ .Release.Namespace }}.svc:5432"))
@@ -2346,11 +2024,11 @@ spec:
 			// Namespace field templated
 			Expect(result).To(ContainSubstring("namespace: {{ .Release.Namespace }}"))
 
-			// Annotation DNS templated
-			Expect(result).To(ContainSubstring("http://auth.{{ .Release.Namespace }}.svc.cluster.local/verify"))
-
-			// Annotation reference templated
-			Expect(result).To(ContainSubstring("cert-manager.io/issuer: {{ .Release.Namespace }}/letsencrypt"))
+			// Annotation DNS and reference templated
+			annotations := renderMetadata(result, nil).Annotations
+			Expect(annotations).To(HaveKeyWithValue("nginx.ingress.kubernetes.io/auth-url",
+				"http://auth.ns.svc.cluster.local/verify"))
+			Expect(annotations).To(HaveKeyWithValue("cert-manager.io/issuer", "ns/letsencrypt"))
 
 			// No hardcoded namespace
 			Expect(result).NotTo(ContainSubstring("test-project-system/"))
@@ -2430,7 +2108,7 @@ spec:
 			Expect(result).To(ContainSubstring("namespace: {{ .Release.Namespace }}"))
 
 			// Annotation reference templated
-			Expect(result).To(ContainSubstring("{{ .Release.Namespace }}/pvc"))
+			Expect(renderMetadata(result, nil).Annotations).To(ContainElement("ns/pvc"))
 
 			// DNS names templated
 			Expect(result).To(ContainSubstring("postgres.{{ .Release.Namespace }}.svc.cluster.local"))
@@ -3375,7 +3053,7 @@ metadata:
 			Expect(result).To(ContainSubstring(expectedIssuerName))
 			Expect(result).NotTo(ContainSubstring("name: ln-selfsigned-issuer"))
 			// Label uses test-project.name
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
+			Expect(renderMetadata(result, nil).Labels).To(HaveKeyWithValue(nameLabelKey, testProjectName))
 			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: ln"))
 		})
 
@@ -3917,207 +3595,15 @@ spec:
 
 			result := templater.ApplyHelmSubstitutions(content, deployment)
 
-			// Should add manager.labels to Deployment (with automatic filtering of existing keys)
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.labels }}"),
-				ContainSubstring("{{- if .Values.manager.labels }}"),
-			))
-
-			// Should add manager.pod.labels to Pod template (with automatic filtering)
-			Expect(result).To(ContainSubstring("{{- with .Values.manager.pod }}"))
-			Expect(result).To(ContainSubstring("{{- with .labels }}"))
-
-			// Should add manager.annotations to Deployment
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-			// Verify annotations are properly nested under metadata: (not top-level)
+			for _, valuesMap := range []string{
+				".Values.manager.labels", ".Values.manager.annotations",
+				"{{- $managerPodValues := .Values.manager.pod | default dict }}",
+				"$managerPodValues.labels", "$managerPodValues.annotations",
+			} {
+				Expect(result).To(ContainSubstring(valuesMap))
+			}
 			Expect(regexp.MustCompile(`(?m)^metadata:\n(?:^[ ]{2}.*\n)*^[ ]{2}annotations:\n`).MatchString(result)).To(BeTrue(),
 				"manager.annotations should be nested under Deployment metadata")
-			Expect(regexp.MustCompile(`(?ms)^annotations:\n.*?^spec:`).MatchString(result)).To(BeFalse(),
-				"annotations should not be emitted as a top-level block before spec")
-
-			// Should add manager.pod.annotations to Pod template (with automatic filtering)
-			Expect(result).To(ContainSubstring("{{- with .annotations }}"))
-
-			// Each field should appear exactly once (check for either pattern: with/without omit)
-			labelsCount := strings.Count(result, ".Values.manager.labels")
-			Expect(labelsCount).To(BeNumerically(">=", 1), "Should have labels block in Deployment")
-
-			podLabelsCount := strings.Count(result, ".labels")
-			Expect(podLabelsCount).To(BeNumerically(">=", 1), "Should have pod.labels block in Pod template")
-
-			annotationsCount := strings.Count(result, ".Values.manager.annotations")
-			Expect(annotationsCount).To(BeNumerically(">=", 1), "Should have annotations block in Deployment")
-
-			podAnnotationsCount := strings.Count(result, ".annotations")
-			Expect(podAnnotationsCount).To(BeNumerically(">=", 1), "Should have pod.annotations block in Pod template")
-		})
-
-		It("should not add custom labels/annotations to non-manager Deployment", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("other-deployment")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    app: other
-  name: other-deployment
-spec:
-  template:
-    metadata:
-      labels:
-        app: other`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should not add any manager custom labels/annotations
-			Expect(result).NotTo(ContainSubstring("{{- if .Values.manager.labels }}"))
-			Expect(result).NotTo(ContainSubstring("{{- if .Values.manager.annotations }}"))
-			Expect(result).NotTo(ContainSubstring("{{- with .Values.manager.pod }}"))
-			Expect(result).NotTo(ContainSubstring("{{- with .labels }}"))
-			Expect(result).NotTo(ContainSubstring("{{- with .annotations }}"))
-		})
-
-		It("should not duplicate labels/annotations blocks when applied twice", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    control-plane: controller-manager
-  name: test-project-controller-manager
-spec:
-  template:
-    metadata:
-      annotations:
-        kubectl.kubernetes.io/default-container: manager
-      labels:
-        control-plane: controller-manager`
-
-			// Apply templating twice
-			result1 := templater.ApplyHelmSubstitutions(content, deployment)
-			result2 := templater.ApplyHelmSubstitutions(result1, deployment)
-
-			// Each field should appear exactly once (idempotency check)
-			// Count manager.labels references (either with if or with omit)
-			labelsCount := strings.Count(result2, ".Values.manager.labels")
-			Expect(labelsCount).To(BeNumerically("<=", 2), "Should not duplicate labels blocks excessively")
-
-			// Count .labels references in pod context
-			podLabelsPattern := regexp.MustCompile(`{{- with (?:omit )?\.labels`)
-			podLabelsMatches := podLabelsPattern.FindAllString(result2, -1)
-			Expect(len(podLabelsMatches)).To(BeNumerically("<=", 2), "Should not duplicate pod.labels blocks excessively")
-
-			// Count manager.annotations references
-			annotationsCount := strings.Count(result2, ".Values.manager.annotations")
-			Expect(annotationsCount).To(BeNumerically("<=", 2), "Should not duplicate annotations blocks excessively")
-
-			// Count .annotations references in pod context
-			podAnnotationsPattern := regexp.MustCompile(`{{- with (?:omit )?\.annotations`)
-			podAnnotationsMatches := podAnnotationsPattern.FindAllString(result2, -1)
-			Expect(len(podAnnotationsMatches)).To(BeNumerically("<=", 2),
-				"Should not duplicate pod.annotations blocks excessively")
-		})
-
-		It("should add pod annotations even when pod template has no annotations field", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Pod template with labels but NO annotations field
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    control-plane: controller-manager
-  name: test-project-controller-manager
-spec:
-  template:
-    metadata:
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should create annotations section before labels
-			Expect(result).To(ContainSubstring("annotations:"))
-			Expect(result).To(ContainSubstring("{{- with .Values.manager.pod }}"))
-			Expect(result).To(ContainSubstring("{{- with .annotations }}"))
-
-			// Verify annotations come before labels in pod template
-			// Find the pod annotations block (either pattern)
-			annotationsPattern := regexp.MustCompile(`{{- with (?:omit )?\.annotations`)
-			labelsPattern := regexp.MustCompile(`{{- with (?:omit )?\.labels`)
-			annotationsMatch := annotationsPattern.FindStringIndex(result)
-			labelsMatch := labelsPattern.FindStringIndex(result)
-			if annotationsMatch != nil && labelsMatch != nil {
-				Expect(annotationsMatch[0]).To(BeNumerically("<", labelsMatch[0]), "Annotations should come before labels")
-			}
-		})
-
-		It("should inject custom annotations into existing Deployment metadata annotations", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Deployment with existing annotations in metadata (e.g., from commonAnnotations)
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  annotations:
-    existing-annotation: from-kustomize
-    another-annotation: value
-  labels:
-    control-plane: controller-manager
-  name: test-project-controller-manager
-spec:
-  template:
-    metadata:
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should inject custom annotations into existing annotations block (with filtering)
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-			// Verify annotations are properly nested under metadata:
-			Expect(regexp.MustCompile(`(?m)^metadata:\n(?:^[ ]{2}.*\n)*^[ ]{2}annotations:\n`).MatchString(result)).To(BeTrue(),
-				"manager.annotations should be nested under Deployment metadata")
-			Expect(regexp.MustCompile(`(?ms)^annotations:\n.*?^spec:`).MatchString(result)).To(BeFalse(),
-				"annotations should not be emitted as a top-level block before spec")
-
-			// Should NOT create duplicate annotations: key
-			annotationsCount := strings.Count(result, "annotations:")
-			Expect(annotationsCount).To(Equal(2),
-				"Should have exactly 2 annotations blocks (1 for Deployment, 1 for Pod template)")
-
-			// Existing annotations should still be present
-			Expect(result).To(ContainSubstring("existing-annotation: from-kustomize"))
-			Expect(result).To(ContainSubstring("another-annotation: value"))
-
-			// Verify injection order: custom annotations should come after existing ones
-			// Find the manager annotations block (either pattern)
-			annotationsPattern := regexp.MustCompile(`{{- (?:with|if) \.Values\.manager\.annotations`)
-			annotationsMatch := annotationsPattern.FindStringIndex(result)
-			existingAnnotationIdx := strings.Index(result, "existing-annotation: from-kustomize")
-			if annotationsMatch != nil {
-				Expect(annotationsMatch[0]).To(BeNumerically(">", existingAnnotationIdx),
-					"Custom annotations should be injected after existing annotations")
-			}
 		})
 
 		It("should convert empty map annotations: {} to block style for injection", func() {
@@ -4147,328 +3633,11 @@ spec:
 			// Empty map should be converted to block style (not preserved as {})
 			Expect(result).NotTo(ContainSubstring("annotations: {}"))
 
-			// Should inject custom annotations template
-			Expect(result).To(Or(
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-			))
-
-			// Should have block-style annotations: key (not flow-style)
-			Expect(regexp.MustCompile(`(?m)^  annotations:\n`).MatchString(result)).To(BeTrue(),
-				"Empty map annotations should be converted to block style")
-		})
-
-		It("should handle inline annotations with values in Deployment metadata", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Deployment with inline annotations containing a value
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  annotations: {existing: value}
-  labels:
-    control-plane: controller-manager
-  name: test-project-controller-manager
-spec:
-  template:
-    metadata:
-      annotations: {kubectl.kubernetes.io/default-container: manager}
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should inject custom annotations (with automatic filtering)
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-			// Verify annotations are properly nested under metadata:
-			Expect(regexp.MustCompile(`(?m)^metadata:\n(?:^[ ]{2}.*\n)*^[ ]{2}annotations:\n`).MatchString(result)).To(BeTrue(),
-				"manager.annotations should be nested under Deployment metadata")
-			Expect(regexp.MustCompile(`(?ms)^annotations:\n.*?^spec:`).MatchString(result)).To(BeFalse(),
-				"annotations should not be emitted as a top-level block before spec")
-
-			// Should inject pod annotations (with automatic filtering)
-			Expect(result).To(ContainSubstring("{{- with .Values.manager.pod }}"))
-			Expect(result).To(ContainSubstring("{{- with .annotations }}"))
-
-			// Should NOT create duplicate annotations: key
-			annotationsCount := strings.Count(result, "annotations:")
-			Expect(annotationsCount).To(Equal(2),
-				"Should have exactly 2 annotations blocks (1 for Deployment, 1 for Pod template)")
-		})
-
-		It("should convert flow-style annotations to block-style before injecting templates", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Deployment with flow-style annotations (inline format)
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  annotations: {existing: value, another: test}
-  labels:
-    control-plane: controller-manager
-  name: test-project-controller-manager
-spec:
-  template:
-    metadata:
-      annotations: {kubectl.kubernetes.io/default-container: manager, other: value}
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Flow-style should be converted to block-style
-			Expect(result).NotTo(ContainSubstring("annotations: {"))
-
-			// Should have block-style annotations with existing entries preserved
-			Expect(result).To(ContainSubstring("existing: value"))
-			Expect(result).To(ContainSubstring("another: test"))
-
-			// Should inject custom annotations template blocks (with automatic filtering)
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-
-			// Verify the structure is valid (annotations: key followed by indented content)
-			lines := strings.Split(result, "\n")
-			foundDeploymentAnnotations := false
-			for i, line := range lines {
-				if strings.TrimSpace(line) == "annotations:" && !foundDeploymentAnnotations {
-					foundDeploymentAnnotations = true
-					// Next lines should be indented (existing values or templates)
-					if i+1 < len(lines) {
-						nextLine := lines[i+1]
-						Expect(nextLine).To(MatchRegexp(`^\s{2,}`), // At least 2 spaces of indentation
-							"Content after annotations: should be indented")
-					}
-				}
-			}
-			Expect(foundDeploymentAnnotations).To(BeTrue(), "Should have Deployment annotations block")
-		})
-
-		It("should convert flow-style annotations without space to block-style", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Test YAML variant without space: annotations:{...} (also valid YAML)
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  annotations:{existing: value, another: test}
-  labels:
-    control-plane: controller-manager
-  name: test-project-controller-manager
-spec:
-  template:
-    metadata:
-      annotations:{kubectl.kubernetes.io/default-container: manager}
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Flow-style should be converted to block-style (both with and without space)
-			Expect(result).NotTo(ContainSubstring("annotations: {"))
-			Expect(result).NotTo(ContainSubstring("annotations:{"))
-
-			// Should have block-style annotations with existing entries preserved
-			Expect(result).To(ContainSubstring("existing: value"))
-			Expect(result).To(ContainSubstring("another: test"))
-
-			// Should inject custom annotations template blocks
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-		})
-
-		It("should handle annotations as last field before spec in Deployment metadata", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Deployment with annotations as LAST field in metadata (before spec)
-			// This tests the edge case where there's no subsequent field to trigger injection
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    control-plane: controller-manager
-  annotations:
-    existing-annotation: value1
-    another-annotation: value2
-spec:
-  replicas: 1
-  template:
-    metadata:
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should inject custom annotations after existing ones (with filtering)
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-			// Verify annotations are properly nested under metadata:
-			Expect(regexp.MustCompile(`(?m)^metadata:\n(?:^[ ]{2}.*\n)*^[ ]{2}annotations:\n`).MatchString(result)).To(BeTrue(),
-				"manager.annotations should be nested under Deployment metadata")
-			Expect(regexp.MustCompile(`(?ms)^annotations:\n.*?^spec:`).MatchString(result)).To(BeFalse(),
-				"annotations should not be emitted as a top-level block before spec")
-			Expect(result).To(ContainSubstring("existing-annotation: value1"))
-			Expect(result).To(ContainSubstring("another-annotation: value2"))
-
-			// Verify injection order: custom annotations should come after existing ones
-			// Find the manager annotations block (either pattern)
-			annotationsPattern := regexp.MustCompile(`{{- (?:with|if) \.Values\.manager\.annotations`)
-			annotationsMatch := annotationsPattern.FindStringIndex(result)
-			existingAnnotation1Idx := strings.Index(result, "existing-annotation: value1")
-			existingAnnotation2Idx := strings.Index(result, "another-annotation: value2")
-			if annotationsMatch != nil {
-				Expect(annotationsMatch[0]).To(BeNumerically(">", existingAnnotation1Idx),
-					"Custom annotations should be injected after first existing annotation")
-				Expect(annotationsMatch[0]).To(BeNumerically(">", existingAnnotation2Idx),
-					"Custom annotations should be injected after last existing annotation")
-			}
-		})
-
-		It("should handle annotations with varying indentation from kustomize", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Test with 4-space indentation (some kustomize configurations)
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-    labels:
-        control-plane: controller-manager
-    annotations:
-        existing-annotation: value1
-    name: test-project-controller-manager
-spec:
-    template:
-        metadata:
-            annotations:
-                kubectl.kubernetes.io/default-container: manager
-            labels:
-                control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should handle different indentation correctly (with automatic filtering)
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-			// Verify annotations are properly nested under metadata:
-			Expect(regexp.MustCompile(`(?m)^metadata:\n(?:^[ ]{2}.*\n)*^[ ]{2}annotations:\n`).MatchString(result)).To(BeTrue(),
-				"manager.annotations should be nested under Deployment metadata")
-			Expect(regexp.MustCompile(`(?ms)^annotations:\n.*?^spec:`).MatchString(result)).To(BeFalse(),
-				"annotations should not be emitted as a top-level block before spec")
-			Expect(result).To(ContainSubstring("{{- with .Values.manager.pod }}"))
-
-			// Verify custom annotations come after existing ones
-			deploymentAnnotationsPattern := regexp.MustCompile(`{{- (?:with|if) \.Values\.manager\.annotations`)
-			deploymentAnnotationsMatch := deploymentAnnotationsPattern.FindStringIndex(result)
-			deploymentExistingIdx := strings.Index(result, "existing-annotation: value1")
-			if deploymentAnnotationsMatch != nil {
-				Expect(deploymentAnnotationsMatch[0]).To(BeNumerically(">", deploymentExistingIdx))
-			}
-
-			podCustomIdx := strings.LastIndex(result, "{{- with .Values.manager.pod }}")
-			podDefaultIdx := strings.Index(result, "kubectl.kubernetes.io/default-container: manager")
-			Expect(podCustomIdx).To(BeNumerically(">", podDefaultIdx))
-		})
-
-		It("should add deployment annotations when name appears before labels", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Edge case: metadata.name comes before metadata.labels
-			// Previous implementation relied on name: to trigger annotations injection
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: test-project-controller-manager
-  labels:
-    control-plane: controller-manager
-spec:
-  template:
-    metadata:
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should still inject annotations template even when no annotations field exists
-			// and name appears before labels
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.annotations }}"),
-				ContainSubstring("{{- if .Values.manager.annotations }}"),
-			))
-			// Verify annotations are properly nested under metadata:
-			Expect(regexp.MustCompile(`(?m)^metadata:\n(?:^[ ]{2}.*\n)*^[ ]{2}annotations:\n`).MatchString(result)).To(BeTrue(),
-				"manager.annotations should be nested under Deployment metadata")
-			Expect(regexp.MustCompile(`(?ms)^annotations:\n.*?^spec:`).MatchString(result)).To(BeFalse(),
-				"annotations should not be emitted as a top-level block before spec")
-			Expect(result).To(ContainSubstring("annotations:"))
-		})
-
-		It("should inject deployment labels when labels is the last metadata field before spec", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			// Edge case: labels is the last field in metadata, immediately followed by spec
-			// Previous implementation would update position to positionAfterDeploymentMetadata
-			// before checking shouldInjectDeploymentLabels
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: test-project-controller-manager
-  labels:
-    control-plane: controller-manager
-spec:
-  replicas: 1
-  template:
-    metadata:
-      labels:
-        control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should inject custom labels template
-			Expect(result).To(Or(
-				ContainSubstring("{{- with .Values.manager.labels }}"),
-				ContainSubstring("{{- if .Values.manager.labels }}"),
-			))
-
-			// Verify labels come after existing label
-			labelsPattern := regexp.MustCompile(`{{- (?:with|if) \.Values\.manager\.labels`)
-			labelsMatch := labelsPattern.FindStringIndex(result)
-			existingLabelIdx := strings.Index(result, "control-plane: controller-manager")
-			if labelsMatch != nil {
-				Expect(labelsMatch[0]).To(BeNumerically(">", existingLabelIdx),
-					"Custom labels should be injected after existing labels")
-			}
+			// The values set the annotations, and none render without them
+			Expect(renderMetadata(result, nil).Annotations).To(BeEmpty())
+			Expect(renderMetadata(result, map[string]any{managerValuesKey: map[string]any{
+				annotationsKey: map[string]any{"crew.testproject.org/note": "Maintained by the deck crew"},
+			}}).Annotations).To(Equal(map[string]string{"crew.testproject.org/note": "Maintained by the deck crew"}))
 		})
 	})
 
@@ -4627,6 +3796,29 @@ rules:
 			Expect(strings.Count(result, "kind: ClusterRole")).To(Equal(1))
 			Expect(result).NotTo(ContainSubstring("kind: Role"))
 		})
+
+		DescribeTable("merges the serviceAccount values only into the ServiceAccount that the manager runs as",
+			func(name string, wantValues bool) {
+				serviceAccount := &unstructured.Unstructured{}
+				serviceAccount.SetAPIVersion("v1")
+				serviceAccount.SetKind("ServiceAccount")
+				serviceAccount.SetName(name)
+				content := "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + name +
+					"\n  namespace: test-project-system"
+
+				result := templater.ApplyHelmSubstitutions(content, serviceAccount)
+
+				for _, valuesMap := range []string{".Values.serviceAccount.labels", ".Values.serviceAccount.annotations"} {
+					if wantValues {
+						Expect(result).To(ContainSubstring(valuesMap))
+					} else {
+						Expect(result).NotTo(ContainSubstring(valuesMap))
+					}
+				}
+			},
+			Entry("the manager ServiceAccount", "test-project-controller-manager", true),
+			Entry("another ServiceAccount from config/, such as one for a sailor", "test-project-sailor", false),
+		)
 
 		It("should NOT add any conditionals to ServiceAccount (always created)", func() {
 			saResource := &unstructured.Unstructured{}
@@ -4835,9 +4027,11 @@ rules: []`
 
 			result := multiNsTemplater.ApplyHelmSubstitutions(content, role)
 
-			Expect(result).To(ContainSubstring(
-				`{{ index .Values.rbac.roleNamespaces "` + testManagerRoleName +
-					`" | default "` + testRoleNamespaceInfrastructure + `" }}/serving-cert`))
+			Expect(renderMetadata(result, nil).Annotations).To(HaveKeyWithValue(
+				"cert-manager.io/inject-ca-from", testRoleNamespaceInfrastructure+"/serving-cert"))
+			Expect(renderMetadata(result, map[string]any{"rbac": map[string]any{
+				"roleNamespaces": map[string]any{testManagerRoleName: "crew-system"},
+			}}).Annotations).To(HaveKeyWithValue("cert-manager.io/inject-ca-from", "crew-system/serving-cert"))
 		})
 	})
 
@@ -4868,6 +4062,8 @@ metadata:
 
 			It("supports custom annotations for cloud provider integrations", func() {
 				saTemplater := NewTemplater(testProjectName, testProjectName, testProjectSystemNamespace, nil)
+				// Without a namePrefix, the manager Deployment runs as controller-manager.
+				saTemplater.SetManagerServiceAccount("controller-manager")
 
 				serviceAccount := &unstructured.Unstructured{}
 				serviceAccount.SetAPIVersion("v1")
@@ -4883,72 +4079,17 @@ metadata:
 
 				result := saTemplater.ApplyHelmSubstitutions(content, serviceAccount)
 
-				Expect(result).To(ContainSubstring("{{- with .Values.serviceAccount.annotations }}"))
-				Expect(result).To(ContainSubstring("annotations:"))
-				Expect(result).To(ContainSubstring("{{- toYaml . | nindent 4 }}"))
-			})
-
-			It("supports custom labels without duplicating existing standard labels", func() {
-				saTemplater := NewTemplater(testProjectName, testProjectName, testProjectSystemNamespace, nil)
-
-				serviceAccount := &unstructured.Unstructured{}
-				serviceAccount.SetAPIVersion("v1")
-				serviceAccount.SetKind("ServiceAccount")
-				serviceAccount.SetName("controller-manager")
-
-				content := `apiVersion: v1
-kind: ServiceAccount
-metadata:
-  labels:
-    app.kubernetes.io/name: test-project
-    app.kubernetes.io/managed-by: kustomize
-  name: controller-manager`
-
-				result := saTemplater.ApplyHelmSubstitutions(content, serviceAccount)
-
-				Expect(result).To(ContainSubstring("{{- with .Values.serviceAccount.labels }}"))
-				Expect(result).To(ContainSubstring(`{{- with omit .`))
-				Expect(result).To(ContainSubstring(`"app.kubernetes.io/name"`))
-				Expect(result).To(ContainSubstring(`"app.kubernetes.io/managed-by"`))
+				// The annotations render only when the values set one.
+				Expect(renderMetadata(result, nil).Annotations).To(BeNil())
+				const roleARN = "eks.amazonaws.com/role-arn"
+				Expect(renderMetadata(result, map[string]any{"serviceAccount": map[string]any{
+					annotationsKey: map[string]any{roleARN: "arn:aws:iam::111111111111:role/captain"},
+				}}).Annotations).To(Equal(map[string]string{roleARN: "arn:aws:iam::111111111111:role/captain"}))
 			})
 
 			// Kustomize emits metadata keys alphabetically, so a ServiceAccount that already
 			// carries annotations lists annotations before labels. The generator must merge into
 			// that block instead of emitting a second annotations key.
-			It("merges custom annotations with existing annotations without duplication", func() {
-				saTemplater := NewTemplater(testProjectName, testProjectName, testProjectSystemNamespace, nil)
-
-				serviceAccount := &unstructured.Unstructured{}
-				serviceAccount.SetAPIVersion("v1")
-				serviceAccount.SetKind("ServiceAccount")
-				serviceAccount.SetName("controller-manager")
-
-				content := `apiVersion: v1
-kind: ServiceAccount
-metadata:
-  annotations:
-    existing.annotation/key: "existing-value"
-  labels:
-    app.kubernetes.io/name: test-project
-  name: controller-manager`
-
-				result := saTemplater.ApplyHelmSubstitutions(content, serviceAccount)
-
-				// Should NOT have duplicate annotations: keys
-				annotationsCount := strings.Count(result, "annotations:")
-				Expect(annotationsCount).To(Equal(1), "Should have exactly one 'annotations:' key, found %d", annotationsCount)
-
-				// Should preserve existing annotation
-				Expect(result).To(ContainSubstring("existing.annotation/key"))
-
-				// Should merge into the existing block and omit the scaffolded key so overrides never duplicate
-				Expect(result).To(ContainSubstring("{{- with .Values.serviceAccount.annotations }}"))
-				Expect(result).To(ContainSubstring(`{{- with omit . "existing.annotation/key" }}`))
-
-				// Labels still merge independently of the annotations ordering
-				Expect(result).To(ContainSubstring("{{- with .Values.serviceAccount.labels }}"))
-				Expect(result).To(MatchRegexp(`{{- with omit \. .*"app.kubernetes.io/name".* }}`))
-			})
 		})
 
 		Context("when using default ServiceAccount with nameOverride/fullnameOverride", func() {
@@ -4973,7 +4114,7 @@ metadata:
 				deployment.SetAPIVersion("apps/v1")
 				deployment.SetKind("Deployment")
 				deployment.SetName("controller-manager")
-				deployment.SetLabels(map[string]string{"control-plane": "controller-manager"})
+				deployment.SetLabels(map[string]string{controlPlaneKey: managerName})
 
 				content := `apiVersion: apps/v1
 kind: Deployment
@@ -5128,7 +4269,7 @@ metadata:
 				deployment.SetAPIVersion("apps/v1")
 				deployment.SetKind("Deployment")
 				deployment.SetName("controller-manager")
-				deployment.SetLabels(map[string]string{"control-plane": "controller-manager"})
+				deployment.SetLabels(map[string]string{controlPlaneKey: managerName})
 
 				content := `apiVersion: apps/v1
 kind: Deployment
@@ -5255,3 +4396,91 @@ spec:
 		})
 	})
 })
+
+var _ = Describe("RenderLabels", func() {
+	serviceWith := func(labels map[string]string) *unstructured.Unstructured {
+		selector := map[string]any{}
+		for key, value := range labels {
+			selector[key] = value
+		}
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1", "kind": "Service",
+			"metadata":   map[string]any{"name": testProjectName + "-extra"},
+			k8sSpecField: map[string]any{"selector": selector},
+		}}
+	}
+	// serviceSelector returns the templated selector lines of service.
+	serviceSelector := func(t *Templater, service *unstructured.Unstructured) []string {
+		content, err := yaml.Marshal(service.Object)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, selector, _ := strings.Cut(t.ApplyHelmSubstitutions(string(content), service), "  selector:\n")
+		var lines []string
+		for line := range strings.SplitSeq(selector, "\n") {
+			label, indented := strings.CutPrefix(line, "    ")
+			if !indented {
+				break
+			}
+			lines = append(lines, label)
+		}
+		return lines
+	}
+
+	DescribeTable("renders labels as a resource from config/ carries them",
+		func(labels map[string]string) {
+			t := NewTemplater(testProjectName, testProjectName, testProjectSystemNamespace, nil)
+
+			service := serviceWith(labels)
+			Expect(t.RenderLabels(labels, service)).To(Equal(serviceSelector(t, service)))
+		},
+		Entry("the labels that Kubebuilder scaffolds on a Service", map[string]string{
+			nameLabelKey: testProjectName, "crew.testproject.org/team": "deck",
+		}),
+		Entry("the managed-by label of kustomize", map[string]string{"app.kubernetes.io/managed-by": "kustomize"}),
+		Entry("a label that names a resource", map[string]string{"name": testProjectName + "-controller-manager"}),
+		Entry("a label that names the namespace", map[string]string{"namespace": testProjectSystemNamespace}),
+		Entry("a name label that is not the project name", map[string]string{nameLabelKey: "fleet"}),
+		Entry("labels kustomize added",
+			map[string]string{"crew.testproject.org/team": "deck", "crew.testproject.org/empty": ""}),
+	)
+
+	It("returns nothing for no labels", func() {
+		t := NewTemplater(testProjectName, testProjectName, testProjectSystemNamespace, nil)
+
+		Expect(t.RenderLabels(nil, serviceWith(nil))).To(BeEmpty())
+	})
+})
+
+// withHelmLabels returns the Helm labels of test-project in release "captain", with labels added.
+func withHelmLabels(labels map[string]string) map[string]string {
+	all := map[string]string{
+		"app.kubernetes.io/managed-by": "Helm",
+		nameLabelKey:                   testProjectName,
+		"helm.sh/chart":                testProjectName + "-0.1.0",
+		"app.kubernetes.io/instance":   "captain",
+	}
+	maps.Copy(all, labels)
+	return all
+}
+
+// expectResourcePolicyFollowsKeep checks that a CRD keeps its resource-policy annotation only when
+// crd.keep is true, and that crd.annotations can set it.
+func expectResourcePolicyFollowsKeep(templated string) {
+	const policy = "helm.sh/resource-policy"
+	ExpectWithOffset(1, renderMetadata(templated, nil).Annotations).To(HaveKeyWithValue(policy, keepKey))
+	notKept := map[string]any{crdValuesKey: map[string]any{keepKey: false}}
+	ExpectWithOffset(1, renderMetadata(templated, notKept).Annotations).
+		NotTo(HaveKey(policy))
+	ExpectWithOffset(1, renderMetadata(templated, map[string]any{crdValuesKey: map[string]any{
+		keepKey: false, annotationsKey: map[string]any{policy: "delete"},
+	}}).Annotations).To(HaveKeyWithValue(policy, "delete"))
+}
+
+// expectInjectCAFromFollowsCertManager checks that the inject-ca-from annotation renders only when
+// cert-manager is enabled.
+func expectInjectCAFromFollowsCertManager(templated string) {
+	const injectCAFrom = "cert-manager.io/inject-ca-from"
+	ExpectWithOffset(1, renderMetadata(templated, nil).Annotations).To(HaveKey(injectCAFrom))
+	ExpectWithOffset(1, renderMetadata(templated, map[string]any{"certManager": map[string]any{enabledKey: false}}).
+		Annotations).NotTo(HaveKey(injectCAFrom))
+}

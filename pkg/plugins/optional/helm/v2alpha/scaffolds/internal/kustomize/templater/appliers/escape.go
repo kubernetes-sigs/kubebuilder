@@ -65,11 +65,8 @@ func EscapeExistingTemplateSyntax(yamlContent string) string {
 			".Chart.", "- .Chart.",
 			"toYaml ", "- toYaml ",
 			"if ", "- if ",
-			"end", "- end",
-			"end ", "- end ",
 			"with ", "- with ",
 			"range ", "- range ",
-			"else", "- else",
 		}
 
 		// If it's a Helm template, keep it as-is
@@ -77,6 +74,12 @@ func EscapeExistingTemplateSyntax(yamlContent string) string {
 			if strings.HasPrefix(trimmedContent, pattern) {
 				return match
 			}
+		}
+		// end and else are whole words, followed by a space, a tab or a line break as Helm reads
+		// them, so text such as {{ endpoint }} stays literal.
+		if words := strings.Fields(strings.TrimPrefix(trimmedContent, "-")); len(words) > 0 &&
+			(words[0] == "end" || words[0] == "else") {
+			return match
 		}
 
 		// Otherwise, escape it to preserve as literal text

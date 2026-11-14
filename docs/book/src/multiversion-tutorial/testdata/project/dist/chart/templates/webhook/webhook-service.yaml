@@ -3,10 +3,7 @@ apiVersion: v1
 kind: Service
 metadata:
   labels:
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "project.name" . }}
-    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- include "project.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project.resourceName" (dict "suffix" "webhook-service" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
@@ -15,6 +12,6 @@ spec:
     protocol: TCP
     targetPort: {{ .Values.webhook.port }}
   selector:
-    app.kubernetes.io/name: {{ include "project.name" . }}
+    app.kubernetes.io/name: {{ include "project.name" . | quote }}
     control-plane: controller-manager
 {{- end }}

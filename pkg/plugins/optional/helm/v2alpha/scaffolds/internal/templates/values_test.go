@@ -128,7 +128,7 @@ var _ = Describe("HelmValues", func() {
 				"  # Install CRDs with the chart\n  enabled: true\n" +
 				"  # Keep CRDs when uninstalling\n  keep: true\n\n" +
 				"  ## Custom CRD annotations\n" +
-				"  ## Note: helm.sh/resource-policy is controlled by keep\n" +
+				"  ## Note: a value for helm.sh/resource-policy replaces the one that keep sets\n" +
 				"  ##\n  # annotations: {}\n\n" +
 				"  ## Custom CRD labels\n  ##\n  # labels: {}\n"))
 		})

@@ -19,6 +19,7 @@ package charttemplates
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
@@ -33,10 +34,54 @@ type NetworkPolicy struct {
 
 	// Webhook generates the webhook ingress policy instead of the metrics ingress policy.
 	Webhook bool
+	// PodSelector and PodSelectorExpressions hold the rendered matchLabels and matchExpressions
+	// lines of the manager selector. When both are empty, the scaffolded labels are used.
+	PodSelector            []string
+	PodSelectorExpressions []string
 	// OutputDir specifies the output directory for the chart.
 	OutputDir string
 	// Force if true allows overwriting the scaffolded file.
 	Force bool
+}
+
+// defaultManagerSelector returns the labels of the scaffolded manager pods and metrics Service, for
+// a chart whose config/ has no selector to copy.
+func defaultManagerSelector(chartName string) []string {
+	return []string{common.NameLabelLine(chartName), common.LabelControlPlane + ": " + common.ControlPlaneManager}
+}
+
+// rawLines returns lines at indent as raw strings, which keep their Helm actions intact in the chart.
+func rawLines(indent string, lines []string) string {
+	var block strings.Builder
+	for _, line := range lines {
+		text := strings.TrimLeft(line, " ")
+		block.WriteString(indent + line[:len(line)-len(text)] + "{{`" + text + "`}}\n")
+	}
+	return block.String()
+}
+
+// matchLabelsLines returns lines, or defaults when empty, as matchLabels entries.
+func matchLabelsLines(lines, defaults []string) string {
+	if len(lines) == 0 {
+		lines = defaults
+	}
+	return rawLines("      ", lines)
+}
+
+// podSelectorLines returns the podSelector body, or the default matchLabels when both inputs are
+// empty.
+func podSelectorLines(matchLabels, matchExpressions, defaults []string) string {
+	if len(matchLabels) == 0 && len(matchExpressions) == 0 {
+		matchLabels = defaults
+	}
+	var selector strings.Builder
+	if len(matchExpressions) > 0 {
+		selector.WriteString("    matchExpressions:\n" + rawLines("    ", matchExpressions))
+	}
+	if len(matchLabels) > 0 {
+		selector.WriteString("    matchLabels:\n" + matchLabelsLines(matchLabels, nil))
+	}
+	return selector.String()
 }
 
 // SetTemplateDefaults implements machinery.Template.
@@ -54,10 +99,12 @@ func (f *NetworkPolicy) SetTemplateDefaults() error {
 	}
 
 	chartName := f.ProjectName
+	podSelector := podSelectorLines(f.PodSelector, f.PodSelectorExpressions, defaultManagerSelector(chartName))
+	labels := rawLines("", common.LabelsBlock(chartName, 2, common.Manifest{}, "", common.OmittedHelmLabels{}))
 	if f.Webhook {
-		f.TemplateBody = fmt.Sprintf(webhookNetworkPolicyTemplate, chartName, chartName, chartName)
+		f.TemplateBody = fmt.Sprintf(webhookNetworkPolicyTemplate, chartName, podSelector, labels)
 	} else {
-		f.TemplateBody = fmt.Sprintf(networkPolicyTemplate, chartName, chartName, chartName)
+		f.TemplateBody = fmt.Sprintf(networkPolicyTemplate, chartName, podSelector, labels)
 	}
 
 	if f.Force {
@@ -74,17 +121,11 @@ const networkPolicyTemplate = `{{` + "`" +
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  labels:
-    app.kubernetes.io/managed-by: {{ "{{ .Release.Service }}" }}
-    app.kubernetes.io/name: {{ "{{ include \"%s.name\" . }}" }}
-  name: {{ "{{ include \"%s.resourceName\" (dict \"suffix\" \"allow-metrics-traffic\" \"context\" $) }}" }}
+%[3]s  name: {{ "{{ include \"%[1]s.resourceName\" (dict \"suffix\" \"allow-metrics-traffic\" \"context\" $) }}" }}
   namespace: {{ "{{ .Release.Namespace }}" }}
 spec:
   podSelector:
-    matchLabels:
-      control-plane: controller-manager
-      app.kubernetes.io/name: {{ "{{ include \"%s.name\" . }}" }}
-  policyTypes:
+%[2]s  policyTypes:
     - Ingress
   ingress:
     - from:
@@ -108,17 +149,11 @@ const webhookNetworkPolicyTemplate = `{{` + "`" +
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  labels:
-    app.kubernetes.io/managed-by: {{ "{{ .Release.Service }}" }}
-    app.kubernetes.io/name: {{ "{{ include \"%s.name\" . }}" }}
-  name: {{ "{{ include \"%s.resourceName\" (dict \"suffix\" \"allow-webhook-traffic\" \"context\" $) }}" }}
+%[3]s  name: {{ "{{ include \"%[1]s.resourceName\" (dict \"suffix\" \"allow-webhook-traffic\" \"context\" $) }}" }}
   namespace: {{ "{{ .Release.Namespace }}" }}
 spec:
   podSelector:
-    matchLabels:
-      control-plane: controller-manager
-      app.kubernetes.io/name: {{ "{{ include \"%s.name\" . }}" }}
-  policyTypes:
+%[2]s  policyTypes:
     - Ingress
   ingress:
     - ports:

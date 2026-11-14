@@ -19,7 +19,6 @@ package internal
 import (
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/extractor"
@@ -137,6 +136,7 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 		},
 		&templates.HelmIgnore{OutputDir: s.config.OutputDir, Force: s.config.Force},
 		&charttemplates.HelmHelpers{OutputDir: s.config.OutputDir, Force: s.config.Force},
+		&charttemplates.HelmLabels{OutputDir: s.config.OutputDir},
 		&charttemplates.Notes{
 			OutputDir: s.config.OutputDir,
 			Force:     s.config.Force,
@@ -146,33 +146,36 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 	// Add generic ServiceMonitor only if kustomize output doesn't provide one
 	if !extraction.Features.HasPrometheus {
 		metricsServiceName := extraction.Metadata.DetectedPrefix + "-controller-manager-metrics-service"
-		for _, svc := range resources.Services {
-			svcName := svc.GetName()
-			if strings.HasSuffix(svcName, "-metrics-service") ||
-				strings.HasSuffix(svcName, "-controller-manager-metrics-service") {
-				metricsServiceName = svcName
-				break
-			}
+		metricsServiceName, serviceSelector, found := chartConverter.MetricsService(metricsServiceName)
+		if found && len(serviceSelector) == 0 {
+			slog.Warn("metrics Service has no labels, so the ServiceMonitor cannot select it. "+
+				"Add a label to it in config/ and generate the chart again", "service", metricsServiceName)
 		}
 
 		builders = append(builders, &charttemplates.ServiceMonitor{
 			OutputDir:   s.config.OutputDir,
 			ServiceName: metricsServiceName,
+			Selector:    serviceSelector,
 			Force:       s.config.Force,
 		})
 	}
 
 	// Add fallback policies only when kustomize output does not define any NetworkPolicy.
 	if !extraction.Features.HasNetworkPolicy {
+		podSelector, podSelectorExpressions := chartConverter.ManagerPodSelector()
 		builders = append(builders, &charttemplates.NetworkPolicy{
-			OutputDir: s.config.OutputDir,
-			Force:     s.config.Force,
+			PodSelector:            podSelector,
+			PodSelectorExpressions: podSelectorExpressions,
+			OutputDir:              s.config.OutputDir,
+			Force:                  s.config.Force,
 		})
 		if extraction.Features.HasWebhooks {
 			builders = append(builders, &charttemplates.NetworkPolicy{
-				Webhook:   true,
-				OutputDir: s.config.OutputDir,
-				Force:     s.config.Force,
+				Webhook:                true,
+				PodSelector:            podSelector,
+				PodSelectorExpressions: podSelectorExpressions,
+				OutputDir:              s.config.OutputDir,
+				Force:                  s.config.Force,
 			})
 		}
 	}
