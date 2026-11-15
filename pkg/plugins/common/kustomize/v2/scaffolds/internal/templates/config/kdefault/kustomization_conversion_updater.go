@@ -32,6 +32,10 @@ const (
 type KustomizationCAConversionUpdater struct {
 	machinery.TemplateMixin
 	machinery.ResourceMixin
+
+	// TargetColumn is the column of the targets appended after their "#". Set it with the
+	// TargetColumn function, so that they line up with the targets the file already has.
+	TargetColumn int
 }
 
 // SetTemplateDefaults defines the file path and behavior for existing files
@@ -59,29 +63,8 @@ func (f *KustomizationCAConversionUpdater) GetCodeFragments() machinery.CodeFrag
 	crdName := fmt.Sprintf("%s.%s", f.Resource.Plural, f.Resource.QualifiedGroup())
 
 	if !f.Resource.Webhooks.IsEmpty() && f.Resource.Webhooks.Conversion {
-		// Commented CA injection configuration for the namespace part
-		caInjectionNamespace := fmt.Sprintf(`#     - select:
-#         kind: CustomResourceDefinition
-#         name: %s
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 0
-#         create: true
-`, crdName)
-
-		// Commented CA injection configuration for the name part
-		caInjectionName := fmt.Sprintf(`#     - select:
-#         kind: CustomResourceDefinition
-#         name: %s
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 1
-#         create: true
-`, crdName)
+		caInjectionNamespace := CAInjectionTarget(crdName, 0, f.TargetColumn)
+		caInjectionName := CAInjectionTarget(crdName, 1, f.TargetColumn)
 
 		// Append to the correct markers to prevent duplication
 		namespaceMarker := machinery.NewMarkerFor(f.Path, caNamespace)
