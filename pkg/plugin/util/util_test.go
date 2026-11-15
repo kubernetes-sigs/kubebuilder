@@ -429,4 +429,801 @@ version: "3"
 			Expect(found).To(BeFalse())
 		})
 	})
+
+	Describe("YAML files with indented sequences", func() {
+		// Formatters such as yamlfmt and prettier indent the items of top-level
+		// sequences and the comments between them, but leave a comment after the
+		// last item at column 0
+		const rbacComment = `# Roles for each CRD.
+# Comment the following lines to disable them.`
+
+		var path string
+
+		BeforeEach(func() {
+			path = filepath.Join(GinkgoT().TempDir(), "kustomization.yaml")
+		})
+
+		write := func(content string) {
+			Expect(os.WriteFile(path, []byte(content), 0o644)).To(Succeed())
+		}
+		read := func() string {
+			b, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			return string(b)
+		}
+
+		It("should keep inserting items at column 0 in files as scaffolded", func() {
+			const (
+				content = `resources:
+- role.yaml
+`
+				expected = `resources:
+- webhook.yaml
+- role.yaml
+`
+			)
+			write(content)
+			Expect(InsertCode(path, "resources:", "\n- webhook.yaml")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should insert items with the indentation of the sequence", func() {
+			const (
+				content = `resources:
+  - role.yaml
+`
+				expected = `resources:
+  - webhook.yaml
+  - role.yaml
+`
+			)
+			write(content)
+			Expect(InsertCodeIfNotExist(path, "resources:", "\n- webhook.yaml")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should not insert items again when they were indented", func() {
+			const content = `resources:
+  - webhook.yaml
+  - role.yaml
+`
+			write(content)
+			Expect(InsertCodeIfNotExist(path, "resources:", "\n- webhook.yaml")).To(Succeed())
+			Expect(read()).To(Equal(content))
+		})
+
+		It("should insert items after a target whose lines were indented", func() {
+			const (
+				content = `resources:
+  - role.yaml
+  # Roles for each CRD.
+  # Comment the following lines to disable them.
+  - a_admin_role.yaml
+`
+				roles = `
+- b_admin_role.yaml
+- b_viewer_role.yaml`
+				expected = `resources:
+  - role.yaml
+  # Roles for each CRD.
+  # Comment the following lines to disable them.
+  - b_admin_role.yaml
+  - b_viewer_role.yaml
+  - a_admin_role.yaml
+`
+			)
+			write(content)
+
+			Expect(AppendCodeIfNotExist(path, rbacComment)).To(Succeed())
+			Expect(InsertCodeIfNotExist(path, rbacComment, roles)).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should insert items with the indentation of the sequence before a target at the end", func() {
+			const (
+				content = `resources:
+  - role.yaml
+`
+				expected = `resources:
+  - role.yaml
+# Roles for each CRD.
+# Comment the following lines to disable them.
+  - a_admin_role.yaml`
+			)
+			write(content)
+
+			Expect(AppendCodeIfNotExist(path, rbacComment)).To(Succeed())
+			Expect(InsertCodeIfNotExist(path, rbacComment, "\n- a_admin_role.yaml")).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should uncomment items with the indentation of the sequence", func() {
+			const (
+				content = `patches:
+  - path: a.yaml
+    target:
+      kind: A
+
+#- path: b.yaml
+#  target:
+#    kind: B
+`
+				target = `#- path: b.yaml
+#  target:
+#    kind: B`
+				expected = `patches:
+  - path: a.yaml
+    target:
+      kind: A
+
+  - path: b.yaml
+    target:
+      kind: B
+`
+			)
+			write(content)
+
+			Expect(UncommentCode(path, target, "#")).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should keep uncommenting items at column 0 in files as scaffolded", func() {
+			const (
+				content = `patches:
+- path: a.yaml
+#- path: b.yaml
+`
+				expected = `patches:
+- path: a.yaml
+- path: b.yaml
+`
+			)
+			write(content)
+			Expect(UncommentCode(path, "#- path: b.yaml", "#")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should uncomment a single line whose comment was indented", func() {
+			const (
+				content = `patches:
+  - path: a.yaml
+  #- path: b.yaml
+`
+				expected = `patches:
+  - path: a.yaml
+  - path: b.yaml
+`
+			)
+			write(content)
+			Expect(UncommentCode(path, "#- path: b.yaml", "#")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should uncomment items whose comments were indented", func() {
+			const (
+				content = `patches:
+  - path: a.yaml
+  #- path: b.yaml
+  #  target:
+  #    kind: B
+`
+				target = `#- path: b.yaml
+#  target:
+#    kind: B`
+				expected = `patches:
+  - path: a.yaml
+  - path: b.yaml
+    target:
+      kind: B
+`
+			)
+			write(content)
+
+			Expect(UncommentCode(path, target, "#")).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should keep the indentation of lines that are not commented", func() {
+			const (
+				content = `patches:
+- path: manager_metrics_patch.yaml
+  target:
+    kind: Deployment
+`
+				target = `- path: manager_metrics_patch.yaml
+  target:
+    kind: Deployment`
+			)
+			write(content)
+
+			Expect(UncommentCode(path, target, "#")).To(Succeed())
+
+			Expect(read()).To(Equal(content))
+		})
+
+		It("should not leave trailing spaces on lines holding only the comment prefix", func() {
+			const (
+				content = `patches:
+  - path: a.yaml
+  #- path: b.yaml
+  #
+  #  target: x
+`
+				target = `#- path: b.yaml
+#
+#  target: x`
+				expected = `patches:
+  - path: a.yaml
+  - path: b.yaml
+
+    target: x
+`
+			)
+			write(content)
+
+			Expect(UncommentCode(path, target, "#")).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should not find top-level items in a sequence nested in a mapping", func() {
+			write(`spec:
+  containers:
+  - name: x
+`)
+			found, err := HasFileContentWith(path, "\n- name: x")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeFalse())
+		})
+
+		It("should keep the indentation of items that are not commented among commented ones", func() {
+			const expected = `resources:
+  - a
+  - b
+  - c
+  - d
+`
+			write(`resources:
+  - a
+#- b
+  - c
+#- d
+`)
+
+			Expect(UncommentCode(path, "#- b\n  - c\n#- d", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should uncomment every line with a prefix that includes the indentation", func() {
+			write(`a:
+    # - x
+    # - y
+`)
+
+			Expect(UncommentCode(path, "    # - x\n    # - y", "    # ")).To(Succeed())
+
+			Expect(read()).To(Equal(`a:
+- x
+- y
+`))
+		})
+
+		It("should uncomment every line of an indented target", func() {
+			write(`a:
+  #- x
+  #- y
+`)
+
+			Expect(UncommentCode(path, "  #- x\n  #- y", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`a:
+  - x
+  - y
+`))
+		})
+
+		It("should not comment lines nested differently than in the target", func() {
+			write(`patches:
+  - path: a
+    target:
+      kind: D
+`)
+
+			Expect(CommentCode(path, "path: a\n  target:\n    kind: D", "#")).NotTo(Succeed())
+		})
+
+		It("should comment an item from its dash when the target is its whole content", func() {
+			write(`items:
+  - name: foo
+    bar: x
+  - name: baz
+`)
+
+			Expect(CommentCode(path, "name: foo\nbar: x", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`items:
+  #- name: foo
+  #  bar: x
+  - name: baz
+`))
+		})
+
+		It("should comment the last item from its dash when the target is its whole content", func() {
+			write(`items:
+  - name: foo
+    bar: x
+`)
+
+			Expect(CommentCode(path, "name: foo\nbar: x\n", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`items:
+  #- name: foo
+  #  bar: x
+`))
+		})
+
+		It("should keep the dash when the target is only some fields of the item", func() {
+			write(`items:
+  - name: foo
+    bar: x
+    baz: y
+`)
+
+			Expect(CommentCode(path, "name: foo\nbar: x", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`items:
+  - #name: foo
+    #bar: x
+    baz: y
+`))
+		})
+
+		It("should keep the dash when the target is one field of the item", func() {
+			write(`items:
+  - name: foo
+    bar: x
+`)
+
+			Expect(CommentCode(path, "name: foo", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`items:
+  - #name: foo
+    bar: x
+`))
+		})
+
+		It("should move uncommented items that a formatter indented under the last item back to the list", func() {
+			write(`replacements:
+  - source:
+      kind: A
+    targets:
+      - select:
+          kind: B
+        options:
+          create: true
+          # - source:
+          #     kind: C
+`)
+
+			Expect(UncommentCode(path, "# - source:\n#     kind: C", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`replacements:
+  - source:
+      kind: A
+    targets:
+      - select:
+          kind: B
+        options:
+          create: true
+  - source:
+      kind: C
+`))
+		})
+
+		It("should append items with the indentation of the sequence at the end", func() {
+			write(`resources:
+  - a
+`)
+
+			Expect(AppendCodeIfNotExist(path, "- b\n")).To(Succeed())
+
+			Expect(read()).To(Equal(`resources:
+  - a
+  - b
+`))
+		})
+
+		It("should not append text that runs from an indented sequence into the next key", func() {
+			const content = `resources:
+  - a
+  - b
+patches:
+  - x
+`
+			write(content)
+
+			Expect(AppendCodeIfNotExist(path, "- a\n- b\npatches:")).To(Succeed())
+
+			Expect(read()).To(Equal(content))
+		})
+
+		DescribeTable("should not count the indentation twice when a formatter indented self-indented comments",
+			func(commentIndent string) {
+				write("jobs:\n  test:\n    steps:\n      - name: Lint\n        run: helm lint\n" +
+					commentIndent + "#      - name: Install cert-manager\n" +
+					commentIndent + "#        run: |\n" +
+					commentIndent + "#          helm repo update\n" +
+					"      - name: Deploy\n        run: make deploy\n")
+
+				Expect(UncommentCode(path,
+					"#      - name: Install cert-manager\n#        run: |\n#          helm repo update", "#")).To(Succeed())
+
+				Expect(read()).To(Equal("jobs:\n  test:\n    steps:\n      - name: Lint\n        run: helm lint\n" +
+					"      - name: Install cert-manager\n" +
+					"        run: |\n" +
+					"          helm repo update\n" +
+					"      - name: Deploy\n        run: make deploy\n"))
+			},
+			Entry("at the column of the items, as prettier does", "      "),
+			Entry("at the column of the fields of the previous item, as yaml.v3 does", "        "),
+			Entry("at column 0, as scaffolded", ""),
+		)
+
+		It("should not count the indentation twice when the target ends with a newline", func() {
+			write("jobs:\n  test:\n    steps:\n      #      - name: Install\n      #        run: echo hi\n" +
+				"      - name: Last\n  other:\n    runs-on: x\n")
+
+			Expect(UncommentCode(path, "#      - name: Install\n#        run: echo hi\n", "#")).To(Succeed())
+
+			Expect(read()).To(Equal("jobs:\n  test:\n    steps:\n      - name: Install\n        run: echo hi\n" +
+				"      - name: Last\n  other:\n    runs-on: x\n"))
+		})
+
+		It("should line up uncommented items that follow a line that was not commented", func() {
+			write("resources:\n  - a\n#- b\n#- c\n")
+
+			Expect(UncommentCode(path, "- a\n#- b\n#- c", "#")).To(Succeed())
+
+			Expect(read()).To(Equal("resources:\n  - a\n  - b\n  - c\n"))
+		})
+
+		It("should not insert code that would not line up with the reformatted YAML around it", func() {
+			// The target is found in the indented list, but code that is not a list
+			// item is not re-indented, so it would be inserted at its old column
+			content := "patches:\n  - path: a.yaml\n    target:\n      kind: Deployment\n"
+			write(content)
+
+			Expect(InsertCode(path, "- path: a.yaml\n  target:\n", "    name: foo\n")).
+				To(MatchError(ContainSubstring("would not line up")))
+			Expect(read()).To(Equal(content))
+		})
+
+		It("should not uncomment items that would not line up with a nested list", func() {
+			// Only lists under top-level keys are lined up, so the item would stay
+			// one column deeper than the nested list it belongs to
+			content := "spec:\n  template:\n    spec:\n      containers:\n      - name: manager\n" +
+				"        env:\n        # - name: FOO\n        #   value: bar\n        - name: A\n"
+			write(content)
+
+			Expect(UncommentCode(path, "# - name: FOO\n#   value: bar\n", "#")).
+				To(MatchError(ContainSubstring("would not line up")))
+			Expect(read()).To(Equal(content))
+		})
+
+		It("should keep uncommented lines nested under lines of the target that were not commented", func() {
+			content := "patches:\n  - path: a.yaml\n    # target:\n    #   kind: A\n"
+			expected := "patches:\n  - path: a.yaml\n    target:\n      kind: A\n"
+
+			write(content)
+			Expect(UncommentCode(path, "patches:\n  - path: a.yaml\n    # target:\n    #   kind: A", "# ")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+
+			write(content)
+			Expect(UncommentCode(path, "# target:\n#   kind: A", "# ")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should comment text found as it is at the start of each of its lines", func() {
+			write("spec:\n  foo: 1\n  bar: 2\n")
+
+			Expect(CommentCode(path, "foo: 1\n  bar: 2", "#")).To(Succeed())
+			Expect(read()).To(Equal("spec:\n  #foo: 1\n#  bar: 2\n"))
+
+			Expect(UncommentCode(path, "#foo: 1\n#  bar: 2", "#")).To(Succeed())
+			Expect(read()).To(Equal("spec:\n  foo: 1\n  bar: 2\n"))
+		})
+
+		DescribeTable("should keep code inserted into a block scalar where it is",
+			func(content, code, expected string) {
+				write(content)
+
+				Expect(InsertCode(path, "patch: |-", code)).To(Succeed())
+
+				Expect(read()).To(Equal(expected))
+			},
+			Entry("in an indented sequence",
+				"patches:\n  - target:\n      kind: Deployment\n    patch: |-\n      - op: add\n        path: /a\n",
+				"\n      - op: add\n        path: /b",
+				"patches:\n  - target:\n      kind: Deployment\n    patch: |-\n      - op: add\n        path: /b\n"+
+					"      - op: add\n        path: /a\n"),
+			Entry("in a sequence at column 0",
+				"patches:\n- target:\n    kind: Deployment\n  patch: |-\n    - op: add\n      path: /a\n",
+				"\n    - op: add\n      path: /b",
+				"patches:\n- target:\n    kind: Deployment\n  patch: |-\n    - op: add\n      path: /b\n"+
+					"    - op: add\n      path: /a\n"),
+		)
+
+		It("should keep uncommented lines of a block scalar where they are", func() {
+			write("patches:\n  - target:\n      kind: Deployment\n    patch: |-\n      #- op: add\n      #  path: /a\n")
+
+			Expect(UncommentCode(path, "#- op: add\n#  path: /a", "#")).To(Succeed())
+
+			Expect(read()).To(Equal("patches:\n  - target:\n      kind: Deployment\n    patch: |-\n      - op: add\n" +
+				"        path: /a\n"))
+		})
+
+		It("should move items left one column too deep back to a sequence at column 0", func() {
+			write("replacements:\n- source:\n    kind: Service\n# - source:\n#     kind: Certificate\n")
+
+			Expect(UncommentCode(path, "# - source:\n#     kind: Certificate", "#")).To(Succeed())
+
+			Expect(read()).To(Equal("replacements:\n- source:\n    kind: Service\n- source:\n    kind: Certificate\n"))
+		})
+
+		It("should not take a single indented line as present at another depth", func() {
+			write("metadata:\n  labels:\n    team: platform\n---\nspec:\n  template:\n    metadata:\n      labels:\n" +
+				"        app: x\n")
+
+			Expect(InsertCodeIfNotExist(path, "      labels:\n", "        team: platform\n")).To(Succeed())
+
+			Expect(read()).To(Equal("metadata:\n  labels:\n    team: platform\n---\nspec:\n  template:\n    metadata:\n" +
+				"      labels:\n        team: platform\n        app: x\n"))
+		})
+
+		It("should not nest a commented line that is less indented than the first one", func() {
+			write("a:\n  #b: 1\n#c: 2\n")
+
+			Expect(UncommentCode(path, "#b: 1\n#c: 2", "#")).To(Succeed())
+
+			Expect(read()).To(Equal("a:\n  b: 1\nc: 2\n"))
+		})
+
+		It("should uncomment replacements next to the items of a reformatted sequence", func() {
+			write(`replacements:
+  - source:
+      kind: Service
+# - source: # B
+#     kind: Certificate
+#   targets:
+#     - select:
+#         kind: CustomResourceDefinition
+`)
+
+			Expect(UncommentCode(path, `# - source: # B
+#     kind: Certificate
+#   targets:
+#     - select:
+#         kind: CustomResourceDefinition`, "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`replacements:
+  - source:
+      kind: Service
+  - source: # B
+      kind: Certificate
+    targets:
+      - select:
+          kind: CustomResourceDefinition
+`))
+		})
+
+		It("should uncomment replacements whose comments a formatter indented between items", func() {
+			// Prettier indents the comments between the items of a sequence
+			write(`replacements:
+  - source:
+      kind: Service
+  # - source: # B
+  #     kind: Certificate
+  #   targets:
+  #     - select:
+  #         kind: MutatingWebhookConfiguration
+  - source:
+      kind: Issuer
+`)
+
+			Expect(UncommentCode(path, `# - source: # B
+#     kind: Certificate
+#   targets:
+#     - select:
+#         kind: MutatingWebhookConfiguration`, "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`replacements:
+  - source:
+      kind: Service
+  - source: # B
+      kind: Certificate
+    targets:
+      - select:
+          kind: MutatingWebhookConfiguration
+  - source:
+      kind: Issuer
+`))
+		})
+
+		It("should keep uncommenting replacements at column 1 in files as scaffolded", func() {
+			const content = `replacements:
+ - source:
+     kind: Service
+# - source:
+#     kind: Certificate
+`
+			write(content)
+
+			Expect(UncommentCode(path, "# - source:\n#     kind: Certificate", "#")).To(Succeed())
+
+			Expect(read()).To(Equal(`replacements:
+ - source:
+     kind: Service
+ - source:
+     kind: Certificate
+`))
+		})
+
+		It("should find indented items in a file with CRLF line endings", func() {
+			write("resources:\r\n  - a.yaml\r\n  - b.yaml\r\n")
+
+			Expect(InsertCodeIfNotExist(path, "- a.yaml\n", "- b.yaml\n")).To(Succeed())
+
+			Expect(read()).To(Equal("resources:\r\n  - a.yaml\r\n  - b.yaml\r\n"))
+		})
+
+		It("should not leave a carriage return alone on a line that held only the comment prefix", func() {
+			write("patches:\r\n  - path: a.yaml\r\n  #- path: b.yaml\r\n  #\r\n  #  target: x\r\n")
+
+			Expect(UncommentCode(path, "#- path: b.yaml\n#\n#  target: x", "#")).To(Succeed())
+
+			Expect(read()).To(Equal("patches:\r\n  - path: a.yaml\r\n  - path: b.yaml\r\n\r\n    target: x\r\n"))
+		})
+
+		It("should append a blank line after a line holding only spaces", func() {
+			write("resources:\n  - a.yaml\n  \n")
+
+			Expect(AppendCodeIfNotExist(path, "\n\n")).To(Succeed())
+
+			Expect(read()).To(Equal("resources:\n  - a.yaml\n  \n\n\n"))
+		})
+
+		It("should uncomment items whose comments were indented inconsistently", func() {
+			const (
+				content = `patches:
+  - path: a.yaml
+#- path: b.yaml
+  #  target:
+  #    kind: B
+`
+				target = `#- path: b.yaml
+#  target:
+#    kind: B`
+				expected = `patches:
+  - path: a.yaml
+  - path: b.yaml
+    target:
+      kind: B
+`
+			)
+			write(content)
+
+			Expect(UncommentCode(path, target, "#")).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should insert items with the indentation of the sequence before the next top-level key", func() {
+			const (
+				content = `resources:
+  - a.yaml
+namespace: system
+`
+				expected = `resources:
+  - a.yaml
+  - b.yaml
+namespace: system
+`
+			)
+			write(content)
+			Expect(InsertCode(path, "- a.yaml\n", "- b.yaml\n")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should comment items so they can be uncommented again", func() {
+			const (
+				content = `patches:
+  - path: a.yaml
+    target:
+      kind: A
+`
+				target = `- path: a.yaml
+  target:
+    kind: A`
+				commentedTarget = `#- path: a.yaml
+#  target:
+#    kind: A`
+				commented = `patches:
+  #- path: a.yaml
+  #  target:
+  #    kind: A
+`
+			)
+			write(content)
+
+			Expect(CommentCode(path, target, "#")).To(Succeed())
+			Expect(read()).To(Equal(commented))
+
+			Expect(UncommentCode(path, commentedTarget, "#")).To(Succeed())
+			Expect(read()).To(Equal(content))
+		})
+
+		It("should find a sequence indented under its key", func() {
+			const (
+				content = `configurations:
+  - kustomizeconfig.yaml
+`
+				text = `configurations:
+- kustomizeconfig.yaml`
+			)
+			write(content)
+			found, err := HasFileContentWith(path, text)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeTrue())
+		})
+
+		It("should not take nested items for top-level ones", func() {
+			const (
+				content = `resources:
+  - role.yaml
+# Roles for each CRD.
+# Comment the following lines to disable them.
+patches:
+  - path: p.yaml
+    target:
+      - a_admin_role.yaml
+`
+				expected = `resources:
+  - role.yaml
+# Roles for each CRD.
+# Comment the following lines to disable them.
+  - a_admin_role.yaml
+patches:
+  - path: p.yaml
+    target:
+      - a_admin_role.yaml
+`
+			)
+			write(content)
+
+			Expect(InsertCodeIfNotExist(path, rbacComment, "\n- a_admin_role.yaml")).To(Succeed())
+
+			Expect(read()).To(Equal(expected))
+		})
+
+		It("should not change the indentation in files that are not YAML", func() {
+			const (
+				content = `resources:
+  - role.yaml
+`
+				expected = `resources:
+- webhook.yaml
+  - role.yaml
+`
+			)
+			path = filepath.Join(filepath.Dir(path), "kustomization.txt")
+			write(content)
+			Expect(InsertCode(path, "resources:", "\n- webhook.yaml")).To(Succeed())
+			Expect(read()).To(Equal(expected))
+		})
+	})
 })
