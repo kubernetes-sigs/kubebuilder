@@ -181,7 +181,7 @@ kubebuilder edit --plugins go/v4,sampleexternalplugin/v1
 
 ## Further resources
 
-- A [sample external plugin written in Go](https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1)
+- A [sample external plugin written in Go](https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1)
 - A [sample external plugin written in Python](https://github.com/rashmigottipati/POC-Phase2-Plugins)
 - A [sample external plugin written in JavaScript](https://github.com/Eileen-Yu/kb-js-plugin)
 

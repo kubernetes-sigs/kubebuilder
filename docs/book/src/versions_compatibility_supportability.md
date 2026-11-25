@@ -29,7 +29,7 @@ tested for this release by examining the [Makefile](https://github.com/kubernete
 
 ## Operating systems supported
 
-Kubebuilder officially supports macOS and Linux platforms. If you are using Windows, see the [Windows instructions](https://github.com/kubernetes-sigs/kubebuilder/blob/master/docs/windows.md).
+Kubebuilder officially supports macOS and Linux platforms. If you are using Windows, see the [Windows instructions](https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/docs/windows.md).
 
 Contributions towards supporting Windows are not planned.
 

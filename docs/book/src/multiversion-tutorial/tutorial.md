@@ -23,4 +23,4 @@ form a runnable project, and live in the book source directory:
 
 Next, figure out what changes to make...
 
-[tutorial-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/multiversion-tutorial/testdata/project
+[tutorial-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/docs/book/src/multiversion-tutorial/testdata/project

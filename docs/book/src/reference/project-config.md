@@ -188,12 +188,12 @@ Now let us check its layout fields definition:
 | `resources.webhooks.validation`     | It is `true` when the webhook was scaffold with the `--programmatic-validation` flag which means that is a validation webhook.                                                                                                                                                  |
 
 [project]: https://github.com/kubernetes-sigs/kubebuilder/blob/master/testdata/project-v3/PROJECT
-[versioning]: https://github.com/kubernetes-sigs/kubebuilder/blob/master/VERSIONING.md#Versioning
-[core-types]: https://github.com/kubernetes-sigs/kubebuilder/blob/master/pkg/plugins/golang/options.go
+[versioning]: https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/VERSIONING.md#Versioning
+[core-types]: https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/pkg/plugins/golang/options.go
 [deploy-image-plugin]: ../plugins/available/deploy-image-plugin-v1-alpha.md
 [olm]: https://olm.operatorframework.io/
 [plugins-doc]: ../plugins/extending/extending_cli_features_and_plugins.md
-[doc-design-helper]: https://github.com/kubernetes-sigs/kubebuilder/blob/master/designs/helper_to_upgrade_projects_by_rescaffolding.md
+[doc-design-helper]: https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/designs/helper_to_upgrade_projects_by_rescaffolding.md
 [operator-sdk]: https://sdk.operatorframework.io/
 [external-type]: ./using_an_external_resource.md
 [controller-names]: ./multiple-controllers.md

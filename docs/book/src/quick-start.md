@@ -35,7 +35,7 @@ chmod +x kubebuilder && sudo mv kubebuilder /usr/local/bin/
 <p class="note-title">Using the Master Branch</p>
 
 You can work with the master branch by cloning the repository and running `make install` to generate the binary.
-Please follow the steps in the section **How to Build Kubebuilder Locally** from the [Contributing Guide](https://github.com/kubernetes-sigs/kubebuilder/blob/master/CONTRIBUTING.md#how-to-build-kubebuilder-locally).
+Please follow the steps in the section **How to Build Kubebuilder Locally** from the [Contributing Guide](https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/CONTRIBUTING.md#how-to-build-kubebuilder-locally).
 
 </aside>
 

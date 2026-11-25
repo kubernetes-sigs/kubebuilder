@@ -66,7 +66,7 @@ running Kubernetes clusters.
 ## Contribution
 
 If you like to contribute to either this book or the code, please be kind enough
-to read our [Contribution](https://github.com/kubernetes-sigs/kubebuilder/blob/master/CONTRIBUTING.md) guidelines first.
+to read our [Contribution](https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/CONTRIBUTING.md) guidelines first.
 
 ## Resources
 
