@@ -19,6 +19,7 @@ package yaml
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -221,6 +222,18 @@ layout: ""
 			err := s.LoadFrom(path)
 			Expect(err).To(MatchError(occupiedConfigError(path, "not a regular file")))
 			Expect(fs.reads).To(BeZero())
+		})
+
+		It("should open a regular configuration once and read the opened file", func() {
+			replacementPath := path + ".replacement"
+			Expect(afero.WriteFile(s.fs, path, []byte(commentStr+v3File), os.ModePerm)).To(Succeed())
+			Expect(afero.WriteFile(s.fs, replacementPath, []byte(commentStr+unversionedFile), os.ModePerm)).To(Succeed())
+			fs := &replacedAfterFirstOpenFs{Fs: s.fs, path: path, replacementPath: replacementPath}
+			s.fs = fs
+
+			Expect(s.LoadFrom(path)).To(Succeed())
+			Expect(fs.opens).To(Equal(1))
+			Expect(s.Config().GetVersion().Compare(cfgv3.Version)).To(Equal(0))
 		})
 
 		It("should load the Config through a symlink to a regular file", func() {
@@ -762,7 +775,37 @@ type pipeFile struct {
 // Read reads from the wrapped file and counts the call.
 func (f pipeFile) Read(p []byte) (int, error) {
 	*f.reads++
-	return f.File.Read(p)
+	n, err := f.File.Read(p)
+	if errors.Is(err, io.EOF) {
+		return n, io.EOF
+	}
+	if err != nil {
+		return n, fmt.Errorf("read test file: %w", err)
+	}
+	return n, nil
+}
+
+// replacedAfterFirstOpenFs makes a different file available after the first open of path.
+type replacedAfterFirstOpenFs struct {
+	afero.Fs
+	path            string
+	replacementPath string
+	opens           int
+}
+
+// OpenFile returns the originally opened file once, then the configured replacement.
+func (f *replacedAfterFirstOpenFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if name == f.path {
+		f.opens++
+		if f.opens > 1 {
+			name = f.replacementPath
+		}
+	}
+	file, err := f.Fs.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, fmt.Errorf("open test file %q: %w", name, err)
+	}
+	return file, nil
 }
 
 // Stat reports the wrapped file as a named pipe.
