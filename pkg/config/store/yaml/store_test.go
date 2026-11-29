@@ -793,6 +793,11 @@ type replacedAfterFirstOpenFs struct {
 	opens           int
 }
 
+// Open returns the path through the same tracking behavior as OpenFile.
+func (f *replacedAfterFirstOpenFs) Open(name string) (afero.File, error) {
+	return f.OpenFile(name, os.O_RDONLY, 0)
+}
+
 // OpenFile returns the originally opened file once, then the configured replacement.
 func (f *replacedAfterFirstOpenFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
 	if name == f.path {
