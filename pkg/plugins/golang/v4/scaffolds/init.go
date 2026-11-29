@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	log "log/slog"
-	"strings"
 
 	"github.com/spf13/afero"
 
@@ -85,20 +84,6 @@ func NewInitScaffolder(cfg config.Config, license, owner, licenseFile, commandNa
 // InjectFS implements cmdutil.Scaffolder
 func (s *initScaffolder) InjectFS(fs machinery.Filesystem) {
 	s.fs = fs
-}
-
-// getControllerRuntimeReleaseBranch converts the ControllerRuntime semantic versioning string to a
-// release branch string. Example input: "v0.17.0" -> Output: "release-0.17"
-func getControllerRuntimeReleaseBranch() string {
-	v := strings.TrimPrefix(ControllerRuntimeVersion, "v")
-	tmp := strings.Split(v, ".")
-
-	if len(tmp) < 2 {
-		fmt.Println("Invalid version format. Expected at least major and minor version numbers.")
-		return ""
-	}
-	releaseBranch := fmt.Sprintf("release-%s.%s", tmp[0], tmp[1])
-	return releaseBranch
 }
 
 // Scaffold implements cmdutil.Scaffolder
@@ -190,14 +175,12 @@ func (s *initScaffolder) Scaffold() error {
 		},
 		&templates.GitIgnore{},
 		&templates.Makefile{
-			Image:                    imageName,
-			BoilerplatePath:          s.boilerplatePath,
-			ControllerToolsVersion:   ControllerToolsVersion,
-			KustomizeVersion:         kustomizeVersion,
-			GolangciLintVersion:      GolangciLintVersion,
-			KindVersion:              KindVersion,
-			ControllerRuntimeVersion: ControllerRuntimeVersion,
-			EnvtestVersion:           getControllerRuntimeReleaseBranch(),
+			Image:                  imageName,
+			BoilerplatePath:        s.boilerplatePath,
+			ControllerToolsVersion: ControllerToolsVersion,
+			KustomizeVersion:       kustomizeVersion,
+			GolangciLintVersion:    GolangciLintVersion,
+			KindVersion:            KindVersion,
 		},
 		&templates.Dockerfile{},
 		&templates.DockerIgnore{},
