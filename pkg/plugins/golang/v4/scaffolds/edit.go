@@ -17,6 +17,7 @@ limitations under the License.
 package scaffolds
 
 import (
+	"errors"
 	"fmt"
 	log "log/slog"
 	"os"
@@ -27,6 +28,7 @@ import (
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugin/util"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins"
 	kustomizecommonv2 "sigs.k8s.io/kubebuilder/v4/pkg/plugins/common/kustomize/v2/scaffolds"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/v4/scaffolds/internal/templates/hack"
@@ -250,93 +252,84 @@ func (s *editScaffolder) updateBoilerplate() error {
 // On failure, logs a warning and does not stop scaffolding.
 func (s *editScaffolder) updateMakefileHeaderFile(boilerplatePath string) {
 	const makefilePath = "Makefile"
-	content, err := afero.ReadFile(s.fs.FS, makefilePath)
+	updated, err := setMakefileHeaderFile(makefilePath, boilerplatePath)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			log.Warn("unable to read the Makefile to update the controller-gen headerFile", "error", err)
-		}
+		log.Warn("unable to update the controller-gen headerFile in the Makefile. "+
+			"The 'object' and 'applyconfiguration' generators should set headerFile only when "+
+			hack.DefaultBoilerplatePath+" exists", "error", err)
 		return
 	}
-
-	updated := setMakefileHeaderFile(string(content), boilerplatePath)
-	if updated == string(content) {
-		return
+	if updated {
+		log.Info("Updated the controller-gen headerFile in the Makefile", "path", makefilePath)
 	}
-	if err := afero.WriteFile(s.fs.FS, makefilePath, []byte(updated), 0o644); err != nil {
-		log.Warn("unable to update the controller-gen headerFile in the Makefile", "error", err)
-		return
-	}
-	log.Info("Updated the controller-gen headerFile in the Makefile", "path", makefilePath)
 }
 
-// makefileGeneratorWithHeaderPattern matches an object or applyconfiguration generator
-// that reads the default boilerplate file, as scaffolded by this and older releases.
-var makefileGeneratorWithHeaderPattern = regexp.MustCompile(
-	`^(object|` + makefileApplyConfigurationMarker + `):headerFile=["']?` +
-		regexp.QuoteMeta(hack.DefaultBoilerplatePath) + `["']?(?:,year=\$\(YEAR\))?$`)
+// makefileControllerGenPrefix matches a recipe line up to a generator argument of its
+// controller-gen command: the commands before it, the make prefixes (@, -, +), the
+// environment assignments, the controller-gen binary and the arguments before the generator.
+// Arguments never cross a shell separator or a comment, so other commands on the line are not
+// matched. Lines ending with a backslash continue the command.
+const makefileControllerGenPrefix = `(?m)(^\t[ \t]*(?:[^#\n]*?(?:&&|\|\|?|;)[ \t]*)?[@+-]*(?:[^\s=#]+=\S*[ \t]+)*` +
+	`["']?(?:\$\(CONTROLLER_GEN\)|\$\{CONTROLLER_GEN\}|\S*controller-gen)["']?` +
+	`(?:` + makefileArgSeparator + `[^\s&|;#]+)*?` + makefileArgSeparator + `)`
 
-// makefileArgPattern matches each whitespace separated argument of a recipe line.
-var makefileArgPattern = regexp.MustCompile(`\S+`)
+// makefileArgSeparator matches the blanks between two arguments, including a line continuation.
+const makefileArgSeparator = `(?:[ \t]|\\\r?\n)+`
 
-// setMakefileHeaderFile returns the Makefile content with the headerFile of the
-// object and applyconfiguration generators set to boilerplatePath, as in the
-// scaffolded Makefile. An empty boilerplatePath removes the headerFile that points
-// to the default boilerplate file. Only controller-gen commands are changed.
-func setMakefileHeaderFile(content, boilerplatePath string) string {
-	lines := strings.Split(content, "\n")
-	for i, line := range lines {
-		lines[i] = setLineHeaderFile(line, boilerplatePath)
-	}
-	return strings.Join(lines, "\n")
-}
+// makefileHeaderFileGenerators are the controller-gen generators that read the boilerplate file.
+var makefileHeaderFileGenerators = []string{"object", makefileApplyConfigurationMarker}
 
-// setLineHeaderFile applies setMakefileHeaderFile to the controller-gen commands of one recipe line.
-// The line is split into commands, so arguments of other commands on the same line stay unchanged.
-func setLineHeaderFile(line, boilerplatePath string) string {
-	var out strings.Builder
-	last := 0
-	for _, sep := range shellCommandSeparator.FindAllStringIndex(line, -1) {
-		out.WriteString(setCommandHeaderFile(line[last:sep[0]], boilerplatePath))
-		out.WriteString(line[sep[0]:sep[1]])
-		last = sep[1]
-	}
-	out.WriteString(setCommandHeaderFile(line[last:], boilerplatePath))
-	return out.String()
-}
-
-// setCommandHeaderFile rewrites the generator arguments of a single command if it is controller-gen.
-func setCommandHeaderFile(command, boilerplatePath string) string {
-	args := controllerGenArgs(command)
-	if len(args) == 0 {
-		return command
-	}
-	isArg := make(map[string]bool, len(args))
-	for _, arg := range args {
-		isArg[arg] = true
-	}
-	return makefileArgPattern.ReplaceAllStringFunc(command, func(arg string) string {
-		if !isArg[arg] {
-			return arg
-		}
-		return generatorWithHeaderFile(arg, boilerplatePath)
-	})
-}
-
-// generatorWithHeaderFile returns the controller-gen generator arg with headerFile
-// set to boilerplatePath, or without headerFile when boilerplatePath is empty.
-// Other args, and generators with a custom headerFile, are returned unchanged.
-func generatorWithHeaderFile(arg, boilerplatePath string) string {
-	if boilerplatePath == "" {
-		if match := makefileGeneratorWithHeaderPattern.FindStringSubmatch(arg); match != nil {
-			return match[1]
-		}
-		return arg
-	}
-	switch arg {
-	case "object":
-		return fmt.Sprintf("object:headerFile=%q,year=$(YEAR)", boilerplatePath)
-	case makefileApplyConfigurationMarker:
-		return fmt.Sprintf("%s:headerFile=%q", makefileApplyConfigurationMarker, boilerplatePath)
+// generatorWithHeaderFile returns the generator argument with headerFile set to
+// boilerplatePath, as in the scaffolded Makefile.
+func generatorWithHeaderFile(generator, boilerplatePath string) string {
+	arg := fmt.Sprintf("%s:headerFile=%q", generator, boilerplatePath)
+	if generator == "object" {
+		arg += ",year=$(YEAR)"
 	}
 	return arg
+}
+
+// makefileHeaderFileRewrite returns the regular expression and its replacement that set the
+// headerFile of a controller-gen generator to boilerplatePath. A bare generator gets the
+// headerFile. With an empty boilerplatePath, a generator that reads the default boilerplate
+// file loses its headerFile and the year, which is only used with the header.
+func makefileHeaderFileRewrite(generator, boilerplatePath string) (pattern, replacement string) {
+	if boilerplatePath == "" {
+		return makefileControllerGenPrefix + regexp.QuoteMeta(generator) + `:headerFile=["']?` +
+				regexp.QuoteMeta(hack.DefaultBoilerplatePath) + `["']?(?:,year=[^\s,]+)?([ \t]|$)`,
+			"${1}" + generator + "${2}"
+	}
+	// $ is escaped because the replacement expands ${1} and ${2}.
+	withHeaderFile := strings.ReplaceAll(generatorWithHeaderFile(generator, boilerplatePath), "$", "$$")
+	return makefileControllerGenPrefix + regexp.QuoteMeta(generator) + `([ \t]|$)`,
+		"${1}" + withHeaderFile + "${2}"
+}
+
+// setMakefileHeaderFile sets the headerFile of the object and applyconfiguration generators
+// of the controller-gen commands in the Makefile to boilerplatePath, as in the scaffolded
+// Makefile. An empty boilerplatePath removes the headerFile that points to the default
+// boilerplate file, while a custom headerFile is kept. A missing Makefile is not an error.
+// Returns true when the Makefile was changed.
+func setMakefileHeaderFile(makefilePath, boilerplatePath string) (bool, error) {
+	updated := false
+	for _, generator := range makefileHeaderFileGenerators {
+		pattern, replacement := makefileHeaderFileRewrite(generator, boilerplatePath)
+		content, err := os.ReadFile(makefilePath)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("failed to read %q: %w", makefilePath, err)
+		}
+		// ReplaceRegexInFile fails when nothing matches, so a Makefile that
+		// already matches is skipped.
+		if !regexp.MustCompile(pattern).Match(content) {
+			continue
+		}
+		if err := util.ReplaceRegexInFile(makefilePath, pattern, replacement); err != nil {
+			return updated, fmt.Errorf("failed to set the %s headerFile in %q: %w", generator, makefilePath, err)
+		}
+		updated = true
+	}
+	return updated, nil
 }

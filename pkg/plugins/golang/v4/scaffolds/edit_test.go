@@ -19,6 +19,9 @@ limitations under the License.
 package scaffolds
 
 import (
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -29,17 +32,38 @@ var _ = Describe("Edit scaffolding of the license header", func() {
 	Describe("setMakefileHeaderFile", func() {
 		//nolint:lll
 		const (
-			manifestsWithHeader    = "\t\"$(CONTROLLER_GEN)\" rbac:roleName=manager-role crd webhook applyconfiguration:headerFile=\"hack/boilerplate.go.txt\" paths=\"./...\" output:crd:artifacts:config=config/crd/bases\n"
-			manifestsWithoutHeader = "\t\"$(CONTROLLER_GEN)\" rbac:roleName=manager-role crd webhook applyconfiguration paths=\"./...\" output:crd:artifacts:config=config/crd/bases\n"
-			generateWithHeader     = "\t\"$(CONTROLLER_GEN)\" object:headerFile=\"hack/boilerplate.go.txt\",year=$(YEAR) paths=\"./...\"\n"
-			generateWithoutHeader  = "\t\"$(CONTROLLER_GEN)\" object paths=\"./...\"\n"
+			manifestsWithHeader = `	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook applyconfiguration:headerFile="hack/boilerplate.go.txt" paths="./..." output:crd:artifacts:config=config/crd/bases
+`
+			manifestsWithoutHeader = `	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook applyconfiguration paths="./..." output:crd:artifacts:config=config/crd/bases
+`
+			generateWithHeader = `	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./..."
+`
+			generateWithoutHeader = `	"$(CONTROLLER_GEN)" object paths="./..."
+`
 		)
+
+		var makefilePath string
+
+		BeforeEach(func() {
+			makefilePath = filepath.Join(GinkgoT().TempDir(), "Makefile")
+		})
+
+		// rewrite writes content to the Makefile, sets its headerFile and returns the result.
+		rewrite := func(content, boilerplatePath string) string {
+			GinkgoHelper()
+			Expect(os.WriteFile(makefilePath, []byte(content), 0o644)).To(Succeed())
+			_, err := setMakefileHeaderFile(makefilePath, boilerplatePath)
+			Expect(err).NotTo(HaveOccurred())
+			updated, err := os.ReadFile(makefilePath)
+			Expect(err).NotTo(HaveOccurred())
+			return string(updated)
+		}
 
 		It("should remove headerFile from the generate and manifests targets when there is no boilerplate", func() {
 			content := "manifests: controller-gen\n" + manifestsWithHeader +
 				"generate: controller-gen\n" + generateWithHeader
 
-			Expect(setMakefileHeaderFile(content, "")).To(Equal(
+			Expect(rewrite(content, "")).To(Equal(
 				"manifests: controller-gen\n" + manifestsWithoutHeader +
 					"generate: controller-gen\n" + generateWithoutHeader))
 		})
@@ -48,7 +72,7 @@ var _ = Describe("Edit scaffolding of the license header", func() {
 			content := "manifests: controller-gen\n" + manifestsWithoutHeader +
 				"generate: controller-gen\n" + generateWithoutHeader
 
-			Expect(setMakefileHeaderFile(content, hack.DefaultBoilerplatePath)).To(Equal(
+			Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(
 				"manifests: controller-gen\n" + manifestsWithHeader +
 					"generate: controller-gen\n" + generateWithHeader))
 		})
@@ -65,44 +89,91 @@ var _ = Describe("Edit scaffolding of the license header", func() {
 			withHeader := "generate: controller-gen\n" + generateWithHeader + manifestsWithHeader
 			withoutHeader := "generate: controller-gen\n" + generateWithoutHeader + manifestsWithoutHeader
 
-			Expect(setMakefileHeaderFile(withHeader, hack.DefaultBoilerplatePath)).To(Equal(withHeader))
-			Expect(setMakefileHeaderFile(withoutHeader, "")).To(Equal(withoutHeader))
+			Expect(os.WriteFile(makefilePath, []byte(withHeader), 0o644)).To(Succeed())
+			Expect(setMakefileHeaderFile(makefilePath, hack.DefaultBoilerplatePath)).To(BeFalse())
+			Expect(os.WriteFile(makefilePath, []byte(withoutHeader), 0o644)).To(Succeed())
+			Expect(setMakefileHeaderFile(makefilePath, "")).To(BeFalse())
+		})
+
+		It("should skip a project without a Makefile", func() {
+			Expect(setMakefileHeaderFile(makefilePath, hack.DefaultBoilerplatePath)).To(BeFalse())
+			_, err := os.Stat(makefilePath)
+			Expect(os.IsNotExist(err)).To(BeTrue())
 		})
 
 		It("should remove headerFile written by older releases without the year", func() {
-			content := "\t$(CONTROLLER_GEN) object:headerFile=\"hack/boilerplate.go.txt\" paths=\"./...\"\n"
+			content := `	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
+`
 
-			Expect(setMakefileHeaderFile(content, "")).To(Equal("\t$(CONTROLLER_GEN) object paths=\"./...\"\n"))
+			Expect(rewrite(content, "")).To(Equal(`	$(CONTROLLER_GEN) object paths="./..."
+`))
+		})
+
+		It("should remove headerFile with a fixed year", func() {
+			content := `	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt",year=2025 paths="./..."
+`
+
+			Expect(rewrite(content, "")).To(Equal(`	$(CONTROLLER_GEN) object paths="./..."
+`))
 		})
 
 		It("should keep a headerFile that points to another file", func() {
-			content := "\t\"$(CONTROLLER_GEN)\" object:headerFile=\"hack/custom.txt\" paths=\"./...\"\n"
+			content := `	"$(CONTROLLER_GEN)" object:headerFile="hack/custom.txt" paths="./..."
+`
 
-			Expect(setMakefileHeaderFile(content, "")).To(Equal(content))
+			Expect(rewrite(content, "")).To(Equal(content))
+			Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(content))
 		})
 
 		It("should remove a headerFile written with single quotes", func() {
-			content := "\t\"$(CONTROLLER_GEN)\" object:headerFile='hack/boilerplate.go.txt',year=$(YEAR) paths=\"./...\"\n"
+			content := `	"$(CONTROLLER_GEN)" object:headerFile='hack/boilerplate.go.txt',year=$(YEAR) paths="./..."
+`
 
-			Expect(setMakefileHeaderFile(content, "")).To(Equal("\t\"$(CONTROLLER_GEN)\" object paths=\"./...\"\n"))
+			Expect(rewrite(content, "")).To(Equal(`	"$(CONTROLLER_GEN)" object paths="./..."
+`))
 		})
 
 		It("should not change the arguments of other commands on the same line", func() {
-			content := "\t\"$(CONTROLLER_GEN)\" object paths=\"./...\" && cp object object.bak\n"
-			want := "\t\"$(CONTROLLER_GEN)\" object:headerFile=\"hack/boilerplate.go.txt\",year=$(YEAR)" +
-				" paths=\"./...\" && cp object object.bak\n"
+			content := `	"$(CONTROLLER_GEN)" object && cp object object.bak
+`
+			want := `	"$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) && cp object object.bak
+`
 
-			Expect(setMakefileHeaderFile(content, hack.DefaultBoilerplatePath)).To(Equal(want))
-			Expect(setMakefileHeaderFile(want, "")).To(Equal(content))
+			Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(want))
+			Expect(rewrite(want, "")).To(Equal(content))
+		})
+
+		It("should change a controller-gen command that follows another command", func() {
+			content := `	cd api && GOFLAGS=-mod=mod bin/controller-gen object
+`
+			want := `	cd api && GOFLAGS=-mod=mod bin/controller-gen object:headerFile="hack/boilerplate.go.txt",year=$(YEAR)
+`
+
+			Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(want))
+			Expect(rewrite(want, "")).To(Equal(content))
+		})
+
+		It("should change a controller-gen command continued on the next line", func() {
+			content := `	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook \
+		applyconfiguration paths="./..."
+`
+			want := `	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook \
+		applyconfiguration:headerFile="hack/boilerplate.go.txt" paths="./..."
+`
+
+			Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(want))
+			Expect(rewrite(want, "")).To(Equal(content))
 		})
 
 		It("should only change controller-gen commands", func() {
-			content := "# \"$(CONTROLLER_GEN)\" object:headerFile=\"hack/boilerplate.go.txt\",year=$(YEAR)\n" +
-				"\t@echo object applyconfiguration\n" +
-				"\tgo run ./tools object:headerFile=\"hack/boilerplate.go.txt\"\n"
+			content := `# "$(CONTROLLER_GEN)" object:headerFile="hack/boilerplate.go.txt",year=$(YEAR)
+	@echo object applyconfiguration
+	go run ./tools object:headerFile="hack/boilerplate.go.txt"
+	"$(CONTROLLER_GEN)" paths="./..." # object
+`
 
-			Expect(setMakefileHeaderFile(content, "")).To(Equal(content))
-			Expect(setMakefileHeaderFile(content, hack.DefaultBoilerplatePath)).To(Equal(content))
+			Expect(rewrite(content, "")).To(Equal(content))
+			Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(content))
 		})
 	})
 })

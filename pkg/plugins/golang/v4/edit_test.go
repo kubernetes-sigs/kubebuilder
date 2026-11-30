@@ -450,6 +450,15 @@ generate: controller-gen
 			var makefilePath, boilerplatePath string
 
 			BeforeEach(func() {
+				// The Makefile is updated with pluginutil, which works on the
+				// current directory, as when running kubebuilder edit.
+				oldWd, err := os.Getwd()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.Chdir(tmpDir)).To(Succeed())
+				DeferCleanup(func() {
+					Expect(os.Chdir(oldWd)).To(Succeed())
+				})
+
 				makefilePath = filepath.Join(tmpDir, "Makefile")
 				boilerplatePath = filepath.Join(tmpDir, "hack", "boilerplate.go.txt")
 			})
