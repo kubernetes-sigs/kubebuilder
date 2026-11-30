@@ -279,33 +279,6 @@ func (s *yamlStore) LoadFrom(path string) error {
 	return nil
 }
 
-// readRegularFile reads the file at the path. Another process can replace a checked file with a
-// pipe before it is read, so the path is opened without blocking and only a regular file is read.
-func readRegularFile(fs afero.Fs, path string) ([]byte, error) {
-	file, err := fs.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read %q file: %w", path, err)
-	}
-	defer func() {
-		_ = file.Close()
-	}()
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("failed to check %q: %w", path, err)
-	}
-	if class, _ := classifyInfo(path, info, nil); class != pathRegularFile {
-		return nil, fmt.Errorf("%q is %s", path, class)
-	}
-
-	in, err := afero.ReadAll(file)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read %q file: %w", path, err)
-	}
-
-	return in, nil
-}
-
 // Save implements store.Store interface
 func (s yamlStore) Save() error {
 	return s.SaveTo(DefaultPath)
