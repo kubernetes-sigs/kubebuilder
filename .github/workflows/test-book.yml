@@ -8,7 +8,7 @@ on:
       - 'docs/book/src/multiversion-tutorial/testdata/project/**'
       - 'docs/book/src/reference/webhook-self-signed-cert/**'
       - 'hack/docs/test_webhook_certs.sh'
-      - '.github/workflows/test-e2e-book.yml'
+      - '.github/workflows/test-book.yml'
   pull_request:
     paths:
       - 'docs/book/src/getting-started/testdata/project/**'
@@ -16,7 +16,7 @@ on:
       - 'docs/book/src/multiversion-tutorial/testdata/project/**'
       - 'docs/book/src/reference/webhook-self-signed-cert/**'
       - 'hack/docs/test_webhook_certs.sh'
-      - '.github/workflows/test-e2e-book.yml'
+      - '.github/workflows/test-book.yml'
 
 permissions: {}
       

@@ -3,13 +3,13 @@ name: External Plugin
 on:
   push:
     paths:
-      - 'pkg/'
-      - 'docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin'
+      - 'pkg/**'
+      - 'docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/**'
       - '.github/workflows/external-plugin.yml'
   pull_request:
     paths:
-      - 'pkg/'
-      - 'docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin'
+      - 'pkg/**'
+      - 'docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/**'
       - '.github/workflows/external-plugin.yml'
 
 permissions: {}

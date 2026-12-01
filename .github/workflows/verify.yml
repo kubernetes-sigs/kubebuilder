@@ -1,5 +1,6 @@
 name: "PR Title Verifier"
 
+# Pull requests only: a push has no title to check
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
