@@ -276,6 +276,10 @@ const makefileControllerGenPrefix = `(?m)(^\t[ \t]*(?:[^#\n]*?(?:&&|\|\|?|;)[ \t
 // makefileArgSeparator matches the blanks between two arguments, including a line continuation.
 const makefileArgSeparator = `(?:[ \t]|\\\r?\n)+`
 
+// makefileArgEnd matches what ends a generator argument: a blank, the end of the line or a
+// shell separator (;, &&, || or |) written right after it, which the replacement keeps.
+const makefileArgEnd = `([ \t;&|]|$)`
+
 // makefileHeaderFileGenerators are the controller-gen generators that read the boilerplate file.
 var makefileHeaderFileGenerators = []string{"object", makefileApplyConfigurationMarker}
 
@@ -296,12 +300,12 @@ func generatorWithHeaderFile(generator, boilerplatePath string) string {
 func makefileHeaderFileRewrite(generator, boilerplatePath string) (pattern, replacement string) {
 	if boilerplatePath == "" {
 		return makefileControllerGenPrefix + regexp.QuoteMeta(generator) + `:headerFile=["']?` +
-				regexp.QuoteMeta(hack.DefaultBoilerplatePath) + `["']?(?:,year=[^\s,]+)?([ \t]|$)`,
+				regexp.QuoteMeta(hack.DefaultBoilerplatePath) + `["']?(?:,year=[^\s,;&|]+)?` + makefileArgEnd,
 			"${1}" + generator + "${2}"
 	}
 	// $ is escaped because the replacement expands ${1} and ${2}.
 	withHeaderFile := strings.ReplaceAll(generatorWithHeaderFile(generator, boilerplatePath), "$", "$$")
-	return makefileControllerGenPrefix + regexp.QuoteMeta(generator) + `([ \t]|$)`,
+	return makefileControllerGenPrefix + regexp.QuoteMeta(generator) + makefileArgEnd,
 		"${1}" + withHeaderFile + "${2}"
 }
 
@@ -321,15 +325,21 @@ func setMakefileHeaderFile(makefilePath, boilerplatePath string) (bool, error) {
 		if err != nil {
 			return false, fmt.Errorf("failed to read %q: %w", makefilePath, err)
 		}
-		// ReplaceRegexInFile fails when nothing matches, so a Makefile that
-		// already matches is skipped.
-		if !regexp.MustCompile(pattern).Match(content) {
-			continue
+		// Each match starts at the beginning of a recipe line and its prefix can span the
+		// commands before the generator, so one pass changes a single controller-gen command
+		// per line. Replace again until nothing matches to change every command on the line.
+		// Every pass changes one generator argument that the pattern no longer matches, so the
+		// loop ends. ReplaceRegexInFile fails when nothing matches, so the check comes first.
+		re := regexp.MustCompile(pattern)
+		for re.Match(content) {
+			if err = util.ReplaceRegexInFile(makefilePath, pattern, replacement); err != nil {
+				return updated, fmt.Errorf("failed to set the %s headerFile in %q: %w", generator, makefilePath, err)
+			}
+			updated = true
+			if content, err = os.ReadFile(makefilePath); err != nil {
+				return updated, fmt.Errorf("failed to read %q: %w", makefilePath, err)
+			}
 		}
-		if err := util.ReplaceRegexInFile(makefilePath, pattern, replacement); err != nil {
-			return updated, fmt.Errorf("failed to set the %s headerFile in %q: %w", generator, makefilePath, err)
-		}
-		updated = true
 	}
 	return updated, nil
 }

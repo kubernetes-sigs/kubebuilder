@@ -153,6 +153,33 @@ var _ = Describe("Edit scaffolding of the license header", func() {
 			Expect(rewrite(want, "")).To(Equal(content))
 		})
 
+		It("should change every controller-gen command on the same line", func() {
+			content := `	$(CONTROLLER_GEN) object paths="./api/..." && $(CONTROLLER_GEN) object paths="./internal/..."
+`
+			want := `	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./api/..." && ` +
+				`$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./internal/..."
+`
+
+			Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(want))
+			Expect(rewrite(want, "")).To(Equal(content))
+		})
+
+		It("should keep the shell separator that follows the year", func() {
+			for _, separator := range []string{";", "&&", "||", "|"} {
+				content := `	$(CONTROLLER_GEN) object` + separator + ` echo done
+`
+				for _, year := range []string{"$(YEAR)", "2025"} {
+					withHeaderFile := `	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt",year=` +
+						year + separator + ` echo done
+`
+					Expect(rewrite(withHeaderFile, "")).To(Equal(content))
+				}
+				Expect(rewrite(content, hack.DefaultBoilerplatePath)).To(Equal(
+					`	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt",year=$(YEAR)` + separator + ` echo done
+`))
+			}
+		})
+
 		It("should change a controller-gen command continued on the next line", func() {
 			content := `	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook \
 		applyconfiguration paths="./..."
