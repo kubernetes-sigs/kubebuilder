@@ -60,8 +60,15 @@ type customFieldsState struct {
 	currentBlockStart int
 }
 
-// TemplateDeploymentFields applies all Deployment-specific transformations.
+// TemplateDeploymentFields applies all Deployment-specific transformations. The text of multi-line
+// values is hidden from them, as a line such as "replicas: 3" in an annotation is not a field.
 func TemplateDeploymentFields(detectedPrefix, chartName, yamlContent string) string {
+	return withBlockScalarsHidden(yamlContent, func(yamlContent string) string {
+		return templateDeploymentFields(detectedPrefix, chartName, yamlContent)
+	})
+}
+
+func templateDeploymentFields(detectedPrefix, chartName, yamlContent string) string {
 	yamlContent = templateReplicas(yamlContent)
 	yamlContent = templateImageReference(yamlContent)
 	yamlContent = TemplateServiceAccountNameInDeployment(detectedPrefix, chartName, yamlContent)
