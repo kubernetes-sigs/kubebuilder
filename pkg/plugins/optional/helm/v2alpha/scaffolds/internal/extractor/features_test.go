@@ -48,7 +48,7 @@ var _ = Describe("FeaturesExtractor", func() {
 			&ResourceSet{Deployment: deployment}, "test-project", "test-system")
 	}
 
-	Describe("DetectFeatures port defaults", func() {
+	Describe("the default ports", func() {
 		It("should default all ports when there is no deployment", func() {
 			features := detect(nil)
 
@@ -61,7 +61,7 @@ var _ = Describe("FeaturesExtractor", func() {
 
 	// Without the flag in the manifest, the manager listens on the default in its cmd/main.go,
 	// and the manifest's "health" port or probes say which port that is.
-	Describe("DetectFeatures health probe default port", func() {
+	Describe("the default port of the health probe server", func() {
 		manager := func(container map[string]any) *unstructured.Unstructured {
 			container[keyName] = valManager
 			container[keyImage] = valControllerImage
@@ -119,7 +119,7 @@ var _ = Describe("FeaturesExtractor", func() {
 		})
 	})
 
-	Describe("DetectFeatures health probe bind address", func() {
+	Describe("the health probe bind address of the manager", func() {
 		It("should be empty when the bind-address arg is absent", func() {
 			features := detect(deploymentWithManagerArgs("--leader-elect"))
 
@@ -223,7 +223,7 @@ var _ = Describe("FeaturesExtractor", func() {
 		})
 	})
 
-	Describe("DetectFeatures metrics secure", func() {
+	Describe("whether the manager serves metrics over HTTPS", func() {
 		It("should leave the value unset when the arg is absent", func() {
 			features := detect(deploymentWithManagerArgs("--leader-elect"))
 
@@ -291,7 +291,7 @@ var _ = Describe("FeaturesExtractor", func() {
 		})
 	})
 
-	Describe("DetectFeatures webhook port", func() {
+	Describe("the webhook port of the manager", func() {
 		It("uses the webhook Service targetPort, not the exposed port, when the deployment omits it", func() {
 			deployment := makeDeployment(deploymentOpts{
 				containers: []map[string]any{{keyName: valManager, keyImage: valControllerImage}},

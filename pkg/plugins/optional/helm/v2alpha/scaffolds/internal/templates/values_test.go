@@ -314,7 +314,7 @@ var _ = Describe("HelmValues", func() {
 	})
 
 	Describe("Custom ports extraction", func() {
-		DescribeTable("port values emitted from detected features",
+		DescribeTable("writes the ports and the health probe address that the manager flags of the project set",
 			func(metricsPort, webhookPort int, healthProbeBindAddress string, wantMetrics, wantWebhook int,
 				wantHealthProbe string,
 			) {

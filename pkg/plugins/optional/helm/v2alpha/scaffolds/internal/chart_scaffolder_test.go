@@ -34,7 +34,7 @@ const (
 )
 
 var _ = Describe("ChartScaffolder", func() {
-	Describe("PrepareTemplates", func() {
+	Describe("preparing the chart templates from the kustomize output", func() {
 		It("should add the generic metrics NetworkPolicy when it is missing", func() {
 			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
 			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithoutNetworkPolicy), 0o600)).To(Succeed())

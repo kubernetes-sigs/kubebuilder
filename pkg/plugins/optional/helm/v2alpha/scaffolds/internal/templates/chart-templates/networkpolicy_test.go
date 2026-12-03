@@ -28,7 +28,7 @@ import (
 const helmChartOutputDir = "dist"
 
 var _ = Describe("NetworkPolicy", func() {
-	Context("SetTemplateDefaults", func() {
+	Context("the file path and what happens to an existing file", func() {
 		var networkPolicy *NetworkPolicy
 
 		BeforeEach(func() {
@@ -39,26 +39,26 @@ var _ = Describe("NetworkPolicy", func() {
 			networkPolicy.InjectProjectName("test-project")
 		})
 
-		It("should set the correct path", func() {
+		It("should write to templates/network-policy/allow-metrics-traffic.yaml in the output dir", func() {
 			err := networkPolicy.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(networkPolicy.Path).To(Equal("dist/chart/templates/network-policy/allow-metrics-traffic.yaml"))
 		})
 
-		It("should use default output dir when not specified", func() {
+		It("should use the dist output dir when none is set", func() {
 			networkPolicy.OutputDir = ""
 			err := networkPolicy.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(networkPolicy.Path).To(Equal("dist/chart/templates/network-policy/allow-metrics-traffic.yaml"))
 		})
 
-		It("should set OverwriteFile action when Force is true", func() {
+		It("should overwrite an existing file when Force is true", func() {
 			err := networkPolicy.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(networkPolicy.IfExistsAction).To(Equal(machinery.OverwriteFile))
 		})
 
-		It("should set SkipFile action when Force is false", func() {
+		It("should keep an existing file when Force is false", func() {
 			networkPolicy.Force = false
 			err := networkPolicy.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())

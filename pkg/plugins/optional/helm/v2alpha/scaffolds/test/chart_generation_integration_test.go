@@ -80,8 +80,8 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 		}
 	})
 
-	Context("Basic Functionality", func() {
-		It("should generate valid helm chart with dynamic templates", func() {
+	Context("a project with a CRD and RBAC", func() {
+		It("should generate a chart whose templates follow the config/ directories", func() {
 			kustomizeYAML := createKustomizeWithCRDAndRBAC("test-project")
 			err := setupKustomizeFile(manifestsFile, kustomizeYAML)
 			Expect(err).NotTo(HaveOccurred())
@@ -432,7 +432,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Entry("false: only the manager is skipped", []string{"--set", "manager.enabled=false"}, false),
 			Entry("removed, as in a values.yaml from before the value existed",
 				[]string{"--set", "manager.enabled=null"}, true),
-			Entry("\"true\" as a string", []string{"--set-string", "manager.enabled=true"}, true),
+			Entry("manager.enabled set to the string \"true\"", []string{"--set-string", "manager.enabled=true"}, true),
 		)
 
 		It("finds the manager by its control-plane label when its name and container do not say so", func() {
@@ -508,18 +508,18 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				By("the ServiceAccount manifest is created only when the chart owns the SA")
 				Expect(hasServiceAccountManifest(rendered)).To(Equal(wantManifest))
 			},
-			Entry("defaults (enabled=true, no name): chart creates and uses the generated SA",
+			Entry("the default values, enabled and no name: the chart creates and uses its own ServiceAccount",
 				[]string{}, generatedName, true),
-			Entry("enabled=true with a custom name: name ignored, chart owns the SA",
+			Entry("enabled with a custom name: the name is ignored and the chart owns the ServiceAccount",
 				[]string{"--set", "serviceAccount.enabled=true", "--set", "serviceAccount.name=custom-sa"},
 				generatedName, true),
-			Entry("enabled=false with a name: uses the external SA, creates none",
+			Entry("disabled with a name: the chart uses that external ServiceAccount and creates none",
 				[]string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=external-sa"},
 				"external-sa", false),
-			Entry("enabled=false with name=default: opts into the namespace default SA, creates none",
+			Entry("disabled with the name default: the namespace default ServiceAccount, and none created",
 				[]string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=default"},
 				"default", false),
-			Entry("enabled null with a name: behaves as disabled, uses that name, creates none",
+			Entry("enabled set to null with a name: read as disabled, that name is used and none created",
 				[]string{"--set", "serviceAccount.enabled=null", "--set", "serviceAccount.name=external-sa"},
 				"external-sa", false),
 		)
@@ -548,21 +548,21 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				Expect(subjects).NotTo(BeEmpty())
 				Expect(subjects).To(HaveEach(wantName))
 			},
-			Entry("cluster-scoped, default SA", []string{}, generatedName),
-			Entry("namespaced, default SA",
+			Entry("cluster-scoped RBAC, the ServiceAccount of the chart", []string{}, generatedName),
+			Entry("namespaced RBAC, the ServiceAccount of the chart",
 				[]string{"--set", "rbac.namespaced=true"}, generatedName),
-			Entry("cluster-scoped, external SA",
+			Entry("cluster-scoped RBAC, an external ServiceAccount",
 				[]string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=external-sa"},
 				"external-sa"),
-			Entry("namespaced, external SA",
+			Entry("namespaced RBAC, an external ServiceAccount",
 				[]string{
 					"--set", "rbac.namespaced=true",
 					"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=external-sa",
 				},
 				"external-sa"),
-			Entry("cluster-scoped, explicit name=default",
+			Entry("cluster-scoped RBAC, the namespace default ServiceAccount",
 				[]string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=default"}, "default"),
-			Entry("namespaced, explicit name=default",
+			Entry("namespaced RBAC, the namespace default ServiceAccount",
 				[]string{
 					"--set", "rbac.namespaced=true",
 					"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=default",
@@ -572,7 +572,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 
 		// Scope rules from helm-v2-alpha.md: manager bindings switch with rbac.namespaced,
 		// leader-election is always a RoleBinding, metrics-auth is always a ClusterRoleBinding.
-		DescribeTable("applies the documented RBAC scope rules for SA-bearing bindings",
+		DescribeTable("applies the documented RBAC scope rules to the bindings of the ServiceAccount",
 			func(setArgs []string, wantClusterRoleBindings, wantRoleBindings int) {
 				rendered := renderChart(setArgs...)
 
@@ -583,18 +583,18 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				By("whatever bindings render, their SA subjects stay consistent")
 				Expect(saSubjectNames(rendered)).To(HaveEach(generatedName))
 			},
-			Entry("cluster-scoped, metrics off: manager CRB + leader-election RB",
+			Entry("cluster-scoped RBAC, metrics off: a manager ClusterRoleBinding and a leader-election RoleBinding",
 				[]string{}, 1, 1),
-			Entry("namespaced, metrics off: manager switches to RB, leader-election RB, no CRB",
+			Entry("namespaced RBAC, metrics off: manager and leader-election RoleBindings, no ClusterRoleBinding",
 				[]string{"--set", "rbac.namespaced=true"}, 0, 2),
-			Entry("cluster-scoped, metrics on: manager CRB + metrics-auth CRB",
+			Entry("cluster-scoped RBAC, metrics on: manager and metrics-auth ClusterRoleBindings",
 				[]string{"--set", "metrics.enabled=true", "--set", "metrics.secure=true"}, 2, 1),
-			Entry("namespaced, metrics on: metrics-auth stays CRB, manager+leader-election RB",
+			Entry("namespaced RBAC, metrics on: a metrics-auth ClusterRoleBinding, manager and leader-election RoleBindings",
 				[]string{"--set", "rbac.namespaced=true", "--set", "metrics.enabled=true", "--set", "metrics.secure=true"},
 				1, 2),
 		)
 
-		It("never leaks the generated name when an external SA is selected", func() {
+		It("never leaks the generated name when an external ServiceAccount is selected", func() {
 			rendered := renderChart("--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=external-sa")
 			Expect(rendered).NotTo(ContainSubstring("serviceAccountName: " + generatedName))
 		})
@@ -1328,7 +1328,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Entry("with metrics and webhook enabled", "true", "true"),
 			Entry("with only metrics enabled", "true", "false"),
 			Entry("with only webhook enabled", "false", "true"),
-			Entry("with both disabled", "false", "false"),
+			Entry("with metrics and webhook disabled", "false", "false"),
 		)
 
 		It("suppresses the metrics policy when metrics are disabled but keeps the webhook policy", func() {
@@ -1492,7 +1492,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 		webhookSettings := []TableEntry{
 			Entry("the default value", nil, "9443"),
 			Entry("a custom port", []string{"--set", "webhook.port=9444"}, "9444"),
-			Entry("webhooks disabled",
+			Entry("webhook.enabled set to false",
 				[]string{"--set", "webhook.enabled=false", "--set", "certManager.enabled=false"}, ""),
 		}
 
@@ -1626,14 +1626,14 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			func(healthProbeArg, port, wantArg, wantPort string) {
 				expectServer(render(healthProbeArg, port), wantArg, wantPort)
 			},
-			Entry("no flag: no flag, the manager's default port", "", "8081", "", "8081"),
-			Entry("port only", ":8081", "8081", ":8081", "8081"),
-			Entry("all interfaces", "0.0.0.0:8081", "8081", "0.0.0.0:8081", "8081"),
+			Entry("a project without the flag: no flag, and the manager's default port", "", "8081", "", "8081"),
+			Entry("a port without a host", ":8081", "8081", ":8081", "8081"),
+			Entry("all interfaces, 0.0.0.0, and a port", "0.0.0.0:8081", "8081", "0.0.0.0:8081", "8081"),
 			Entry("localhost and a custom port", "localhost:9440", "9440", "localhost:9440", "9440"),
-			Entry("IPv4 address", "127.0.0.1:9440", "9440", "127.0.0.1:9440", "9440"),
-			Entry("IPv6 address", "[::1]:9091", "9091", "[::1]:9091", "9091"),
-			Entry("custom port", ":8082", "8082", ":8082", "8082"),
-			Entry("turned off: no port and no probes", "0", "8081", "0", ""),
+			Entry("an IPv4 address and a port", "127.0.0.1:9440", "9440", "127.0.0.1:9440", "9440"),
+			Entry("an IPv6 address and a port", "[::1]:9091", "9091", "[::1]:9091", "9091"),
+			Entry("another port without a host", ":8082", "8082", ":8082", "8082"),
+			Entry("0, which turns the server off: no port and no probes", "0", "8081", "0", ""),
 		)
 
 		DescribeTable("follows manager.healthProbeBindAddress when it is set",
@@ -1648,13 +1648,13 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				[]string{"--set", "manager.healthProbeBindAddress=[::1]:9091"}, "[::1]:9091", "9091"),
 			Entry("an address for a manager without the flag", "",
 				[]string{"--set", "manager.healthProbeBindAddress=:9000"}, ":9000", "9000"),
-			Entry("empty: no flag, the manager's default port", ":8081",
+			Entry("an empty address: no flag, and the manager's default port", ":8081",
 				[]string{"--set", "manager.healthProbeBindAddress="}, "", "8081"),
 			Entry("removed, as in a values.yaml from before the value existed", ":8081",
 				[]string{"--set", "manager.healthProbeBindAddress=null"}, "", "8081"),
-			Entry("\"0\" as a string: turned off", ":8081",
+			Entry("the string \"0\", which turns the server off", ":8081",
 				[]string{"--set-string", "manager.healthProbeBindAddress=0"}, "0", ""),
-			Entry("0 as a number: turned off", ":8081",
+			Entry("0 as a number, which turns the server off", ":8081",
 				[]string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
 			Entry("an address for a manager that turns the server off", "0",
 				[]string{"--set", "manager.healthProbeBindAddress=:8081"}, ":8081", "8081"),
@@ -1677,7 +1677,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Entry("the default value", nil, "localhost:9440", "9440"),
 			Entry("a host and a custom port",
 				[]string{"--set", "manager.healthProbeBindAddress=localhost:9441"}, "localhost:9441", "9441"),
-			Entry("0 as a number: turned off",
+			Entry("0 as a number, which turns the server off",
 				[]string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
 		)
 
@@ -1698,7 +1698,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Entry("the default value", nil, ":8081", "8081"),
 			Entry("a custom port",
 				[]string{"--set", "manager.healthProbeBindAddress=:9001"}, ":9001", "9001"),
-			Entry("0 as a number: turned off",
+			Entry("0 as a number, which turns the server off",
 				[]string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
 		)
 
@@ -1720,7 +1720,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Entry("the default value", nil, ":8081", "8081"),
 			Entry("a custom port",
 				[]string{"--set", "manager.healthProbeBindAddress=:9001"}, ":9001", "9001"),
-			Entry("0 as a number: turned off",
+			Entry("0 as a number, which turns the server off",
 				[]string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
 		)
 
@@ -1780,7 +1780,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				},
 				Entry("the default value: no flag, the port of the project's manifest", nil, "", "9440"),
 				Entry("another port", []string{"--set", "manager.healthProbeBindAddress=:9441"}, ":9441", "9441"),
-				Entry("0 as a number: turned off", []string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
+				Entry("0 as a number, which turns the server off", []string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
 			)
 
 			// LivenessEndpointName and ReadinessEndpointName set to /livez and /ready in
@@ -1806,7 +1806,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				},
 				Entry("the default value", nil, ":9440", "9440"),
 				Entry("another port", []string{"--set", "manager.healthProbeBindAddress=:9441"}, ":9441", "9441"),
-				Entry("0 as a number: turned off", []string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
+				Entry("0 as a number, which turns the server off", []string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
 			)
 
 			// Both healthz.Ping checks removed from cmd/main.go, so /healthz and /readyz answer
@@ -1830,7 +1830,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				},
 				Entry("the default value", nil, ":8081", "8081"),
 				Entry("another port", []string{"--set", "manager.healthProbeBindAddress=:9441"}, ":9441", "9441"),
-				Entry("0 as a number: turned off", []string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
+				Entry("0 as a number, which turns the server off", []string{"--set", "manager.healthProbeBindAddress=0"}, "0", ""),
 			)
 		})
 

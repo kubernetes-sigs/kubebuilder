@@ -26,7 +26,7 @@ import (
 )
 
 var _ = Describe("Notes", func() {
-	Context("SetTemplateDefaults", func() {
+	Context("the file path and what happens to an existing file", func() {
 		var notes *Notes
 
 		BeforeEach(func() {
@@ -37,27 +37,27 @@ var _ = Describe("Notes", func() {
 			notes.InjectProjectName("test-project")
 		})
 
-		It("should set the correct path", func() {
+		It("should write to templates/NOTES.txt in the output dir", func() {
 			err := notes.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(notes.Path).To(Equal("dist/chart/templates/NOTES.txt"))
 		})
 
-		It("should use default output dir when not specified", func() {
+		It("should use the dist output dir when none is set", func() {
 			notes.OutputDir = ""
 			err := notes.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(notes.Path).To(Equal("dist/chart/templates/NOTES.txt"))
 		})
 
-		It("should set OverwriteFile action when Force is true", func() {
+		It("should overwrite an existing file when Force is true", func() {
 			notes.Force = true
 			err := notes.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(notes.IfExistsAction).To(Equal(machinery.OverwriteFile))
 		})
 
-		It("should set SkipFile action when Force is false", func() {
+		It("should keep an existing file when Force is false", func() {
 			notes.Force = false
 			err := notes.SetTemplateDefaults()
 			Expect(err).NotTo(HaveOccurred())

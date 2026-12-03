@@ -108,7 +108,7 @@ var _ = Describe("kubebuilder", func() {
 			})
 		})
 
-		It("should work with Helm chart customizations (fullnameOverride and cert-manager)", func() {
+		It("installs and runs the chart with fullnameOverride and cert-manager set in the values", func() {
 			By("generating a full-featured project with webhooks, metrics, and conversion webhooks")
 			helpers.GenerateV4(kbc)
 

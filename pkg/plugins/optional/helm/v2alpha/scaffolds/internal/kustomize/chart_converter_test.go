@@ -91,15 +91,15 @@ var _ = Describe("ChartConverter", func() {
 		)
 	})
 
-	Context("NewChartConverter", func() {
-		It("should create a converter with correct properties", func() {
+	Context("a new chart converter", func() {
+		It("should keep the resources, the project name as the prefix and the dist output dir", func() {
 			Expect(converter.resources).To(Equal(resources))
 			Expect(converter.detectedPrefix).To(Equal(testProjectName))
 			Expect(converter.outputDir).To(Equal("dist"))
 		})
 	})
 
-	Context("WriteChartFiles", func() {
+	Context("writing the chart files", func() {
 		It("should write chart files to filesystem", func() {
 			// Add some resources to test with
 			serviceAccount := &unstructured.Unstructured{}
@@ -161,7 +161,7 @@ var _ = Describe("ChartConverter", func() {
 		})
 	})
 
-	Context("kustomize-derived templates regenerate", func() {
+	Context("templates converted from the kustomize output", func() {
 		It("always regenerates kustomize-provided templates to match the source", func() {
 			networkPolicy := &unstructured.Unstructured{}
 			networkPolicy.SetAPIVersion("networking.k8s.io/v1")
@@ -592,7 +592,7 @@ var _ = Describe("ChartConverter", func() {
 		})
 	})
 
-	Context("ExtractPortFromArg", func() {
+	Context("reading the port of a bind address arg", func() {
 		It("should extract port from :PORT format", func() {
 			port := extractor.ExtractPortFromArg("--metrics-bind-address=:8443")
 			Expect(port).To(Equal(8443))
@@ -628,7 +628,7 @@ var _ = Describe("ChartConverter", func() {
 		})
 	})
 
-	Context("Extras Directory", func() {
+	Context("resources placed in the extras directory", func() {
 		It("should place ConfigMap in extras directory", func() {
 			// Create a ConfigMap that doesn't fit standard categories
 			configMap := &unstructured.Unstructured{}

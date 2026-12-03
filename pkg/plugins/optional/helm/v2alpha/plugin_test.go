@@ -30,21 +30,21 @@ var _ = Describe("Plugin", func() {
 		p = Plugin{}
 	})
 
-	Context("Name", func() {
-		It("should return the correct plugin name", func() {
+	Context("the plugin name", func() {
+		It("should be helm.kubebuilder.io", func() {
 			Expect(p.Name()).To(Equal("helm.kubebuilder.io"))
 		})
 	})
 
-	Context("Version", func() {
-		It("should return version 2-alpha", func() {
+	Context("the plugin version", func() {
+		It("should be 2-alpha", func() {
 			version := p.Version()
 			Expect(version.Number).To(Equal(2))
 			Expect(version.Stage.String()).To(Equal("alpha"))
 		})
 	})
 
-	Context("SupportedProjectVersions", func() {
+	Context("the supported project versions", func() {
 		It("should support project version 3", func() {
 			versions := p.SupportedProjectVersions()
 			expectedVersion := config.Version{Number: 3}
@@ -52,15 +52,15 @@ var _ = Describe("Plugin", func() {
 		})
 	})
 
-	Context("GetEditSubcommand", func() {
-		It("should return an edit subcommand", func() {
+	Context("the edit subcommand", func() {
+		It("should be provided", func() {
 			subcommand := p.GetEditSubcommand()
 			Expect(subcommand).NotTo(BeNil())
 		})
 	})
 
-	Context("DeprecationWarning", func() {
-		It("should return empty string since v2-alpha is not deprecated", func() {
+	Context("the deprecation warning", func() {
+		It("should be empty since v2-alpha is not deprecated", func() {
 			warning := p.DeprecationWarning()
 			Expect(warning).To(BeEmpty())
 		})

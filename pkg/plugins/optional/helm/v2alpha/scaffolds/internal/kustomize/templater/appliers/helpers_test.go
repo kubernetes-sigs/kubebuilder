@@ -48,7 +48,7 @@ var _ = Describe("blockScalarLines", func() {
 			"a: |2-\n    indented\n  text\nb: >+\n  folded\nc: d", []bool{false, true, true, false, true, false}),
 		Entry("blank lines inside the text",
 			"a: |\n  one\n\n  two\nb: c", []bool{false, true, true, true, false}),
-		Entry("a list item value",
+		Entry("a multi-line value that is a list item",
 			"- |\n  labels:\n- name: x", []bool{false, true, false}),
 		Entry("a value in a list item, followed by the item's other keys",
 			"- command: |\n    labels:\n  name: x", []bool{false, true, false}),
@@ -383,7 +383,7 @@ var _ = Describe("FindManagerContainerRange", func() {
 		Expect(rangeContent).To(ContainSubstring("--leader-elect"))
 	})
 
-	It("should work on real yaml.Marshal output with sidecar before manager", func() {
+	It("finds the manager container in sigs.k8s.io/yaml output when a sidecar comes before it", func() {
 		deployment := map[string]any{
 			apiVersionKey: "apps/v1",
 			kindKey:       "Deployment",
