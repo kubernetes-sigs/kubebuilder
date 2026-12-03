@@ -192,18 +192,23 @@ fi
 			Expect(got[1:]).To(Equal([]string{got[0], strings.Fields(got[0])[5] + " run"}))
 		})
 
-		It("should build the custom binary on every run when a plugin has a local path", func() {
-			By("using a plugin from a local directory")
-			gcl := "version: v2.15.0\nplugins:\n  - module: example.com/localplugin\n    path: ./hack/localplugin\n"
-			Expect(os.WriteFile(filepath.Join(kbc.Dir, ".custom-gcl.yml"), []byte(gcl), 0o644)).To(Succeed())
-			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
-			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
-			got := calls()
-			Expect(got).To(HaveLen(4))
-			Expect(got[0]).To(MatchRegexp(`^golangci-lint custom --destination \S+ --name golangci-lint-custom-\d+$`))
-			run := strings.Fields(got[0])[5] + " run"
-			Expect(got).To(Equal([]string{got[0], run, got[0], run}))
-		})
+		DescribeTable("should build the custom binary on every run when a plugin has a local path",
+			func(plugin string) {
+				By("using a plugin from a local directory")
+				gcl := "version: v2.15.0\nplugins:\n" + plugin
+				Expect(os.WriteFile(filepath.Join(kbc.Dir, ".custom-gcl.yml"), []byte(gcl), 0o644)).To(Succeed())
+				Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+				Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+				got := calls()
+				Expect(got).To(HaveLen(4))
+				Expect(got[0]).To(MatchRegexp(`^golangci-lint custom --destination \S+ --name golangci-lint-custom-\d+$`))
+				run := strings.Fields(got[0])[5] + " run"
+				Expect(got).To(Equal([]string{got[0], run, got[0], run}))
+			},
+			Entry("in block style", "  - module: example.com/localplugin\n    path: ./hack/localplugin\n"),
+			Entry("with a quoted key", "  - module: example.com/localplugin\n    \"path\": ./hack/localplugin\n"),
+			Entry("in flow style", "  - {module: example.com/localplugin, path: ./hack/localplugin}\n"),
+		)
 
 		It("should run the plain binary when there is no .custom-gcl.yml", func() {
 			Expect(os.Remove(filepath.Join(kbc.Dir, ".custom-gcl.yml"))).To(Succeed())
