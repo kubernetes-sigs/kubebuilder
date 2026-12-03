@@ -58,80 +58,71 @@ func (f *HelmHelpers) SetTemplateDefaults() error {
 	return nil
 }
 
-// generateHelpersTemplate creates the _helpers.tpl content with project-specific template names
+// generateHelpersTemplate returns the content of _helpers.tpl. Helper names start with the project
+// name, so they do not collide when the chart is a dependency of another chart.
 func (f *HelmHelpers) generateHelpersTemplate() string {
-	// Use project name as prefix (e.g., "project-v4-with-plugins")
-	// This creates templates like "project-v4-with-plugins.name" instead of generic "chart.name"
-	// preventing collisions when chart is used as a Helm dependency
-	prefix := f.ProjectName
-
-	return fmt.Sprintf(helmHelpersTemplate, prefix, prefix, prefix, prefix, prefix, prefix, prefix)
+	return "{{`" + fmt.Sprintf(helmHelpersTemplate, f.ProjectName) + "`}}\n"
 }
 
-const helmHelpersTemplate = `{{` + "`" + `{{/*
-Expand the name of the chart.
-*/}}` + "`" + `}}
-{{` + "`" + `{{- define "%s.name" -}}` + "`" + `}}
-{{` + "`" + `{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
+const helmHelpersTemplate = `{{/*
+Chart name: nameOverride if set, otherwise the name in Chart.yaml. Truncated to 63 characters.
+*/}}
+{{- define "%[1]s.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- end }}
 
-{{` + "`" + `{{/*
-Create a default fully qualified app name.
-We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
-If release name contains chart name it will be used as a full name.
-*/}}` + "`" + `}}
-{{` + "`" + `{{- define "%s.fullname" -}}` + "`" + `}}
-{{` + "`" + `{{- if .Values.fullnameOverride }}` + "`" + `}}
-{{` + "`" + `{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}` + "`" + `}}
-{{` + "`" + `{{- else }}` + "`" + `}}
-{{` + "`" + `{{- $name := default .Chart.Name .Values.nameOverride }}` + "`" + `}}
-{{` + "`" + `{{- if contains $name .Release.Name }}` + "`" + `}}
-{{` + "`" + `{{- .Release.Name | trunc 63 | trimSuffix "-" }}` + "`" + `}}
-{{` + "`" + `{{- else }}` + "`" + `}}
-{{` + "`" + `{{- printf "%%s-%%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
+{{/*
+Prefix of every resource name: fullnameOverride if set, otherwise the release name and the chart
+name. When the release name contains the chart name, only the release name is used. Truncated to
+63 characters.
+*/}}
+{{- define "%[1]s.fullname" -}}
+{{- if .Values.fullnameOverride }}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- $chartName := default .Chart.Name .Values.nameOverride }}
+{{- if contains $chartName .Release.Name }}
+{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- else }}
+{{- printf "%%s-%%s" .Release.Name $chartName | trunc 63 | trimSuffix "-" }}
+{{- end }}
+{{- end }}
+{{- end }}
 
-{{` + "`" + `{{/*
-Namespace for generated references.
-Always uses the Helm release namespace.
-*/}}` + "`" + `}}
-{{` + "`" + `{{- define "%s.namespaceName" -}}` + "`" + `}}
-{{` + "`" + `{{- .Release.Namespace }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
+{{/*
+Release namespace.
+*/}}
+{{- define "%[1]s.namespaceName" -}}
+{{- .Release.Namespace }}
+{{- end }}
 
-{{` + "`" + `{{/*
-Resource name with proper truncation for Kubernetes 63-character limit.
-Takes a dict with:
-  - .suffix: Resource name suffix (e.g., "metrics", "webhook")
-  - .context: Template context (root context with .Values, .Release, etc.)
-Dynamically calculates safe truncation to ensure total name length <= 63 chars.
-*/}}` + "`" + `}}
-{{` + "`" + `{{- define "%s.resourceName" -}}` + "`" + `}}
-{{` + "`" + `{{- $fullname := include "%s.fullname" .context }}` + "`" + `}}
-{{` + "`" + `{{- $suffix := .suffix }}` + "`" + `}}
-{{` + "`" + `{{- $maxLen := sub 62 (len $suffix) | int }}` + "`" + `}}
-{{` + "`" + `{{- if gt (len $fullname) $maxLen }}` + "`" + `}}
-{{` + "`" + `{{- printf "%%s-%%s" (trunc $maxLen $fullname | trimSuffix "-") $suffix ` +
-	`| trunc 63 | trimSuffix "-" }}` + "`" + `}}
-{{` + "`" + `{{- else }}` + "`" + `}}
-{{` + "`" + `{{- printf "%%s-%%s" $fullname $suffix | trunc 63 | trimSuffix "-" }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
+{{/*
+Resource name: the full name and the suffix, truncated to 63 characters. The full name is
+shortened first, so the suffix stays whole.
+Usage: include "%[1]s.resourceName" (dict "suffix" "<suffix>" "context" $)
+*/}}
+{{- define "%[1]s.resourceName" -}}
+{{- $fullname := include "%[1]s.fullname" .context }}
+{{- $suffix := .suffix }}
+{{- $maxFullnameLength := sub 62 (len $suffix) | int }}
+{{- if gt (len $fullname) $maxFullnameLength }}
+{{- $fullname = trunc $maxFullnameLength $fullname | trimSuffix "-" }}
+{{- end }}
+{{- printf "%%s-%%s" $fullname $suffix | trunc 63 | trimSuffix "-" }}
+{{- end }}
 
-{{` + "`" + `{{/*
-ServiceAccount name to use.
-When enabled, use the chart's ServiceAccount name.
-When disabled, serviceAccount.name must be set; use "default" to pick the namespace default ServiceAccount.
-*/}}` + "`" + `}}
-{{` + "`" + `{{- define "%s.serviceAccountName" -}}` + "`" + `}}
-{{` + "`" + `{{- if .Values.serviceAccount.enabled }}` + "`" + `}}
-{{` + "`" + `{{- include "%s.resourceName" (dict "suffix" "controller-manager" "context" .) }}` + "`" + `}}
-{{` + "`" + `{{- else }}` + "`" + `}}
-{{` + "`" + `{{- required "serviceAccount.name is required when serviceAccount.enabled=false ` +
-	`(set name: default explicitly to use the namespace default ServiceAccount)" .Values.serviceAccount.name }}` +
-	"`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
-{{` + "`" + `{{- end }}` + "`" + `}}
+{{/*
+ServiceAccount of the manager: the chart's ServiceAccount when serviceAccount.enabled is true,
+otherwise serviceAccount.name. Use "default" for the default ServiceAccount of the namespace.
+*/}}
+{{- define "%[1]s.serviceAccountName" -}}
+{{- if .Values.serviceAccount.enabled }}
+{{- include "%[1]s.resourceName" (dict "suffix" "controller-manager" "context" .) }}
+{{- else }}
+{{- $errorMessage := list
+  "serviceAccount.name is required when serviceAccount.enabled is false. Set it to an existing"
+  "ServiceAccount, or to \"default\" to use the default ServiceAccount of the namespace" | join " " }}
+{{- required $errorMessage .Values.serviceAccount.name }}
+{{- end }}
+{{- end }}
 `
