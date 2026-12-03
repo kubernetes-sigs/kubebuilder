@@ -86,6 +86,8 @@ var _ = Describe("Init Scaffolding Integration Test", func() {
 	Context("golangci-lint target", func() {
 		// fakeGolangciLint stands in for golangci-lint so the specs need no network. It logs each
 		// call and, for "custom", copies itself to the requested name like the real command does.
+		// When $FAKE_LINT_LOG.fail exists, "custom" leaves a partly written binary and fails, like a
+		// copy that runs out of disk space.
 		const fakeGolangciLint = `#!/bin/sh
 echo "$(basename "$0") $*" >> "$FAKE_LINT_LOG"
 if [ "$1" = custom ]; then
@@ -96,6 +98,11 @@ if [ "$1" = custom ]; then
     esac
     shift
   done
+  if [ -f "$FAKE_LINT_LOG.fail" ]; then
+    head -c 10 "$0" > "$dest/$name"
+    chmod +x "$dest/$name"
+    exit 1
+  fi
   cp "$0" "$dest/$name"
 fi
 `
@@ -166,6 +173,23 @@ fi
 			rebuilt := strings.Fields(got[4])[5]
 			Expect(rebuilt).NotTo(Equal(custom))
 			Expect(got[5:]).To(Equal([]string{rebuilt + " run", rebuilt + " run"}))
+		})
+
+		It("should not keep a partly written custom binary when the build fails", func() {
+			By("failing the build after it has started writing the binary")
+			Expect(os.WriteFile(callsLog+".fail", nil, 0o644)).To(Succeed())
+			command := exec.Command("make", "--no-print-directory", "lint", "GOLANGCI_LINT_VERSION="+fakeVersion)
+			output, err := kbc.Run(command)
+			Expect(err).To(HaveOccurred(), string(output))
+			Expect(filepath.Glob(filepath.Join(kbc.Dir, "bin", "golangci-lint-custom*"))).To(BeEmpty())
+
+			By("building it again on the next run")
+			Expect(os.Remove(callsLog + ".fail")).To(Succeed())
+			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+			got := calls()
+			Expect(got).To(HaveLen(3))
+			Expect(got[0]).To(MatchRegexp(`^golangci-lint custom --destination \S+ --name golangci-lint-custom-\d+$`))
+			Expect(got[1:]).To(Equal([]string{got[0], strings.Fields(got[0])[5] + " run"}))
 		})
 
 		It("should run the plain binary when there is no .custom-gcl.yml", func() {

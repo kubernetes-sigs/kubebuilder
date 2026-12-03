@@ -301,7 +301,7 @@ $(LOCALBIN)/golangci-lint: $(LOCALBIN)
 	$(call go-install-tool,$(LOCALBIN)/golangci-lint,github.com/golangci/golangci-lint/v2/cmd/golangci-lint,$(GOLANGCI_LINT_VERSION))
 $(LOCALBIN)/golangci-lint-custom-%: | $(LOCALBIN)/golangci-lint
 	@echo "Building custom golangci-lint with plugins..."
-	"$(LOCALBIN)/golangci-lint" custom --destination "$(LOCALBIN)" --name "$(notdir $@)"
+	"$(LOCALBIN)/golangci-lint" custom --destination "$(LOCALBIN)" --name "$(notdir $@)" || { rm -f "$@"; exit 1; }
 
 .PHONY: kind
 kind: $(LOCALBIN) ## Download kind locally if necessary.
