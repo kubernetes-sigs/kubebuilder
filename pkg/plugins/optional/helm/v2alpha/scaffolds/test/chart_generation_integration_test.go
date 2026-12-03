@@ -529,9 +529,8 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			func(setArgs []string) {
 				out := renderChartExpectFailure(setArgs...)
 				Expect(out).To(ContainSubstring(
-					"serviceAccount.name is required when serviceAccount.enabled=false"))
-				Expect(out).To(ContainSubstring(
-					"set name: default explicitly to use the namespace default ServiceAccount"))
+					"serviceAccount.name is required when serviceAccount.enabled is false. Set it to an existing " +
+						`ServiceAccount, or to "default" to use the default ServiceAccount of the namespace`))
 			},
 			Entry("name unset", []string{"--set", "serviceAccount.enabled=false"}),
 			Entry("name empty", []string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name="}),

@@ -17,64 +17,54 @@ limitations under the License.
 package charttemplates
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 )
 
 var _ = Describe("HelmHelpers", func() {
-	Context("ServiceAccount helper template generation", func() {
-		It("generates serviceAccountName helper that delegates to resourceName for truncation", func() {
-			helpers := &HelmHelpers{
-				ProjectNameMixin: machinery.ProjectNameMixin{ProjectName: "test-project"},
-			}
+	Context("the helpers in _helpers.tpl", func() {
+		DescribeTable("renders the ServiceAccount name that the manager runs as",
+			func(serviceAccount map[string]any, want string) {
+				body := `{{ include "test-project.serviceAccountName" . }}`
+				rendered := renderChart(map[string]any{"serviceAccount": serviceAccount, "fullnameOverride": "my-operator"},
+					&helperTemplate{body: body})["templates/helper.yaml"]
 
-			err := helpers.SetTemplateDefaults()
-			Expect(err).NotTo(HaveOccurred())
+				Expect(rendered).To(Equal("begin[" + want + "]end"))
+			},
+			Entry("the chart's ServiceAccount when serviceAccount.enabled is true",
+				map[string]any{valuesKeyEnabled: true, valuesKeyName: "ignored"}, "my-operator-controller-manager"),
+			Entry("serviceAccount.name when serviceAccount.enabled is false",
+				map[string]any{valuesKeyEnabled: false, valuesKeyName: "existing-account"}, "existing-account"),
+			Entry("the namespace's default ServiceAccount when serviceAccount.name is default",
+				map[string]any{valuesKeyEnabled: false, valuesKeyName: "default"}, "default"),
+		)
 
-			templateBody := helpers.TemplateBody
+		DescribeTable("renders resourceName as the full name and the suffix, in at most 63 characters",
+			func(fullnameOverride, want string) {
+				body := `{{ include "test-project.resourceName" (dict "suffix" "controller-manager" "context" $) }}`
+				rendered := renderChart(map[string]any{"fullnameOverride": fullnameOverride},
+					&helperTemplate{body: body})["templates/helper.yaml"]
 
-			Expect(templateBody).To(ContainSubstring(`{{- define "test-project.serviceAccountName" -}}`))
-			Expect(templateBody).To(ContainSubstring(
-				`{{- if .Values.serviceAccount.enabled }}`))
-			Expect(templateBody).To(ContainSubstring(
-				`{{- include "test-project.resourceName" (dict "suffix" "controller-manager" "context" .) }}`))
-			Expect(templateBody).To(ContainSubstring(
-				`{{- required "serviceAccount.name is required when serviceAccount.enabled=false ` +
-					`(set name: default explicitly to use the namespace default ServiceAccount)" ` +
-					`.Values.serviceAccount.name }}`))
-		})
+				Expect(rendered).To(Equal("begin[" + want + "]end"))
+				Expect(len(want)).To(BeNumerically("<=", 63))
+			},
+			Entry("a short full name, which stays whole", "my-operator", "my-operator-controller-manager"),
+			Entry("a long full name, shortened so the suffix fits",
+				strings.Repeat("a", 70), strings.Repeat("a", 44)+"-controller-manager"),
+			Entry("a long full name shortened right after a dash, without the dash",
+				strings.Repeat("a", 43)+"-"+strings.Repeat("b", 20), strings.Repeat("a", 43)+"-controller-manager"),
+		)
 
-		It("generates resourceName helper with 63-character limit truncation logic", func() {
-			helpers := &HelmHelpers{
-				ProjectNameMixin: machinery.ProjectNameMixin{ProjectName: "my-operator"},
-			}
+		It("fails to render when serviceAccount.enabled is false and serviceAccount.name is not set", func() {
+			body := `{{ include "test-project.serviceAccountName" . }}`
+			_, err := tryRenderChart(map[string]any{"serviceAccount": map[string]any{valuesKeyEnabled: false}},
+				&helperTemplate{body: body})
 
-			err := helpers.SetTemplateDefaults()
-			Expect(err).NotTo(HaveOccurred())
-
-			templateBody := helpers.TemplateBody
-
-			Expect(templateBody).To(ContainSubstring(`{{- define "my-operator.resourceName" -}}`))
-			Expect(templateBody).To(ContainSubstring(`{{- $maxLen := sub 62 (len $suffix) | int }}`))
-			Expect(templateBody).To(ContainSubstring(`{{- if gt (len $fullname) $maxLen }}`))
-			Expect(templateBody).To(ContainSubstring(`| trunc 63 | trimSuffix "-"`))
-		})
-
-		It("requires an explicit ServiceAccount name when disabled", func() {
-			helpers := &HelmHelpers{
-				ProjectNameMixin: machinery.ProjectNameMixin{ProjectName: "test-project"},
-			}
-
-			err := helpers.SetTemplateDefaults()
-			Expect(err).NotTo(HaveOccurred())
-
-			templateBody := helpers.TemplateBody
-
-			Expect(templateBody).To(ContainSubstring(`{{- else }}`))
-			Expect(templateBody).To(ContainSubstring(`{{- required "serviceAccount.name is required`))
-			Expect(templateBody).NotTo(ContainSubstring(`| default "default"`))
+			Expect(err).To(MatchError(ContainSubstring(
+				"serviceAccount.name is required when serviceAccount.enabled is false. Set it to an existing " +
+					`ServiceAccount, or to "default" to use the default ServiceAccount of the namespace`)))
 		})
 	})
 })
