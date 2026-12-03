@@ -286,8 +286,8 @@ spec:
 				Expect(config.Manager.Replicas).NotTo(BeNil())
 				Expect(*config.Manager.Replicas).To(Equal(replicas))
 			},
-			Entry("for 3 replicas", 3),
-			Entry("for scale-to-zero", 0),
+			Entry("3 replicas", 3),
+			Entry("0 replicas, scaled to zero", 0),
 		)
 	})
 

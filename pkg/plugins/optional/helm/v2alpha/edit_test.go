@@ -69,8 +69,8 @@ version: "3"
 		}
 	})
 
-	Context("UpdateMetadata", func() {
-		It("should set correct metadata", func() {
+	Context("the help text of the edit command", func() {
+		It("should describe generating a Helm chart from Kustomize and give examples", func() {
 			cliMeta := plugin.CLIMetadata{CommandName: "kubebuilder"}
 			meta := plugin.SubcommandMetadata{}
 			editCmd.UpdateMetadata(cliMeta, &meta)
@@ -81,8 +81,8 @@ version: "3"
 		})
 	})
 
-	Context("BindFlags", func() {
-		It("should bind flags correctly", func() {
+	Context("the flags of the edit command", func() {
+		It("should add --manifests, --output-dir and --force with their defaults", func() {
 			flagSet := pflag.NewFlagSet("test", pflag.ContinueOnError)
 			editCmd.BindFlags(flagSet)
 
@@ -100,15 +100,15 @@ version: "3"
 		})
 	})
 
-	Context("InjectConfig", func() {
-		It("should inject config correctly", func() {
+	Context("the project config given to the edit command", func() {
+		It("should be stored on the command", func() {
 			err := editCmd.InjectConfig(cfg)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(editCmd.config).To(Equal(cfg))
 		})
 	})
 
-	Context("removeV1AlphaPluginEntry", func() {
+	Context("removing the helm/v1-alpha entry from the PROJECT file", func() {
 		It("should remove v1-alpha plugin entry if it exists", func() {
 			// Add v1-alpha plugin entry to config
 			err := cfg.EncodePluginConfig(v1AlphaPluginKey, map[string]any{})
@@ -209,7 +209,7 @@ version: "3"
 		})
 	})
 
-	Context("addHelmMakefileTargets", func() {
+	Context("adding the Helm targets to the Makefile", func() {
 		var tmpDir string
 
 		BeforeEach(func() {
@@ -403,7 +403,7 @@ helm-rollback: helm ## Rollback to previous Helm release.
 		})
 	})
 
-	Context("extractNamespaceFromManifests", func() {
+	Context("reading the namespace from the manifests file", func() {
 		var tmpDir string
 
 		BeforeEach(func() {

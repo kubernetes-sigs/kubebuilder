@@ -2486,7 +2486,7 @@ data:
 		})
 	})
 
-	Context("templatePorts", func() {
+	Context("templating the ports", func() {
 		It("should template webhook service ports", func() {
 			webhookService := &unstructured.Unstructured{}
 			webhookService.SetAPIVersion("v1")

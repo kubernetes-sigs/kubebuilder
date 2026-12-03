@@ -24,7 +24,7 @@ import (
 )
 
 var _ = Describe("ServiceMonitor", func() {
-	Context("SetTemplateDefaults", func() {
+	Context("what happens to an existing file", func() {
 		var serviceMonitor *ServiceMonitor
 
 		BeforeEach(func() {

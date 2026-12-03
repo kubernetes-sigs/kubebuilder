@@ -123,7 +123,7 @@ func parsedValue(scalar string) any {
 }
 
 var _ = Describe("DeploymentExtractor", func() {
-	Describe("ExtractDeploymentConfig replicas handling", func() {
+	Describe("reading the replicas of the manager Deployment", func() {
 		var (
 			deployment *unstructured.Unstructured
 			extractor  *DeploymentExtractor
@@ -144,7 +144,7 @@ var _ = Describe("DeploymentExtractor", func() {
 			Expect(result.Manager.Replicas).To(BeNil())
 		})
 
-		It("should preserve scale-to-zero", func() {
+		It("should keep 0 replicas, which scales the manager to zero", func() {
 			deployment.Object[keySpec].(map[string]any)[keyReplicas] = parsedValue("0")
 			result, err := extractor.ExtractDeploymentConfig(deployment)
 			Expect(err).NotTo(HaveOccurred())
@@ -152,7 +152,7 @@ var _ = Describe("DeploymentExtractor", func() {
 			Expect(*result.Manager.Replicas).To(Equal(0))
 		})
 
-		It("should extract replicas value", func() {
+		It("should return the replicas that are set", func() {
 			deployment.Object[keySpec].(map[string]any)[keyReplicas] = parsedValue("3")
 			result, err := extractor.ExtractDeploymentConfig(deployment)
 			Expect(err).NotTo(HaveOccurred())
@@ -161,7 +161,7 @@ var _ = Describe("DeploymentExtractor", func() {
 		})
 	})
 
-	Describe("findManagerContainer", func() {
+	Describe("finding the manager container in a Deployment", func() {
 		It("should return the container named 'manager' when it is first", func() {
 			d := makeDeployment(deploymentOpts{
 				containers: []map[string]any{
@@ -217,7 +217,7 @@ var _ = Describe("DeploymentExtractor", func() {
 		})
 	})
 
-	Describe("RemoveExtractedVolumes", func() {
+	Describe("removing the extracted volumes from the manager Deployment", func() {
 		var ext *DeploymentExtractor
 
 		BeforeEach(func() {
@@ -343,18 +343,18 @@ var _ = Describe("DeploymentExtractor", func() {
 			Expect(managerMounts.([]any)[0].(map[string]any)[keyName]).To(Equal(valWebhookCert))
 		})
 
-		It("should be a no-op on nil deployment", func() {
+		It("should do nothing when there is no Deployment", func() {
 			Expect(func() { ext.RemoveExtractedVolumes(nil) }).NotTo(Panic())
 		})
 	})
 
-	Describe("FindManagerDeployment", func() {
+	Describe("finding the manager Deployment among the Deployments", func() {
 		It("should return nil for an empty or nil slice", func() {
 			Expect(FindManagerDeployment(nil)).To(BeNil())
 			Expect(FindManagerDeployment([]*unstructured.Unstructured{})).To(BeNil())
 		})
 
-		It("should return the only deployment with no heuristics applied", func() {
+		It("should return the only Deployment without checking its labels, annotations or containers", func() {
 			d := makeDeployment(deploymentOpts{containers: []map[string]any{{keyName: valSidecar}}})
 			Expect(FindManagerDeployment([]*unstructured.Unstructured{d})).To(Equal(d))
 		})
@@ -411,59 +411,59 @@ var _ = Describe("DeploymentExtractor", func() {
 		})
 	})
 
-	Describe("ExtractPortFromArg", func() {
-		DescribeTable("valid formats",
+	Describe("reading the port of a bind address flag", func() {
+		DescribeTable("returns the port of a bind address flag",
 			func(arg string, expected int) {
 				Expect(ExtractPortFromArg(arg)).To(Equal(expected))
 			},
-			Entry(":PORT", "--metrics-bind-address=:8443", 8443),
-			Entry("HOST:PORT", "--metrics-bind-address=0.0.0.0:8080", 8080),
-			Entry("localhost:PORT", "--metrics-bind-address=127.0.0.1:9090", 9090),
-			Entry("IPv6", "--webhook-port=[::1]:9443", 9443),
-			Entry("min valid port", "--metrics-bind-address=:1", 1),
-			Entry("max valid port", "--metrics-bind-address=:65535", 65535),
-			Entry("multiple colons (IPv6)", "--metrics-bind-address=::1:8443", 8443),
+			Entry("a port without a host", "--metrics-bind-address=:8443", 8443),
+			Entry("an IPv4 host and a port", "--metrics-bind-address=0.0.0.0:8080", 8080),
+			Entry("the loopback address and a port", "--metrics-bind-address=127.0.0.1:9090", 9090),
+			Entry("an IPv6 host in brackets and a port", "--webhook-port=[::1]:9443", 9443),
+			Entry("the lowest port, 1", "--metrics-bind-address=:1", 1),
+			Entry("the highest port, 65535", "--metrics-bind-address=:65535", 65535),
+			Entry("an IPv6 host without brackets and a port", "--metrics-bind-address=::1:8443", 8443),
 		)
 
-		DescribeTable("invalid formats",
+		DescribeTable("returns 0 when the flag has no valid port",
 			func(arg string) {
 				Expect(ExtractPortFromArg(arg)).To(Equal(0))
 			},
-			Entry("missing equals", "--metrics-bind-address:8443"),
-			Entry("non-numeric", "--metrics-bind-address=:abc"),
-			Entry("too low", "--metrics-bind-address=:0"),
-			Entry("too high", "--metrics-bind-address=:99999"),
-			Entry("empty port", "--metrics-bind-address=:"),
-			Entry("missing value", "--metrics-bind-address="),
+			Entry("a flag without an equals sign", "--metrics-bind-address:8443"),
+			Entry("a port that is not a number", "--metrics-bind-address=:abc"),
+			Entry("port 0, which is not a valid port", "--metrics-bind-address=:0"),
+			Entry("a port above 65535", "--metrics-bind-address=:99999"),
+			Entry("a colon with no port after it", "--metrics-bind-address=:"),
+			Entry("a flag with no value", "--metrics-bind-address="),
 		)
 	})
 
-	Describe("ExtractMetricsSecureFromArg", func() {
-		DescribeTable("recognized forms",
+	Describe("reading the --metrics-secure flag of the manager", func() {
+		DescribeTable("reads the value of --metrics-secure",
 			func(arg string, expected bool) {
 				secure, found := ExtractMetricsSecureFromArg(arg)
 
 				Expect(found).To(BeTrue())
 				Expect(secure).To(Equal(expected))
 			},
-			Entry("explicit false", "--metrics-secure=false", false),
-			Entry("explicit true", "--metrics-secure=true", true),
-			Entry("bare flag", "--metrics-secure", true),
-			Entry("uppercase false", "--metrics-secure=FALSE", false),
-			Entry("numeric false", "--metrics-secure=0", false),
-			Entry("numeric true", "--metrics-secure=1", true),
+			Entry("set to false", "--metrics-secure=false", false),
+			Entry("set to true", "--metrics-secure=true", true),
+			Entry("the flag without a value, which means true", "--metrics-secure", true),
+			Entry("set to FALSE", "--metrics-secure=FALSE", false),
+			Entry("set to 0", "--metrics-secure=0", false),
+			Entry("set to 1", "--metrics-secure=1", true),
 		)
 
-		DescribeTable("unrecognized forms",
+		DescribeTable("finds no --metrics-secure value",
 			func(arg string) {
 				_, found := ExtractMetricsSecureFromArg(arg)
 
 				Expect(found).To(BeFalse())
 			},
-			Entry("another flag", "--metrics-bind-address=:8443"),
-			Entry("prefix of another flag", "--metrics-secure-extra=false"),
-			Entry("non-boolean value", "--metrics-secure=maybe"),
-			Entry("empty value", "--metrics-secure="),
+			Entry("a different flag", "--metrics-bind-address=:8443"),
+			Entry("a flag whose name starts with --metrics-secure", "--metrics-secure-extra=false"),
+			Entry("a value that is not a boolean", "--metrics-secure=maybe"),
+			Entry("the flag with an empty value", "--metrics-secure="),
 		)
 	})
 
@@ -514,7 +514,7 @@ var _ = Describe("DeploymentExtractor", func() {
 		})
 	})
 
-	Describe("ExtractDeploymentConfig extraVolumes extraction", func() {
+	Describe("extracting the custom volumes of the manager Deployment into extraVolumes", func() {
 		It("should extract custom volumes without mutating the deployment", func() {
 			deployment := makeDeployment(deploymentOpts{
 				volumes: []any{

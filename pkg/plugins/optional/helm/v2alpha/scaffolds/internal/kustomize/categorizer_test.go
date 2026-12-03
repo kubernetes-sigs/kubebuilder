@@ -39,7 +39,7 @@ func makeDeployment(name string, labels map[string]string) *unstructured.Unstruc
 }
 
 var _ = Describe("ResourceCategorizer", func() {
-	Describe("CategorizeByFunction", func() {
+	Describe("grouping the resources by what they do", func() {
 		It("should place the manager deployment in the manager group", func() {
 			resources := &ParsedResources{
 				Deployment: makeDeployment("project-v4-controller-manager", map[string]string{
