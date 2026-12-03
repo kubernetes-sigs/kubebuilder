@@ -1,73 +1,66 @@
-# Helm Plugin `(helm/v2-alpha)`
+# Helm Plugin (`helm/v2-alpha`)
 
-The `helm/v2-alpha` plugin generates Helm charts from your project’s kustomize output, letting you distribute your operator as either a bundle or a Helm chart.
+The `helm/v2-alpha` plugin generates a Helm chart from the kustomize output of your project, by
+default the `dist/install.yaml` file that `make build-installer` writes. The chart keeps your
+customizations, such as environment variables, labels, annotations, security contexts, and
+patches. You can distribute your operator as a manifest bundle, a Helm chart, or both.
 
-The plugin dynamically builds charts from `make build-installer` output and preserves your customizations like environment variables, labels, annotations, and security contexts.
+## When to use it
 
-## Why use Helm
-
-By default, Kubebuilder creates a bundle of manifests:
-
-```bash
-make build-installer IMG=<registry>/<project-name:tag>
-```
-
-Users install it with:
+By default, Kubebuilder builds a bundle of manifests:
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/<org>/project-v4/<tag-or-branch>/dist/install.yaml
-```
-
-Many users prefer Helm for packaging and upgrades. This plugin converts `dist/install.yaml` into a Helm chart that mirrors your project.
-
-## Features
-
-- Generates charts from kustomize output, not boilerplate
-- Preserves environment variables, labels, annotations, and patches
-- Organizes templates to match your `config/` directory layout
-- Includes only configurable parameters in `values.yaml`
-- Never overwrites `Chart.yaml`; preserves `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, and `network-policy/allow-webhook-traffic.yaml` unless you use `--force`
-- Adds default `ServiceMonitor` and `NetworkPolicy` templates when kustomize output does not provide them
-- Places custom resources in `templates/extras/` with Helm templating
-
-## Usage
-
-### Basic workflow
-
-Create a project and build the installer bundle:
-
-```bash
-kubebuilder init
 make build-installer IMG=<registry>/<project:tag>
 ```
 
-Generate the Helm chart from kustomize output:
+Users install the bundle with:
 
 ```bash
+kubectl apply -f https://raw.githubusercontent.com/<org>/<project>/<tag-or-branch>/dist/install.yaml
+```
+
+Use this plugin when you or your users prefer Helm to install and upgrade the operator.
+
+## How to use it
+
+### Generate the chart
+
+Create a project and generate the chart:
+
+```bash
+kubebuilder init
 kubebuilder edit --plugins=helm/v2-alpha
 ```
 
-To regenerate preserved files (except `Chart.yaml`), use `--force`:
+With the default `--manifests` value, the command runs `make build-installer` first, so the chart
+uses the latest `dist/install.yaml`. On the first run, the command also adds Helm targets to your
+`Makefile`.
+
+### Regenerate the chart
+
+Run the same command after you change your project. The plugin always regenerates the templates
+that come from the kustomize output.
+
+The plugin never overwrites `Chart.yaml`. It also keeps these files, which you may have edited:
+
+- `values.yaml`
+- `.helmignore`
+- `templates/NOTES.txt`
+- `templates/_helpers.tpl`
+- `templates/prometheus/controller-manager-metrics-monitor.yaml`
+- `templates/network-policy/allow-metrics-traffic.yaml`
+- `templates/network-policy/allow-webhook-traffic.yaml`
+- `.github/workflows/test-chart.yml`
+
+To regenerate these files, use `--force`:
 
 ```bash
 kubebuilder edit --plugins=helm/v2-alpha --force
 ```
 
-### Advanced options
+### Use other paths
 
-Use a custom manifests file:
-
-```bash
-kubebuilder edit --plugins=helm/v2-alpha --manifests=manifests/custom-install.yaml
-```
-
-Write chart to a custom output directory:
-
-```bash
-kubebuilder edit --plugins=helm/v2-alpha --output-dir=charts
-```
-
-Combine custom manifests and output directory:
+Read the manifests from another file, and write the chart to another directory:
 
 ```bash
 kubebuilder edit --plugins=helm/v2-alpha \
@@ -78,13 +71,15 @@ kubebuilder edit --plugins=helm/v2-alpha \
 <aside class="note" role="note">
 <p class="note-title">Migrating from helm/v1-alpha</p>
 
-Use [`kubebuilder alpha generate`][alpha-generate] to migrate from `helm/v1-alpha` to `helm/v2-alpha`. For supported projects, [`kubebuilder alpha update`][alpha-update] automates the upgrade with a 3-way merge to preserve your custom code.
+Use [`kubebuilder alpha generate`][alpha-generate] to migrate from `helm/v1-alpha` to
+`helm/v2-alpha`. For supported projects, [`kubebuilder alpha update`][alpha-update] does the
+upgrade with a 3-way merge that keeps your custom code.
 
 </aside>
 
 ## Chart structure
 
-The plugin generates a chart layout that mirrors your `config/` directory:
+The chart layout mirrors your `config/` directory:
 
 ```text
 <output-dir>/chart/
@@ -94,17 +89,13 @@ The plugin generates a chart layout that mirrors your `config/` directory:
 └── templates/
     ├── NOTES.txt
     ├── _helpers.tpl
-    ├── rbac/                    # Individual RBAC files (examples)
+    ├── rbac/
     │   ├── controller-manager.yaml
     │   ├── leader-election-role.yaml
-    │   ├── leader-election-rolebinding.yaml
     │   ├── manager-role.yaml
-    │   ├── manager-rolebinding.yaml
     │   ├── metrics-auth-role.yaml
-    │   ├── metrics-auth-rolebinding.yaml
-    │   ├── metrics-reader.yaml
     │   └── ...
-    ├── crd/                     # Individual CRD files (examples)
+    ├── crd/
     │   ├── busyboxes.example.com.testproject.org.yaml
     │   └── ...
     ├── cert-manager/
@@ -118,22 +109,27 @@ The plugin generates a chart layout that mirrors your `config/` directory:
     ├── webhook/
     │   ├── validating-webhook-configuration.yaml
     │   └── webhook-service.yaml
-    ├── monitoring/
-    │   └── servicemonitor.yaml
+    ├── prometheus/
+    │   └── controller-manager-metrics-monitor.yaml
     ├── network-policy/
     │   ├── allow-metrics-traffic.yaml
-    │   └── allow-webhook-traffic.yaml  # If webhooks are configured
-    └── extras/                  # Custom resources (if any)
+    │   └── allow-webhook-traffic.yaml  # If the project has webhooks
+    └── extras/                  # Other resources (if any)
         ├── my-service.yaml
         └── my-config.yaml
 ```
 
+When the kustomize output has no `ServiceMonitor` or no `NetworkPolicy`, the plugin adds the default
+templates under `prometheus/` and `network-policy/`.
+
 <aside class="note" role="note">
-<p class="note-title">What is templates/extras/</p>
+<p class="note-title">What templates/extras/ holds</p>
 
-Standard resources (RBAC, manager, webhooks, CRDs) use dedicated template directories. Other resources go in `templates/extras/`.
+Resources that do not fit a standard directory, such as a ConfigMap, an extra Service, or an extra
+Deployment, go in `templates/extras/`.
 
-Custom Resource instances from `config/samples/` are not included. The plugin ignores CR instances even if you add them to kustomize output.
+The chart does not include custom resource instances, such as the ones in `config/samples/`.
+The plugin skips them, even when they are in the kustomize output, and logs a warning.
 
 </aside>
 
@@ -156,50 +152,44 @@ This design choice prioritizes correctness and maintainability over Helm's defau
 
 </aside>
 
-## Values configuration
+## Values
 
-The generated `values.yaml` provides configuration options extracted from your actual deployment.
-Namespace creation is not managed by the chart; use Helm's `--namespace` and `--create-namespace` flags when installing.
+The generated `values.yaml` sets the values found in your manifests. Optional fields that your
+manifests do not use, such as `imagePullSecrets`, `priorityClassName`, `topologySpreadConstraints`,
+`nameOverride`, and custom labels, stay commented out. The templates render these fields only when
+you set them.
 
-### How values are formatted
-
-Values are uncommented when:
-- Extracted from kustomize source manifests
-- Standard Helm fields (replicas, image, resource names)
-
-Values stay commented when:
-- Optional Kubernetes features not in use (imagePullSecrets, priorityClassName)
-- Advanced configuration not needed for basic usage (topology spread, pod disruption budget)
-- User customization fields (name overrides, custom labels)
-
-**Example:**
+Example:
 
 ```yaml
 {{#include ../../getting-started/testdata/project/dist/chart/values.yaml}}
 ```
 
-### Installation
+### Install the chart
 
-The plugin adds Helm targets to your `Makefile`:
+Deploy with the Helm targets that the plugin adds to your `Makefile`. The targets are
+`helm-deploy`, `helm-uninstall`, `helm-status`, `helm-history`, and `helm-rollback`:
 
 ```bash
 make helm-deploy IMG=<registry>/<project:tag>
 make helm-status
 ```
 
-Install manually with all features enabled:
+Or install with `helm`. The chart does not create the namespace, so use `--create-namespace`:
 
 ```bash
-$ helm install my-release ./dist/chart --namespace my-project-system --create-namespace
+helm install my-release ./dist/chart --namespace my-project-system --create-namespace
 ```
 
-`manager.enabled` (default: `true`) installs the manager Deployment. Set it to `false` to install only the CRDs, the RBAC, and the other resources that their own toggles enable. A `values.yaml` without this key still installs the manager.
+### Turn off components
 
-For charts without conversion webhooks, disable the manager and all optional
-components by setting all of these values to `false`:
+Each component has an `enabled` toggle. `manager.enabled` (default `true`) installs the manager
+Deployment. A `values.yaml` without this key still installs the manager.
+
+To install only the CRDs and RBAC, turn off the manager and the optional components:
 
 ```bash
-$ helm install my-release ./dist/chart \
+helm install my-release ./dist/chart \
   --set manager.enabled=false \
   --set metrics.enabled=false \
   --set webhook.enabled=false \
@@ -208,119 +198,88 @@ $ helm install my-release ./dist/chart \
   --set networkPolicy.enabled=false
 ```
 
-For charts without conversion webhooks, install without webhooks:
+`webhook.enabled=false` skips the webhook Service, the webhook configurations, the webhook
+NetworkPolicy, and the `webhook-server` container port. It also passes `--webhook-port=-1` to turn
+the webhook server off. Similarly, `metrics.enabled=false` passes `--metrics-bind-address=0`.
 
-```bash
-$ helm install my-release ./dist/chart --set webhook.enabled=false --set certManager.enabled=false
-```
-
-`webhook.enabled=false` skips the webhook Service, the webhook configurations, the webhook NetworkPolicy, and the `webhook-server` container port. It also sets `--webhook-port=-1` to disable the webhook server. This works like `metrics.enabled=false`, which passes `--metrics-bind-address=0`.
+Charts with CRD conversion webhooks fail to render with `webhook.enabled=false`, because the API
+server needs the webhook Service to convert custom resources.
 
 <aside class="note warning" role="note">
 <p class="note-title">Requires controller-runtime v0.25.0 or later</p>
 
-Older controller-runtime releases treat `--webhook-port=-1` as the default `9443`. The manager then tries to start the webhook server without a certificate and fails. See [Disabling the webhook server](../../reference/webhook-overview.md#disabling-the-webhook-server).
+Older controller-runtime releases treat `--webhook-port=-1` as the default `9443`. The manager then
+tries to start the webhook server without a certificate and fails. See
+[Disabling the webhook server](../../reference/webhook-overview.md#disabling-the-webhook-server).
 
 </aside>
 
-Charts with CR version conversion reject `webhook.enabled=false`. The API server needs the webhook Service to convert custom resources.
-
-Install with NetworkPolicy resources:
-
-```bash
-$ helm install my-release ./dist/chart --set networkPolicy.enabled=true
-```
-
 ### Extra volumes
 
-Add volumes and volume mounts to the manager deployment beyond webhook and metrics certificates.
+The plugin moves the manager volumes and volume mounts from your kustomize output to
+`manager.extraVolumes` and `manager.extraVolumeMounts` in `values.yaml`. Edit these lists to add
+more volumes at install time.
 
-Volumes in your kustomize configuration (`config/manager/manager.yaml` or patches) are written to the chart template. When the manager has extra volumes, `values.yaml` includes `manager.extraVolumes` and `manager.extraVolumeMounts` fields. Use these to add more volumes at install time.
+The certificate volumes, `webhook-certs` and `metrics-certs`, are not in these lists. The chart
+mounts them when `certManager.enabled` is `true` and the webhook or the secure metrics endpoint is on.
 
-Webhook and metrics certificates (`webhook-certs`, `metrics-certs`) are managed separately and controlled by `certManager.enabled` and (for metrics TLS) `metrics.enabled` + `metrics.secure`.
+### Metrics
 
-### Metrics configuration
-
-#### `metrics.port`
-
-Set `metrics.port` to change the port used by the metrics endpoint. The chart applies the same value to the manager `--metrics-bind-address` argument, the metrics Service port and targetPort, and the metrics NetworkPolicy.
-If the input manager does not define a metrics bind-address argument, the chart adds one so this setting still controls the endpoint.
-
-For example, install the chart with the metrics endpoint on port `8444`:
+`metrics.port` (default: the port in your manifests, `8443` for a scaffolded project) sets the port
+of the metrics endpoint. The chart uses it for the manager `--metrics-bind-address` argument, the
+metrics Service `port` and `targetPort`, and the metrics NetworkPolicy. If your manager does not pass
+`--metrics-bind-address`, the chart adds it.
 
 ```bash
 helm install my-operator ./dist/chart --set metrics.port=8444
 ```
 
-The default is `8443`, detected from your project configuration.
+`metrics.secure` (default `true`, or `false` when your manager passes `--metrics-secure=false`) sets
+whether the metrics endpoint is secure. With `false`, the chart passes `--metrics-secure=false` to
+the manager:
 
-#### `metrics.secure`
+- `true`: the endpoint and the ServiceMonitor use HTTPS, and the endpoint requires
+  authentication. The chart creates the `metrics-auth-role` and `metrics-reader` ClusterRoles.
+  With `certManager.enabled=true`, cert-manager issues the TLS certificate.
+- `false`: the endpoint and the ServiceMonitor use HTTP, without authentication.
 
-Control transport security and authentication for the metrics endpoint (default: `true`, or `false` when the manager runs with `--metrics-secure=false`). The chart sets `--metrics-secure` on the manager from this value, so the flag is not kept in `manager.args`.
+### Webhook port
 
-When `true`:
-- Uses HTTPS with TLS certificates (when `certManager.enabled=true`)
-- Creates `metrics-auth-role` ClusterRole for authentication
-- ServiceMonitor uses HTTPS
-
-When `false`:
-- Uses HTTP without authentication
-- No TLS certificates
-- ServiceMonitor uses HTTP
-
-<aside class="note" role="note">
-<p class="note-title">Metrics roles are always cluster-scoped</p>
-
-The `metrics-auth-role` and `metrics-reader` are always ClusterRoles, even when `rbac.namespaced=true`. Metrics authentication uses cluster-scoped APIs for authenticating scrapers like Prometheus.
-
-</aside>
-
-### Webhook port configuration
-
-Set `webhook.port` to change the manager argument, container port, Service target port, and NetworkPolicy. The Service's exposed port remains unchanged (`443` in the default manifests).
-
-For example, install the chart with the webhook server on port `9444`:
+`webhook.port` (default: the port in your manifests, `9443` for a scaffolded project) sets the
+manager `--webhook-port` argument, the container port, the webhook Service `targetPort`, and the
+webhook NetworkPolicy. The Service `port` stays the same (`443` by default).
 
 ```bash
 helm install my-operator ./dist/chart --set webhook.port=9444
 ```
 
-The default is `9443`, detected from your project configuration. To disable the webhook server, set `webhook.enabled=false` instead of changing the port.
+### Health probes
 
-### Health probe address configuration
+`manager.healthProbeBindAddress` sets the address of the health probe server, which serves the
+liveness (`/healthz`) and readiness (`/readyz`) endpoints. The default is the address in your
+manifests, `:8081` for a scaffolded project.
 
-Set `manager.healthProbeBindAddress` to change the address where the manager serves its health probes, the liveness (`/healthz`) and readiness (`/readyz`) endpoints. The chart passes the value to the manager as `--health-probe-bind-address`, so you can set the host and the port together. The `health` container port takes the port of the address, and the probes that reach the server use that named port. They are found by their port, not their path, so probes on endpoints renamed in `cmd/main.go` (`LivenessEndpointName`, `ReadinessEndpointName`) follow too.
-
-For example, install the chart with the health probes on port `8082`:
+The chart passes the value as `--health-probe-bind-address`. The `health` container port and the
+liveness and readiness probes use the port of that address. The probes follow the port, not the path,
+so they also work when you rename the endpoints in `cmd/main.go`.
 
 ```bash
 helm install my-operator ./dist/chart --set manager.healthProbeBindAddress=:8082
 ```
 
-The value is detected from your project configuration, `:8081` for a scaffolded project. When it is empty, the chart passes no `--health-probe-bind-address` flag and the manager keeps the default in its `cmd/main.go`. The container port and probes then use `8081`, or, when your `config/manager/manager.yaml` does not pass the flag, the port it declares as `health` (or probes). A project that sets an empty `--health-probe-bind-address=` gets `0`, since controller-runtime turns the server off for an empty address too.
+- Empty value: the chart passes no flag, and the manager uses the default in its `cmd/main.go`. Use
+  an empty value if your `cmd/main.go` does not define `--health-probe-bind-address`; any other value
+  makes the manager exit with `flag provided but not defined`.
+- `0`: the chart passes `--health-probe-bind-address=0` to turn the server off, and renders no
+  `health` port and no probes. Kubernetes then cannot restart a manager that stops responding, and
+  sends traffic to the Pod before the manager is ready.
+- Host: the kubelet sends probes to the Pod IP. Leave the host empty or use one that covers the Pod
+  IP, such as `0.0.0.0`. The probes cannot reach a loopback host, such as `localhost` or `127.0.0.1`.
 
-If your `cmd/main.go` no longer defines `--health-probe-bind-address`, keep the value empty: with any other value, the chart passes the flag and the manager exits with `flag provided but not defined`.
+### Manager arguments
 
-The kubelet sends the probes to the Pod IP, so keep the host empty or use one that covers it, such as `0.0.0.0`. With a loopback host such as `localhost` or `127.0.0.1`, the probes cannot reach the server.
-
-To turn the health probe server off, set the value to `0`. The chart then passes `--health-probe-bind-address=0` and renders neither the `health` container port nor the liveness and readiness probes, since nothing would answer them. Without probes, Kubernetes no longer restarts a manager that stops responding, and it sends traffic to the Pod before the manager is ready.
-
-```bash
-helm install my-operator ./dist/chart --set manager.healthProbeBindAddress=0
-```
-
-<aside class="note" role="note">
-<p class="note-title">Charts generated before `manager.healthProbeBindAddress`</p>
-
-Earlier versions of the plugin exposed only the port, as `manager.healthProbe.port`. Regenerating the chart without `--force` keeps your `values.yaml`, so that key stays but the new templates no longer read it, and the manager uses port `8081`. Move a custom port to `manager.healthProbeBindAddress`, for example `":8082"`, or regenerate with `--force`.
-
-</aside>
-
-### Passing args for the manager
-
-Use `manager.args` in `values.yaml` to pass extra flags to the manager container that the chart does not expose as dedicated values. The chart renders each entry through Helm's `tpl` function, evaluated against the chart's root context, so an arg can reference other values, release information, or chart template functions instead of only a static string.
-
-For example, set the leader election namespace from the release namespace and add a plain flag:
+`manager.args` passes extra flags to the manager container. The chart renders each entry with Helm's
+`tpl` function, so an entry can use values, release information, and template functions:
 
 ```yaml
 manager:
@@ -329,63 +288,78 @@ manager:
   - --leader-elect
 ```
 
-Helm evaluates `{{ .Release.Namespace }}` at render time, so the manager container receives `--leader-election-namespace=<release-namespace>`. The `--leader-elect` flag has no template syntax, so it renders unchanged.
+The manager receives `--leader-election-namespace=<release-namespace>` and `--leader-elect`.
 
-<aside class="note" role="note">
-<p class="note-title">Do not set the metrics, webhook, or health probe flags in manager.args</p>
+Do not add `--metrics-bind-address`, `--metrics-secure`, `--webhook-port`, or
+`--health-probe-bind-address` to `manager.args`. Set `metrics.port`, `metrics.secure`,
+`webhook.port`, or `manager.healthProbeBindAddress` instead. The chart sets these flags from those
+values, so adding one can pass it twice, and the Service, NetworkPolicy, and probes can then target
+the wrong port.
 
-The chart already exposes `--metrics-bind-address`, `--webhook-port`, and `--health-probe-bind-address` as `metrics.port`, `webhook.port`, and `manager.healthProbeBindAddress`. Set those values instead of adding the flags to `manager.args`. The plugin removes these flags from the extracted args when it generates the chart, so adding one back through `manager.args`, templated or not, creates a duplicate flag alongside the value-driven one. The Service, NetworkPolicy, and probes keep using the configured port, so traffic and probes then target the wrong port.
+### NetworkPolicy
 
-</aside>
-
-### NetworkPolicy configuration
-
-Set `networkPolicy.enabled: true` to install NetworkPolicy resources for the manager pod.
-
-When the kustomize output includes `NetworkPolicy` resources, the plugin converts and enables them. Otherwise, it generates a default metrics policy and, when it detects an admission or CRD conversion webhook, a default webhook policy.
-
-The plugin preserves default NetworkPolicy templates unless you pass `--force`. Policies from the kustomize output always regenerate, so edit them in `config/network-policy/`.
-
-The generated metrics policy is rendered only when both `networkPolicy.enabled` and `metrics.enabled` are `true`. The generated webhook policy is rendered only when both `networkPolicy.enabled` and `webhook.enabled` are `true`.
-
-The metrics policy allows ingress only from pods in namespaces labeled `metrics: enabled`. Label each namespace whose pods should scrape metrics:
+Set `networkPolicy.enabled: true` to install NetworkPolicy resources for the manager Pod:
 
 ```bash
-$ kubectl label namespace <namespace> metrics=enabled
+helm install my-release ./dist/chart --set networkPolicy.enabled=true
 ```
 
-The default webhook policy allows ingress from all sources to the manager pod's webhook port. The API server reaches this port through the webhook Service for admission and CRD conversion webhooks. To restrict admission requests by namespace, set `namespaceSelector` on the `MutatingWebhookConfiguration` or `ValidatingWebhookConfiguration`. This setting controls which requests invoke an admission webhook; it does not restrict NetworkPolicy traffic.
+If the kustomize output has `NetworkPolicy` resources, the plugin converts them and sets
+`networkPolicy.enabled: true`. Edit those policies in `config/network-policy/`, because the plugin
+regenerates them. Otherwise, the plugin adds a default metrics policy and, if the project has
+webhooks, a default webhook policy.
+
+The metrics policy renders only when `metrics.enabled` is also `true`. It allows ingress only from
+Pods in namespaces with the label `metrics: enabled`. Label each namespace that scrapes metrics:
+
+```bash
+kubectl label namespace <namespace> metrics=enabled
+```
+
+The webhook policy renders only when `webhook.enabled` is also `true`. It allows ingress from all
+sources to the webhook port, because the API server calls the webhooks through the webhook Service.
+To limit which requests call an admission webhook, set `namespaceSelector` in the
+`MutatingWebhookConfiguration` or `ValidatingWebhookConfiguration` instead.
 
 ### Custom labels and annotations
 
-Add custom labels and annotations using `manager.labels`, `manager.annotations`, `manager.pod.labels`, and `manager.pod.annotations`. Duplicate keys from kustomize are filtered automatically.
+Set custom labels and annotations for each resource:
 
-The ServiceAccount and ServiceMonitor resources support the same pattern through `serviceAccount.labels`, `serviceAccount.annotations`, `prometheus.labels`, and `prometheus.annotations`. For example, to match a Prometheus Operator `serviceMonitorSelector`:
+| Resource | Labels | Annotations |
+|---|---|---|
+| Deployment | `manager.labels` | `manager.annotations` |
+| Pods | `manager.pod.labels` | `manager.pod.annotations` |
+| ServiceAccount | `serviceAccount.labels` | `serviceAccount.annotations` |
+| ServiceMonitor | `prometheus.labels` | `prometheus.annotations` |
+| Every CRD in the chart | `crd.labels` | `crd.annotations` |
+
+For example, to match a Prometheus Operator `serviceMonitorSelector`:
 
 ```yaml
 prometheus:
   enabled: true
   labels:
     release: prometheus
-  annotations:
-    example.com/owner: sre
 ```
 
-CRDs support the same pattern through `crd.labels` and `crd.annotations`. The values apply to every CRD in the chart. For example, to have Argo CD use server-side apply for every CRD in the chart, such as when one or more of them are too large for the `kubectl.kubernetes.io/last-applied-configuration` annotation:
+To set an annotation and a label on every CRD:
 
 ```yaml
 crd:
   annotations:
-    argocd.argoproj.io/sync-options: ServerSideApply=true
+    example.com/owner: platform
   labels:
     example.com/team: platform
 ```
 
-Keys the CRDs already set, such as `controller-gen.kubebuilder.io/version` or `cert-manager.io/inject-ca-from`, keep their generated value. The `helm.sh/resource-policy` annotation is controlled by `crd.keep` and cannot be set through `crd.annotations`.
+A key that the resource already sets in your manifests, such as `control-plane` on the manager Pods
+or `controller-gen.kubebuilder.io/version` on a CRD, keeps its value. `crd.keep` controls the
+`helm.sh/resource-policy` annotation, which `crd.annotations` cannot set.
 
-### ServiceAccount configuration
+### ServiceAccount
 
-Set `serviceAccount.enabled: true` (default) to create a ServiceAccount. Set `serviceAccount.enabled: false` to use an existing one:
+`serviceAccount.enabled` (default `true`) creates a ServiceAccount for the manager. To use an
+existing ServiceAccount, set it to `false` and set `serviceAccount.name`:
 
 ```yaml
 serviceAccount:
@@ -393,97 +367,78 @@ serviceAccount:
   name: my-existing-sa
 ```
 
-The chart ships with the toggle enabled:
+The Deployment and the RBAC bindings use this name. Binding subjects in another namespace keep
+their own name.
 
-```yaml
-serviceAccount:
-  enabled: true
-```
+| `serviceAccount.enabled` | `serviceAccount.name` | ServiceAccount created | Name used |
+|---|---|---|---|
+| `true` (default) | Ignored | Yes | `<fullname>-controller-manager` |
+| `false` | Set | No | The name you set |
+| `false` | `default` | No | The namespace default ServiceAccount |
+| `false` | Not set | No | The chart fails to render |
 
-Helm merges this default into any values file that omits the section, so omitting it keeps creating the account.
-
-When `serviceAccount.enabled: false`, `serviceAccount.name` is required and the chart fails to render without it. Set `name: default` explicitly to use the namespace default ServiceAccount.
-
-The resolved name is used consistently in the Deployment and in all RBAC bindings, for both cluster-scoped and namespaced RBAC modes. The manager ServiceAccount can appear anywhere in a binding's subjects list. ServiceAccounts in an explicitly different namespace do not use `serviceAccount.name`:
-
-| `serviceAccount.enabled` | `serviceAccount.name` | ServiceAccount created | Name used (Deployment + RBAC bindings) |
-|--------------------------|-----------------------|------------------------|----------------------------------------|
-| `true` (default) | any | Yes | Generated (`<fullname>-controller-manager`, name is ignored) |
-| `false` | set | No | The provided name |
-| `false` | `default` | No | Namespace default ServiceAccount |
-| `false` | unset | No | Render fails with a clear error |
-
-The generated name is built from the chart fullname, typically `<release>-<chart>`, plus the `-controller-manager` suffix, truncated to the 63-character Kubernetes limit. It respects `nameOverride` and `fullnameOverride`.
+The full name is usually `<release>-<chart>`, and follows `nameOverride` and `fullnameOverride`.
+The generated name is truncated to 63 characters. A name that you set is used as is.
 
 <aside class="note warning" role="note">
-<p class="note-title">Why an explicit name is required</p>
+<p class="note-title">Why the chart requires a name</p>
 
-Falling back to the namespace default ServiceAccount silently would bind the operator RBAC permissions to a shared identity. Requiring `serviceAccount.name` makes that choice explicit and catches misconfiguration at render time.
+A silent fallback to the namespace default ServiceAccount would bind the operator RBAC permissions
+to a shared identity. Requiring `serviceAccount.name` makes that choice explicit.
 
 </aside>
 
-Add annotations for cloud provider integrations:
+For example, to link the ServiceAccount to a Google Cloud service account:
 
 ```yaml
 serviceAccount:
-  enabled: true
   annotations:
     iam.gke.io/gcp-service-account: my-operator@project.iam.gserviceaccount.com
 ```
 
-External ServiceAccount names are used as-is and ignore `nameOverride` or `fullnameOverride`.
-
-### RBAC configuration
+### RBAC
 
 #### `rbac.namespaced`
 
-Set the scope of RBAC permissions:
+`rbac.namespaced` sets the scope of the manager RBAC permissions:
 
-- `false` (default): ClusterRole and ClusterRoleBinding for all namespaces
-- `true`: Role and RoleBinding for release namespace only
+- `false` (default): ClusterRole and ClusterRoleBinding, for all namespaces.
+- `true`: Role and RoleBinding, for the release namespace only.
 
-<aside class="note" role="note">
-<p class="note-title">What rbac.namespaced controls</p>
-
-This controls RBAC permissions only. To control watch scope, use `WATCH_NAMESPACE` ([Manager Scope](../../reference/manager-scope.md)). The `metrics-auth-role` is always a ClusterRole and `leader-election-role` is always a Role.
-
-</aside>
+This setting controls permissions only. To control which namespaces the manager watches, use
+`WATCH_NAMESPACE` (see [Manager Scope](../../reference/manager-scope.md)). The `metrics-auth-role`
+and `metrics-reader` stay ClusterRoles, because metrics authentication uses cluster-scoped APIs.
+The `leader-election-role` stays a Role.
 
 #### `rbac.roleNamespaces`
 
-When your kustomize output includes Roles and RoleBindings for specific namespaces (other than the manager namespace), the plugin automatically detects them and creates `roleNamespaces` entries.
-
-Add namespace-specific RBAC markers to your controller:
+When the kustomize output has Roles and RoleBindings in namespaces other than the manager namespace,
+the plugin adds them to `rbac.roleNamespaces`. For example, add namespaced RBAC markers to your
+controller:
 
 ```go
 // +kubebuilder:rbac:groups=apps,namespace=infrastructure,resources=deployments,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",namespace=users,resources=secrets,verbs=get;list;watch
 ```
 
-Run `make manifests` to generate the RBAC manifests, then run the plugin. The generated `values.yaml` includes:
+Run `make manifests`, then generate the chart. Each key is a resource name without the project
+prefix:
 
 ```yaml
 rbac:
   namespaced: false
 
-  ## Namespace configuration for Roles deployed to namespaces different from the manager namespace
-  ## Keys are resource name suffixes (without project prefix)
+  ## Multi-namespace RBAC role mappings (advanced use)
+  ## Maps role suffixes to target namespaces for multi-namespace deployments
   ##
   roleNamespaces:
-    # RBAC resource manager-role-infrastructure deploys to namespace infrastructure
     "manager-role-infrastructure": "infrastructure"
-    # RBAC resource manager-rolebinding-infrastructure deploys to namespace infrastructure
-    "manager-rolebinding-infrastructure": "infrastructure"
-    # RBAC resource manager-role-users deploys to namespace users
     "manager-role-users": "users"
-    # RBAC resource manager-rolebinding-users deploys to namespace users
+    "manager-rolebinding-infrastructure": "infrastructure"
     "manager-rolebinding-users": "users"
-
-  helpers:
-    enabled: false
 ```
 
-Override namespaces at deployment using a values file:
+To deploy to other namespaces, override the entries in a values file:
 
 ```yaml
 # custom-values.yaml
@@ -495,41 +450,34 @@ rbac:
     "manager-rolebinding-users": "prod-users"
 ```
 
-Install with custom namespaces:
-
 ```bash
 helm install my-operator ./dist/chart -f custom-values.yaml
 ```
 
-Or use `--set`:
+Or with `--set`:
 
 ```bash
 helm install my-operator ./dist/chart \
-  --set 'rbac.roleNamespaces[manager-role-infrastructure]=prod-infra' \
-  --set 'rbac.roleNamespaces[manager-role-users]=prod-users'
+  --set rbac.roleNamespaces.manager-role-infrastructure=prod-infra \
+  --set rbac.roleNamespaces.manager-rolebinding-infrastructure=prod-infra
 ```
 
-<aside class="note" role="note">
-<p class="note-title">Helper roles and optional values</p>
+#### `rbac.helpers.enabled`
 
-Set `rbac.helpers.enabled: true` to create admin, editor, and viewer roles for Custom Resources.
-
-Optional fields in `values.yaml` use Helm conditionals. Comment them out to exclude them from deployed manifests.
-
-</aside>
+Set `rbac.helpers.enabled: true` to create admin, editor, and viewer roles for your custom resources.
 
 ## Flags
 
-| Flag                | Description                                                                 |
-|---------------------|-----------------------------------------------------------------------------|
-| **--manifests**     | Path to YAML file containing Kubernetes manifests (default: `dist/install.yaml`) |
-| **--output-dir** string | Output directory for chart (default: `dist`)                                |
-| **--force**         | Regenerates preserved files except `Chart.yaml` (`values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`) |
+| Flag | Description |
+|---|---|
+| `--manifests` | Path to the YAML file with the kustomize output (default: `dist/install.yaml`) |
+| `--output-dir` | Directory for the chart (default: `dist`) |
+| `--force` | Regenerate all files except `Chart.yaml` (see [Regenerate the chart](#regenerate-the-chart)) |
 
 <aside class="note" role="note">
-<p class="note-title"> Examples </p>
+<p class="note-title">Examples</p>
 
-You can find example projects in [testdata/project-v4-with-plugins](https://github.com/kubernetes-sigs/kubebuilder/tree/master/testdata/project-v4-with-plugins).
+See the example project in [testdata/project-v4-with-plugins](https://github.com/kubernetes-sigs/kubebuilder/tree/master/testdata/project-v4-with-plugins).
 
 </aside>
 
