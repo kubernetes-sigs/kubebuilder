@@ -119,6 +119,55 @@ var _ = Describe("Handler", func() {
 			Expect(buf.String()).To(ContainSubstring("original message"))
 			Expect(buf.String()).NotTo(ContainSubstring("k=v"))
 		})
+
+		It("separates retained attributes from record attributes", func() {
+			derived := handler.WithAttrs([]slog.Attr{slog.String("k", "v")})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "message", 0)
+			record.AddAttrs(slog.String("kind", "Captain"))
+
+			Expect(derived.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("k=v kind=Captain"))
+			Expect(buf.String()).NotTo(ContainSubstring("k=vkind=Captain"))
+		})
+
+		It("expands retained group attributes like WithGroup", func() {
+			derived := handler.WithAttrs([]slog.Attr{
+				slog.Group("g", slog.String("k", "v")),
+			})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "grouped attrs", 0)
+			Expect(derived.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("g.k=v"))
+			Expect(buf.String()).NotTo(ContainSubstring("g=["))
+		})
+
+		It("applies ReplaceAttr to retained attributes", func() {
+			withReplace := NewHandler(buf, HandlerOptions{
+				SlogOpts: slog.HandlerOptions{
+					Level: slog.LevelDebug,
+					ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+						if attr.Key == "k" {
+							return slog.String("renamed", attr.Value.String())
+						}
+						return attr
+					},
+				},
+			})
+			derived := withReplace.WithAttrs([]slog.Attr{slog.String("k", "v")})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "replaced", 0)
+			Expect(derived.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("renamed=v"))
+			Expect(buf.String()).NotTo(ContainSubstring("k=v"))
+		})
+
+		It("resolves LogValuer values before formatting", func() {
+			derived := handler.WithAttrs([]slog.Attr{
+				slog.Any("k", resolvingValue("raw")),
+			})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "resolved value", 0)
+			Expect(derived.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("k=resolved"))
+			Expect(buf.String()).NotTo(ContainSubstring("k=raw"))
+		})
 	})
 
 	Describe("WithGroup", func() {
@@ -145,3 +194,9 @@ var _ = Describe("Handler", func() {
 		})
 	})
 })
+
+type resolvingValue string
+
+func (resolvingValue) LogValue() slog.Value {
+	return slog.StringValue("resolved")
+}

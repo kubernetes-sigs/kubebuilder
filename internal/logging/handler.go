@@ -37,11 +37,12 @@ type HandlerOptions struct {
 	SlogOpts slog.HandlerOptions
 }
 
-// handlerState holds slice-backed fields behind a pointer so Handler stays
+// handlerState holds non-comparable fields behind a pointer so Handler stays
 // comparable (go-apidiff: "Handler: old is comparable, new is not").
 type handlerState struct {
-	attrs  []slog.Attr
-	groups []string
+	attrs       []slog.Attr
+	groups      []string
+	replaceAttr func(groups []string, a slog.Attr) slog.Attr
 }
 
 type Handler struct {
@@ -69,12 +70,14 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 
 	var attrs strings.Builder
 	state := h.handlerState()
+	needSep := false
 	for _, attr := range state.attrs {
-		attrs.WriteString(formatAttr(attr))
+		// Retained attrs already had ReplaceAttr / group prefix applied in WithAttrs.
+		appendFormattedAttr(&attrs, "", attr, &needSep)
 	}
-	prefix := groupPrefix(state.groups)
 	r.Attrs(func(attr slog.Attr) bool {
-		fmt.Fprintf(&attrs, "%s%s=%v", prefix, attr.Key, attr.Value.Any())
+		attr = applyReplaceAttr(state.replaceAttr, state.groups, attr)
+		appendFormattedAttr(&attrs, groupPrefix(state.groups), attr, &needSep)
 		return true
 	})
 
@@ -91,6 +94,10 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	newAttrs := make([]slog.Attr, 0, len(state.attrs)+len(attrs))
 	newAttrs = append(newAttrs, state.attrs...)
 	for _, attr := range attrs {
+		attr = applyReplaceAttr(state.replaceAttr, state.groups, attr)
+		if attr.Key == "" && attr.Value.Equal(slog.Value{}) {
+			continue
+		}
 		newAttrs = append(newAttrs, slog.Attr{
 			Key:   prefix + attr.Key,
 			Value: attr.Value,
@@ -100,8 +107,9 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		Handler: h.Handler.WithAttrs(attrs),
 		l:       h.l,
 		state: &handlerState{
-			attrs:  newAttrs,
-			groups: append([]string(nil), state.groups...),
+			attrs:       newAttrs,
+			groups:      append([]string(nil), state.groups...),
+			replaceAttr: state.replaceAttr,
 		},
 	}
 }
@@ -118,8 +126,9 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 		Handler: h.Handler.WithGroup(name),
 		l:       h.l,
 		state: &handlerState{
-			attrs:  append([]slog.Attr(nil), state.attrs...),
-			groups: newGroups,
+			attrs:       append([]slog.Attr(nil), state.attrs...),
+			groups:      newGroups,
+			replaceAttr: state.replaceAttr,
 		},
 	}
 }
@@ -128,7 +137,9 @@ func NewHandler(out io.Writer, opts HandlerOptions) *Handler {
 	h := &Handler{
 		Handler: slog.NewTextHandler(out, &opts.SlogOpts),
 		l:       log.New(out, "", 0),
-		state:   &handlerState{},
+		state: &handlerState{
+			replaceAttr: opts.SlogOpts.ReplaceAttr,
+		},
 	}
 
 	return h
@@ -148,6 +159,37 @@ func groupPrefix(groups []string) string {
 	return strings.Join(groups, ".") + "."
 }
 
-func formatAttr(attr slog.Attr) string {
-	return fmt.Sprintf("%s=%v", attr.Key, attr.Value.Any())
+func applyReplaceAttr(replace func([]string, slog.Attr) slog.Attr, groups []string, attr slog.Attr) slog.Attr {
+	if replace == nil {
+		return attr
+	}
+	return replace(groups, attr)
+}
+
+// appendFormattedAttr writes attr into b, resolving LogValuers, expanding groups,
+// and separating adjacent attributes with a space.
+func appendFormattedAttr(b *strings.Builder, prefix string, attr slog.Attr, needSep *bool) {
+	attr.Value = attr.Value.Resolve()
+	if attr.Equal(slog.Attr{}) {
+		return
+	}
+	if attr.Value.Kind() == slog.KindGroup {
+		children := attr.Value.Group()
+		if len(children) == 0 {
+			return
+		}
+		childPrefix := prefix
+		if attr.Key != "" {
+			childPrefix = prefix + attr.Key + "."
+		}
+		for _, child := range children {
+			appendFormattedAttr(b, childPrefix, child, needSep)
+		}
+		return
+	}
+	if *needSep {
+		b.WriteByte(' ')
+	}
+	fmt.Fprintf(b, "%s%s=%v", prefix, attr.Key, attr.Value.Any())
+	*needSep = true
 }
