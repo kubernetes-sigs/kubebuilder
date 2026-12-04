@@ -63,6 +63,10 @@ type Scaffold struct {
 	// permissions for new directories and files
 	dirPerm  os.FileMode
 	filePerm os.FileMode
+	// dirPermSet and filePermSet distinguish an unset permission from an
+	// explicit zero mode passed to WithDirectoryPermissions / WithFilePermissions.
+	dirPermSet  bool
+	filePermSet bool
 
 	// injector is used to provide several fields to the templates
 	injector injector
@@ -74,9 +78,11 @@ type ScaffoldOption func(*Scaffold)
 // NewScaffold returns a new Scaffold with the provided plugins
 func NewScaffold(fs Filesystem, options ...ScaffoldOption) *Scaffold {
 	s := &Scaffold{
-		fs:       fs.FS,
-		dirPerm:  DefaultDirectoryPermission,
-		filePerm: DefaultFilePermission,
+		fs:          fs.FS,
+		dirPerm:     DefaultDirectoryPermission,
+		filePerm:    DefaultFilePermission,
+		dirPermSet:  true,
+		filePermSet: true,
 	}
 
 	for _, option := range options {
@@ -86,17 +92,21 @@ func NewScaffold(fs Filesystem, options ...ScaffoldOption) *Scaffold {
 	return s
 }
 
-// WithDirectoryPermissions sets the permissions for new directories
+// WithDirectoryPermissions sets the permissions for new directories.
+// An explicit zero mode is preserved and is not replaced by the default.
 func WithDirectoryPermissions(dirPerm os.FileMode) ScaffoldOption {
 	return func(s *Scaffold) {
 		s.dirPerm = dirPerm
+		s.dirPermSet = true
 	}
 }
 
-// WithFilePermissions sets the permissions for new files
+// WithFilePermissions sets the permissions for new files.
+// An explicit zero mode is preserved and is not replaced by the default.
 func WithFilePermissions(filePerm os.FileMode) ScaffoldOption {
 	return func(s *Scaffold) {
 		s.filePerm = filePerm
+		s.filePermSet = true
 	}
 }
 
@@ -529,13 +539,14 @@ func (s Scaffold) writeFile(f *File) (err error) {
 	}
 
 	dirPerm := s.dirPerm
-	if dirPerm == 0 {
+	if !s.dirPermSet {
 		dirPerm = DefaultDirectoryPermission
 	}
 	filePerm := s.filePerm
-	if filePerm == 0 {
-		// afero MemMapFs v1.16+ enforces permission bits. A zero mode creates
-		// files that later Open/ReadFile calls reject with permission denied.
+	if !s.filePermSet {
+		// afero MemMapFs v1.16+ enforces permission bits. An unset filePerm
+		// would otherwise create mode-0 files that later Open/ReadFile calls
+		// reject with permission denied. Explicit WithFilePermissions(0) is kept.
 		filePerm = DefaultFilePermission
 	}
 

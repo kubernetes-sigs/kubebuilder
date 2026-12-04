@@ -541,15 +541,30 @@ func init() {
 
 		It("should create readable files when filePerm is unset", func() {
 			// afero MemMapFs v1.16+ rejects Open/ReadFile on mode 0 files.
-			zeroPermScaffold := &Scaffold{fs: afero.NewMemMapFs()}
+			unsetPermScaffold := &Scaffold{fs: afero.NewMemMapFs()}
+			Expect(unsetPermScaffold.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: path},
+				body:        content,
+			})).To(Succeed())
+
+			b, err := afero.ReadFile(unsetPermScaffold.fs, path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(b)).To(Equal(content))
+		})
+
+		It("should preserve an explicit zero file permission", func() {
+			zeroPermScaffold := NewScaffold(
+				Filesystem{FS: afero.NewMemMapFs()},
+				WithFilePermissions(0),
+			)
 			Expect(zeroPermScaffold.Execute(&fakeTemplate{
 				fakeBuilder: fakeBuilder{path: path},
 				body:        content,
 			})).To(Succeed())
 
-			b, err := afero.ReadFile(zeroPermScaffold.fs, path)
+			fi, err := zeroPermScaffold.fs.Stat(path)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(b)).To(Equal(content))
+			Expect(fi.Mode().Perm()).To(Equal(os.FileMode(0)))
 		})
 
 		Context("WithConfig option", func() {
