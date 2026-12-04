@@ -1,0 +1,114 @@
+/*
+Copyright 2026 The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logging
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var _ = Describe("Handler", func() {
+	var (
+		buf     *bytes.Buffer
+		handler *Handler
+	)
+
+	BeforeEach(func() {
+		buf = &bytes.Buffer{}
+		handler = NewHandler(buf, HandlerOptions{
+			SlogOpts: slog.HandlerOptions{Level: slog.LevelDebug},
+		})
+	})
+
+	Describe("NewHandler", func() {
+		It("returns a handler that writes through the provided writer", func() {
+			Expect(handler).NotTo(BeNil())
+			Expect(handler.Handler).NotTo(BeNil())
+			Expect(handler.l).NotTo(BeNil())
+		})
+	})
+
+	Describe("Enabled", func() {
+		It("reports enabled for levels at or above the configured minimum", func() {
+			Expect(handler.Enabled(context.Background(), slog.LevelDebug)).To(BeTrue())
+			Expect(handler.Enabled(context.Background(), slog.LevelInfo)).To(BeTrue())
+		})
+
+		It("reports disabled for levels below the configured minimum", func() {
+			infoOnly := NewHandler(buf, HandlerOptions{
+				SlogOpts: slog.HandlerOptions{Level: slog.LevelInfo},
+			})
+			Expect(infoOnly.Enabled(context.Background(), slog.LevelDebug)).To(BeFalse())
+			Expect(infoOnly.Enabled(context.Background(), slog.LevelInfo)).To(BeTrue())
+		})
+	})
+
+	Describe("Handle", func() {
+		DescribeTable("colors the level and writes the message",
+			func(level slog.Level, color string) {
+				record := slog.NewRecord(time.Now(), level, "hello world", 0)
+				Expect(handler.Handle(context.Background(), record)).To(Succeed())
+
+				output := buf.String()
+				Expect(output).To(ContainSubstring(color + level.String() + ColorReset))
+				Expect(output).To(ContainSubstring("hello world"))
+			},
+			Entry("debug", slog.LevelDebug, ColorDebug),
+			Entry("info", slog.LevelInfo, ColorInfo),
+			Entry("warn", slog.LevelWarn, ColorWarn),
+			Entry("error", slog.LevelError, ColorError),
+		)
+
+		It("appends record attributes to the output", func() {
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "with attrs", 0)
+			record.AddAttrs(slog.String("kind", "Captain"), slog.Int("count", 2))
+
+			Expect(handler.Handle(context.Background(), record)).To(Succeed())
+
+			output := buf.String()
+			Expect(output).To(ContainSubstring("with attrs"))
+			Expect(output).To(ContainSubstring("kind=Captain"))
+			Expect(output).To(ContainSubstring("count=2"))
+		})
+
+		It("writes the message without attribute key=value pairs when the record has none", func() {
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "plain message", 0)
+			Expect(handler.Handle(context.Background(), record)).To(Succeed())
+
+			output := buf.String()
+			Expect(output).To(ContainSubstring("plain message"))
+			Expect(output).NotTo(ContainSubstring("="))
+		})
+	})
+
+	Describe("WithAttrs", func() {
+		It("returns the same handler instance", func() {
+			Expect(handler.WithAttrs([]slog.Attr{slog.String("k", "v")})).To(BeIdenticalTo(handler))
+		})
+	})
+
+	Describe("WithGroup", func() {
+		It("returns the same handler instance", func() {
+			Expect(handler.WithGroup("group")).To(BeIdenticalTo(handler))
+		})
+	})
+})
