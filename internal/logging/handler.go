@@ -40,6 +40,8 @@ type HandlerOptions struct {
 // handlerState holds non-comparable fields behind a pointer so Handler stays
 // comparable (go-apidiff: "Handler: old is comparable, new is not").
 type handlerState struct {
+	// attrs are resolved, ReplaceAttr-applied leaf attributes with group
+	// prefixes already baked into Key.
 	attrs       []slog.Attr
 	groups      []string
 	replaceAttr func(groups []string, a slog.Attr) slog.Attr
@@ -72,12 +74,10 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	state := h.handlerState()
 	needSep := false
 	for _, attr := range state.attrs {
-		// Retained attrs already had ReplaceAttr / group prefix applied in WithAttrs.
-		appendFormattedAttr(&attrs, "", attr, &needSep)
+		appendLeafAttr(&attrs, attr, &needSep)
 	}
 	r.Attrs(func(attr slog.Attr) bool {
-		attr = applyReplaceAttr(state.replaceAttr, state.groups, attr)
-		appendFormattedAttr(&attrs, groupPrefix(state.groups), attr, &needSep)
+		emitAttr(&attrs, state.replaceAttr, state.groups, attr, &needSep)
 		return true
 	})
 
@@ -90,18 +90,10 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 		return h
 	}
 	state := h.handlerState()
-	prefix := groupPrefix(state.groups)
 	newAttrs := make([]slog.Attr, 0, len(state.attrs)+len(attrs))
 	newAttrs = append(newAttrs, state.attrs...)
 	for _, attr := range attrs {
-		attr = applyReplaceAttr(state.replaceAttr, state.groups, attr)
-		if attr.Key == "" && attr.Value.Equal(slog.Value{}) {
-			continue
-		}
-		newAttrs = append(newAttrs, slog.Attr{
-			Key:   prefix + attr.Key,
-			Value: attr.Value,
-		})
+		newAttrs = collectLeafAttrs(state.replaceAttr, state.groups, attr, newAttrs)
 	}
 	return &Handler{
 		Handler: h.Handler.WithAttrs(attrs),
@@ -159,37 +151,70 @@ func groupPrefix(groups []string) string {
 	return strings.Join(groups, ".") + "."
 }
 
-func applyReplaceAttr(replace func([]string, slog.Attr) slog.Attr, groups []string, attr slog.Attr) slog.Attr {
-	if replace == nil {
-		return attr
+// emitAttr resolves values, traverses groups, then calls ReplaceAttr on leaves.
+func emitAttr(
+	b *strings.Builder,
+	replace func([]string, slog.Attr) slog.Attr,
+	groups []string,
+	attr slog.Attr,
+	needSep *bool,
+) {
+	for _, leaf := range collectLeafAttrs(replace, groups, attr, nil) {
+		appendLeafAttr(b, leaf, needSep)
 	}
-	return replace(groups, attr)
 }
 
-// appendFormattedAttr writes attr into b, resolving LogValuers, expanding groups,
-// and separating adjacent attributes with a space.
-func appendFormattedAttr(b *strings.Builder, prefix string, attr slog.Attr, needSep *bool) {
+// collectLeafAttrs resolves LogValuers, expands groups before replacement, and
+// applies ReplaceAttr only to non-group leaves (slog contract). Returned attrs
+// have group prefixes baked into Key and resolved values.
+func collectLeafAttrs(
+	replace func([]string, slog.Attr) slog.Attr,
+	groups []string,
+	attr slog.Attr,
+	out []slog.Attr,
+) []slog.Attr {
 	attr.Value = attr.Value.Resolve()
-	if attr.Equal(slog.Attr{}) {
-		return
-	}
 	if attr.Value.Kind() == slog.KindGroup {
 		children := attr.Value.Group()
 		if len(children) == 0 {
-			return
+			return out
 		}
-		childPrefix := prefix
+		nextGroups := groups
 		if attr.Key != "" {
-			childPrefix = prefix + attr.Key + "."
+			nextGroups = make([]string, 0, len(groups)+1)
+			nextGroups = append(nextGroups, groups...)
+			nextGroups = append(nextGroups, attr.Key)
 		}
 		for _, child := range children {
-			appendFormattedAttr(b, childPrefix, child, needSep)
+			out = collectLeafAttrs(replace, nextGroups, child, out)
 		}
+		return out
+	}
+
+	if replace != nil {
+		attr = replace(groups, attr)
+	}
+	// Resolve again in case ReplaceAttr returned a LogValuer or group.
+	attr.Value = attr.Value.Resolve()
+	if attr.Value.Kind() == slog.KindGroup {
+		return collectLeafAttrs(nil, groups, attr, out)
+	}
+	if attr.Key == "" {
+		return out
+	}
+	return append(out, slog.Attr{
+		Key:   groupPrefix(groups) + attr.Key,
+		Value: attr.Value,
+	})
+}
+
+func appendLeafAttr(b *strings.Builder, attr slog.Attr, needSep *bool) {
+	if attr.Key == "" {
 		return
 	}
 	if *needSep {
 		b.WriteByte(' ')
 	}
-	fmt.Fprintf(b, "%s%s=%v", prefix, attr.Key, attr.Value.Any())
+	fmt.Fprintf(b, "%s=%v", attr.Key, attr.Value.Any())
 	*needSep = true
 }

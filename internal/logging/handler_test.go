@@ -168,6 +168,26 @@ var _ = Describe("Handler", func() {
 			Expect(buf.String()).To(ContainSubstring("k=resolved"))
 			Expect(buf.String()).NotTo(ContainSubstring("k=raw"))
 		})
+
+		It("resolves LogValuers before ReplaceAttr so typed accessors do not panic", func() {
+			withReplace := NewHandler(buf, HandlerOptions{
+				SlogOpts: slog.HandlerOptions{
+					Level: slog.LevelDebug,
+					ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+						if attr.Key == "n" {
+							return slog.Int64("n", attr.Value.Int64())
+						}
+						return attr
+					},
+				},
+			})
+			derived := withReplace.WithAttrs([]slog.Attr{
+				slog.Any("n", intLogValuer{}),
+			})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "typed replace", 0)
+			Expect(derived.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("n=42"))
+		})
 	})
 
 	Describe("WithGroup", func() {
@@ -192,6 +212,25 @@ var _ = Describe("Handler", func() {
 			Expect(buf.String()).To(ContainSubstring("k=v"))
 			Expect(buf.String()).NotTo(ContainSubstring("group.k=v"))
 		})
+
+		It("applies ReplaceAttr to record group members", func() {
+			withReplace := NewHandler(buf, HandlerOptions{
+				SlogOpts: slog.HandlerOptions{
+					Level: slog.LevelDebug,
+					ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+						if attr.Key == "k" && len(groups) == 1 && groups[0] == "g" {
+							return slog.String("renamed", attr.Value.String())
+						}
+						return attr
+					},
+				},
+			})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "group replace", 0)
+			record.AddAttrs(slog.Group("g", slog.String("k", "v")))
+			Expect(withReplace.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("g.renamed=v"))
+			Expect(buf.String()).NotTo(ContainSubstring("g.k=v"))
+		})
 	})
 })
 
@@ -199,4 +238,10 @@ type resolvingValue string
 
 func (resolvingValue) LogValue() slog.Value {
 	return slog.StringValue("resolved")
+}
+
+type intLogValuer struct{}
+
+func (intLogValuer) LogValue() slog.Value {
+	return slog.Int64Value(42)
 }
