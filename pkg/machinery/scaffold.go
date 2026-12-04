@@ -528,13 +528,24 @@ func (s Scaffold) writeFile(f *File) (err error) {
 		}
 	}
 
+	dirPerm := s.dirPerm
+	if dirPerm == 0 {
+		dirPerm = DefaultDirectoryPermission
+	}
+	filePerm := s.filePerm
+	if filePerm == 0 {
+		// afero MemMapFs v1.16+ enforces permission bits. A zero mode creates
+		// files that later Open/ReadFile calls reject with permission denied.
+		filePerm = DefaultFilePermission
+	}
+
 	// Create the directory if needed
-	if err = s.fs.MkdirAll(filepath.Dir(f.Path), s.dirPerm); err != nil {
+	if err = s.fs.MkdirAll(filepath.Dir(f.Path), dirPerm); err != nil {
 		return CreateDirectoryError{err}
 	}
 
 	// Create or truncate the file
-	writer, err := s.fs.OpenFile(f.Path, createOrUpdate, s.filePerm)
+	writer, err := s.fs.OpenFile(f.Path, createOrUpdate, filePerm)
 	if err != nil {
 		return CreateFileError{err}
 	}
