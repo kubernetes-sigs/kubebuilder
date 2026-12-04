@@ -101,14 +101,47 @@ var _ = Describe("Handler", func() {
 	})
 
 	Describe("WithAttrs", func() {
-		It("returns the same handler instance", func() {
-			Expect(handler.WithAttrs([]slog.Attr{slog.String("k", "v")})).To(BeIdenticalTo(handler))
+		It("returns the same handler when given no attributes", func() {
+			Expect(handler.WithAttrs(nil)).To(BeIdenticalTo(handler))
+		})
+
+		It("emits retained attributes on the derived handler without changing the original", func() {
+			derived := handler.WithAttrs([]slog.Attr{slog.String("k", "v")})
+
+			derivedRecord := slog.NewRecord(time.Now(), slog.LevelInfo, "derived message", 0)
+			Expect(derived.Handle(context.Background(), derivedRecord)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("derived message"))
+			Expect(buf.String()).To(ContainSubstring("k=v"))
+
+			buf.Reset()
+			originalRecord := slog.NewRecord(time.Now(), slog.LevelInfo, "original message", 0)
+			Expect(handler.Handle(context.Background(), originalRecord)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("original message"))
+			Expect(buf.String()).NotTo(ContainSubstring("k=v"))
 		})
 	})
 
 	Describe("WithGroup", func() {
-		It("returns the same handler instance", func() {
-			Expect(handler.WithGroup("group")).To(BeIdenticalTo(handler))
+		It("returns the same handler when the group name is empty", func() {
+			Expect(handler.WithGroup("")).To(BeIdenticalTo(handler))
+		})
+
+		It("qualifies attributes on the derived handler without changing the original", func() {
+			derived := handler.WithGroup("group")
+
+			derivedRecord := slog.NewRecord(time.Now(), slog.LevelInfo, "grouped message", 0)
+			derivedRecord.AddAttrs(slog.String("k", "v"))
+			Expect(derived.Handle(context.Background(), derivedRecord)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("grouped message"))
+			Expect(buf.String()).To(ContainSubstring("group.k=v"))
+
+			buf.Reset()
+			originalRecord := slog.NewRecord(time.Now(), slog.LevelInfo, "ungrouped message", 0)
+			originalRecord.AddAttrs(slog.String("k", "v"))
+			Expect(handler.Handle(context.Background(), originalRecord)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("ungrouped message"))
+			Expect(buf.String()).To(ContainSubstring("k=v"))
+			Expect(buf.String()).NotTo(ContainSubstring("group.k=v"))
 		})
 	})
 })

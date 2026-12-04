@@ -22,6 +22,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"strings"
 )
 
 const (
@@ -38,7 +39,9 @@ type HandlerOptions struct {
 
 type Handler struct {
 	slog.Handler
-	l *log.Logger
+	l      *log.Logger
+	attrs  []slog.Attr
+	groups []string
 }
 
 func (h *Handler) Enabled(ctx context.Context, level slog.Level) bool {
@@ -57,22 +60,55 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	case slog.LevelError:
 		color = ColorError + r.Level.String() + ColorReset
 	}
-	attrs := ""
+
+	var attrs strings.Builder
+	for _, attr := range h.attrs {
+		attrs.WriteString(formatAttr(attr))
+	}
+	prefix := groupPrefix(h.groups)
 	r.Attrs(func(attr slog.Attr) bool {
-		attrs += fmt.Sprintf("%s=%v", attr.Key, attr.Value.Any())
+		attrs.WriteString(fmt.Sprintf("%s%s=%v", prefix, attr.Key, attr.Value.Any()))
 		return true
 	})
 
-	h.l.Println(color, r.Message, attrs)
+	h.l.Println(color, r.Message, attrs.String())
 	return nil
 }
 
-func (h *Handler) WithAttrs(_ []slog.Attr) slog.Handler {
-	return h
+func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	if len(attrs) == 0 {
+		return h
+	}
+	prefix := groupPrefix(h.groups)
+	newAttrs := make([]slog.Attr, 0, len(h.attrs)+len(attrs))
+	newAttrs = append(newAttrs, h.attrs...)
+	for _, attr := range attrs {
+		newAttrs = append(newAttrs, slog.Attr{
+			Key:   prefix + attr.Key,
+			Value: attr.Value,
+		})
+	}
+	return &Handler{
+		Handler: h.Handler.WithAttrs(attrs),
+		l:       h.l,
+		attrs:   newAttrs,
+		groups:  append([]string(nil), h.groups...),
+	}
 }
 
-func (h *Handler) WithGroup(_ string) slog.Handler {
-	return h
+func (h *Handler) WithGroup(name string) slog.Handler {
+	if name == "" {
+		return h
+	}
+	newGroups := make([]string, 0, len(h.groups)+1)
+	newGroups = append(newGroups, h.groups...)
+	newGroups = append(newGroups, name)
+	return &Handler{
+		Handler: h.Handler.WithGroup(name),
+		l:       h.l,
+		attrs:   append([]slog.Attr(nil), h.attrs...),
+		groups:  newGroups,
+	}
 }
 
 func NewHandler(out io.Writer, opts HandlerOptions) *Handler {
@@ -82,4 +118,15 @@ func NewHandler(out io.Writer, opts HandlerOptions) *Handler {
 	}
 
 	return h
+}
+
+func groupPrefix(groups []string) string {
+	if len(groups) == 0 {
+		return ""
+	}
+	return strings.Join(groups, ".") + "."
+}
+
+func formatAttr(attr slog.Attr) string {
+	return fmt.Sprintf("%s=%v", attr.Key, attr.Value.Any())
 }
