@@ -95,8 +95,11 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	for _, attr := range attrs {
 		newAttrs = collectLeafAttrs(state.replaceAttr, state.groups, attr, newAttrs)
 	}
+	// Reuse h.Handler instead of calling WithAttrs on it. Attributes are stored
+	// and emitted from local state; deriving the wrapped TextHandler would
+	// resolve values and run ReplaceAttr a second time for an unused copy.
 	return &Handler{
-		Handler: h.Handler.WithAttrs(attrs),
+		Handler: h.Handler,
 		l:       h.l,
 		state: &handlerState{
 			attrs:       newAttrs,
@@ -114,8 +117,9 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	newGroups := make([]string, 0, len(state.groups)+1)
 	newGroups = append(newGroups, state.groups...)
 	newGroups = append(newGroups, name)
+	// Reuse h.Handler; group qualification is tracked in local state only.
 	return &Handler{
-		Handler: h.Handler.WithGroup(name),
+		Handler: h.Handler,
 		l:       h.l,
 		state: &handlerState{
 			attrs:       append([]slog.Attr(nil), state.attrs...),
@@ -199,7 +203,9 @@ func collectLeafAttrs(
 	if attr.Value.Kind() == slog.KindGroup {
 		return collectLeafAttrs(nil, groups, attr, out)
 	}
-	if attr.Key == "" {
+	// Drop only a fully zero Attr (ReplaceAttr removal). An empty key with a
+	// nonzero value is valid and must be kept.
+	if attr.Equal(slog.Attr{}) {
 		return out
 	}
 	return append(out, slog.Attr{
@@ -209,7 +215,7 @@ func collectLeafAttrs(
 }
 
 func appendLeafAttr(b *strings.Builder, attr slog.Attr, needSep *bool) {
-	if attr.Key == "" {
+	if attr.Equal(slog.Attr{}) {
 		return
 	}
 	if *needSep {

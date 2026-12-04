@@ -188,6 +188,54 @@ var _ = Describe("Handler", func() {
 			Expect(derived.Handle(context.Background(), record)).To(Succeed())
 			Expect(buf.String()).To(ContainSubstring("n=42"))
 		})
+
+		It("runs ReplaceAttr only once for retained attributes", func() {
+			calls := 0
+			withReplace := NewHandler(buf, HandlerOptions{
+				SlogOpts: slog.HandlerOptions{
+					Level: slog.LevelDebug,
+					ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+						if attr.Key == "n" {
+							calls++
+							return slog.Int("n", calls)
+						}
+						return attr
+					},
+				},
+			})
+			derived := withReplace.WithAttrs([]slog.Attr{slog.Int("n", 0)})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "once", 0)
+			record.AddAttrs(slog.String("kind", "Captain"))
+			Expect(derived.Handle(context.Background(), record)).To(Succeed())
+			Expect(calls).To(Equal(1))
+			Expect(buf.String()).To(ContainSubstring("n=1 kind=Captain"))
+		})
+
+		It("preserves nonzero attributes that have an empty key", func() {
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "empty key", 0)
+			record.AddAttrs(slog.String("", "v"))
+			Expect(handler.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("=v"))
+		})
+
+		It("drops attributes removed by ReplaceAttr", func() {
+			withReplace := NewHandler(buf, HandlerOptions{
+				SlogOpts: slog.HandlerOptions{
+					Level: slog.LevelDebug,
+					ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+						if attr.Key == "drop" {
+							return slog.Attr{}
+						}
+						return attr
+					},
+				},
+			})
+			record := slog.NewRecord(time.Now(), slog.LevelInfo, "removed", 0)
+			record.AddAttrs(slog.String("drop", "x"), slog.String("keep", "y"))
+			Expect(withReplace.Handle(context.Background(), record)).To(Succeed())
+			Expect(buf.String()).To(ContainSubstring("keep=y"))
+			Expect(buf.String()).NotTo(ContainSubstring("drop="))
+		})
 	})
 
 	Describe("WithGroup", func() {
