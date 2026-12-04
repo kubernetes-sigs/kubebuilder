@@ -37,11 +37,17 @@ type HandlerOptions struct {
 	SlogOpts slog.HandlerOptions
 }
 
-type Handler struct {
-	slog.Handler
-	l      *log.Logger
+// handlerState holds slice-backed fields behind a pointer so Handler stays
+// comparable (go-apidiff: "Handler: old is comparable, new is not").
+type handlerState struct {
 	attrs  []slog.Attr
 	groups []string
+}
+
+type Handler struct {
+	slog.Handler
+	l     *log.Logger
+	state *handlerState
 }
 
 func (h *Handler) Enabled(ctx context.Context, level slog.Level) bool {
@@ -62,12 +68,13 @@ func (h *Handler) Handle(_ context.Context, r slog.Record) error {
 	}
 
 	var attrs strings.Builder
-	for _, attr := range h.attrs {
+	state := h.handlerState()
+	for _, attr := range state.attrs {
 		attrs.WriteString(formatAttr(attr))
 	}
-	prefix := groupPrefix(h.groups)
+	prefix := groupPrefix(state.groups)
 	r.Attrs(func(attr slog.Attr) bool {
-		attrs.WriteString(fmt.Sprintf("%s%s=%v", prefix, attr.Key, attr.Value.Any()))
+		fmt.Fprintf(&attrs, "%s%s=%v", prefix, attr.Key, attr.Value.Any())
 		return true
 	})
 
@@ -79,9 +86,10 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	if len(attrs) == 0 {
 		return h
 	}
-	prefix := groupPrefix(h.groups)
-	newAttrs := make([]slog.Attr, 0, len(h.attrs)+len(attrs))
-	newAttrs = append(newAttrs, h.attrs...)
+	state := h.handlerState()
+	prefix := groupPrefix(state.groups)
+	newAttrs := make([]slog.Attr, 0, len(state.attrs)+len(attrs))
+	newAttrs = append(newAttrs, state.attrs...)
 	for _, attr := range attrs {
 		newAttrs = append(newAttrs, slog.Attr{
 			Key:   prefix + attr.Key,
@@ -91,8 +99,10 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return &Handler{
 		Handler: h.Handler.WithAttrs(attrs),
 		l:       h.l,
-		attrs:   newAttrs,
-		groups:  append([]string(nil), h.groups...),
+		state: &handlerState{
+			attrs:  newAttrs,
+			groups: append([]string(nil), state.groups...),
+		},
 	}
 }
 
@@ -100,14 +110,17 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
-	newGroups := make([]string, 0, len(h.groups)+1)
-	newGroups = append(newGroups, h.groups...)
+	state := h.handlerState()
+	newGroups := make([]string, 0, len(state.groups)+1)
+	newGroups = append(newGroups, state.groups...)
 	newGroups = append(newGroups, name)
 	return &Handler{
 		Handler: h.Handler.WithGroup(name),
 		l:       h.l,
-		attrs:   append([]slog.Attr(nil), h.attrs...),
-		groups:  newGroups,
+		state: &handlerState{
+			attrs:  append([]slog.Attr(nil), state.attrs...),
+			groups: newGroups,
+		},
 	}
 }
 
@@ -115,9 +128,17 @@ func NewHandler(out io.Writer, opts HandlerOptions) *Handler {
 	h := &Handler{
 		Handler: slog.NewTextHandler(out, &opts.SlogOpts),
 		l:       log.New(out, "", 0),
+		state:   &handlerState{},
 	}
 
 	return h
+}
+
+func (h *Handler) handlerState() *handlerState {
+	if h.state == nil {
+		return &handlerState{}
+	}
+	return h.state
 }
 
 func groupPrefix(groups []string) string {
