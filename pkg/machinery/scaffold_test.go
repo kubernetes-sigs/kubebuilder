@@ -177,7 +177,10 @@ var _ = Describe("Scaffold", func() {
 
 		BeforeEach(func() {
 			testErr = errors.New("error text")
-			s = &Scaffold{fs: afero.NewMemMapFs()}
+			// Use NewScaffold so file/dir permissions are set. afero MemMapFs
+			// v1.16+ enforces modes; a zero filePerm creates files that cannot
+			// be read back.
+			s = NewScaffold(Filesystem{FS: afero.NewMemMapFs()})
 		})
 
 		DescribeTable("successes",
@@ -534,6 +537,34 @@ func init() {
 
 			err := s.Execute(&fakeTemplate{fakeBuilder: fakeBuilder{path: path}, body: content})
 			Expect(err).To(MatchError(CloseFileError{testErr}))
+		})
+
+		It("should create readable files when filePerm is unset", func() {
+			// afero MemMapFs v1.16+ rejects Open/ReadFile on mode 0 files.
+			unsetPermScaffold := &Scaffold{fs: afero.NewMemMapFs()}
+			Expect(unsetPermScaffold.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: path},
+				body:        content,
+			})).To(Succeed())
+
+			b, err := afero.ReadFile(unsetPermScaffold.fs, path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(b)).To(Equal(content))
+		})
+
+		It("should preserve an explicit zero file permission", func() {
+			zeroPermScaffold := NewScaffold(
+				Filesystem{FS: afero.NewMemMapFs()},
+				WithFilePermissions(0),
+			)
+			Expect(zeroPermScaffold.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: path},
+				body:        content,
+			})).To(Succeed())
+
+			fi, err := zeroPermScaffold.fs.Stat(path)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fi.Mode().Perm()).To(Equal(os.FileMode(0)))
 		})
 
 		Context("WithConfig option", func() {
