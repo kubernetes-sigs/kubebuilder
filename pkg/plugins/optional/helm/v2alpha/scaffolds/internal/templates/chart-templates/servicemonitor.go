@@ -31,8 +31,8 @@ type ServiceMonitor struct {
 	machinery.TemplateMixin
 	machinery.ProjectNameMixin
 
-	// ServiceName is the full name of the metrics service, derived from Kustomize
-	ServiceName string
+	// ServiceSuffix is the metrics service name suffix derived from Kustomize.
+	ServiceSuffix string
 
 	// OutputDir specifies the output directory for the chart
 	OutputDir string
@@ -51,7 +51,11 @@ func (f *ServiceMonitor) SetTemplateDefaults() error {
 	}
 
 	chartName := f.ProjectName
-	f.TemplateBody = fmt.Sprintf(serviceMonitorTemplate, chartName, chartName, chartName, chartName)
+	serviceSuffix := f.ServiceSuffix
+	if serviceSuffix == "" {
+		serviceSuffix = "controller-manager-metrics-service"
+	}
+	f.TemplateBody = fmt.Sprintf(serviceMonitorTemplate, chartName, chartName, chartName, serviceSuffix, chartName)
 
 	// User-owned file: preserve local edits on regeneration unless --force is set.
 	if f.Force {
@@ -99,7 +103,7 @@ spec:
     tlsConfig:
       serverName: ` +
 	`{{ "{{ include \"%s.resourceName\" " }}` +
-	`{{ "(dict \"suffix\" \"controller-manager-metrics-service\" \"context\" $) }}" }}.` +
+	`{{ "(dict \"suffix\" \"%s\" \"context\" $) }}" }}.` +
 	`{{ "{{ .Release.Namespace }}" }}.svc
       {{ "{{- if .Values.certManager.enabled }}" }}
       ca:

@@ -155,10 +155,11 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 			}
 		}
 
+		metricsServiceSuffix := strings.TrimPrefix(metricsServiceName, extraction.Metadata.DetectedPrefix+"-")
 		builders = append(builders, &charttemplates.ServiceMonitor{
-			OutputDir:   s.config.OutputDir,
-			ServiceName: metricsServiceName,
-			Force:       s.config.Force,
+			OutputDir:     s.config.OutputDir,
+			ServiceSuffix: metricsServiceSuffix,
+			Force:         s.config.Force,
 		})
 	}
 
