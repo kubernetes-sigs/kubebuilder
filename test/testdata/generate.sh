@@ -16,6 +16,34 @@
 
 source "$(dirname "$0")/../common.sh"
 
+# Indents the items of the top-level sequences in the given YAML files, as
+# formatters such as yamlfmt or prettier do. Kubebuilder scaffolds those items at
+# column 0 and must keep producing valid YAML when it edits files reformatted
+# this way, which `make build-installer` and yamllint then check.
+#
+# Each item moves with the lines that continue it. Comments at column 0, such as
+# the commented items that Kubebuilder uncomments later, are left where they are.
+#
+# Usage:
+#
+#   indent_sequences <file1> <file2>
+function indent_sequences {
+  local file
+  for file in "$@"; do
+    # A top-level key or a document separator ends the sequence before it, and an
+    # item at column 0 starts one.
+    # Not "sed -i" or "awk -i", which are not portable.
+    awk '
+      /^[^ #-]/ || /^---/ { sequence = 0 }
+      /^-( |$)/ { sequence = 1 }
+      sequence && /^[^#]/ { $0 = "  " $0 }
+      { print }
+    ' "$file" > "$file.tmp"
+    cat "$file.tmp" > "$file"
+    rm "$file.tmp"
+  done
+}
+
 # This function scaffolds test projects given a project name and flags.
 #
 # Usage:
@@ -78,6 +106,10 @@ function scaffold_test_project {
     header_text 'Creating APIs ...'
     # Test the default controller name when --controller-name is omitted.
     $kb create api --group crew --version v1 --kind Captain --controller=true --resource=true --make=false
+    # Test editing files whose sequences a formatter indented: the next APIs add their
+    # roles and CRDs to these lists, and the webhooks uncomment the items of config/default.
+    indent_sequences config/rbac/kustomization.yaml config/crd/kustomization.yaml \
+      config/default/kustomization.yaml
     # Test multiple controllers in the same group.
     $kb create api --group crew --version v1 --kind Captain --controller=true --resource=false --make=false --controller-name=captain-backup
     # Test incremental webhook additions
