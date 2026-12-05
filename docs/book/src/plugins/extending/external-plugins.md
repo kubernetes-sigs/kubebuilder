@@ -144,6 +144,7 @@ External plugins can support the following Kubebuilder subcommands:
 
 The `flags` subcommand in an external plugin allows for early error detection by informing Kubebuilder about the flags the plugin supports. If an unsupported flag is identified, Kubebuilder can issue an error before the plugin is called to execute.
 If a plugin does not implement the `flags` subcommand, Kubebuilder will pass all flags to the plugin, making it the external plugin's responsibility to handle any invalid flags.
+In that case Kubebuilder guesses the type of each flag from the arguments: `--name value` and `--name=value` are read as strings, and a `--name` followed by another flag or by nothing is read as a boolean. When another plugin in the chain (for example `go/v4`) declares a flag with the same name, the declared type is used. Implement the `flags` subcommand if your plugin needs a specific flag type.
 
 </aside>
 

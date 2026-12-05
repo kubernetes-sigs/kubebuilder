@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"sigs.k8s.io/kubebuilder/v4/internal/flagmetadata"
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugin"
@@ -297,7 +298,7 @@ var _ = Describe("cmd_helpers", func() {
 		It("should not panic when merging two FlagSets that define the same flag name (same type)", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			src := pflag.NewFlagSet("src", pflag.ExitOnError)
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
 
 			var destBool bool
@@ -305,23 +306,23 @@ var _ = Describe("cmd_helpers", func() {
 			dest.BoolVar(&destBool, "force", false, "overwrite files (plugin A)")
 			src.BoolVar(&srcBool, "force", false, "regenerate all files (plugin B)")
 
-			err := mergeFlagSetInto(dest, src, duplicateValues, "pluginB/v1", firstPluginByFlag, true)
+			err := mergeFlagSetInto(dest, src, duplicateFlags, "pluginB/v1", firstPluginByFlag, true)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(dest.Lookup("force")).NotTo(BeNil())
-			Expect(duplicateValues["force"]).To(HaveLen(1))
+			Expect(duplicateFlags["force"]).To(HaveLen(1))
 		})
 
 		It("should aggregate help text as For plugin (key): desc AND for plugin (key): desc", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			src := pflag.NewFlagSet("src", pflag.ExitOnError)
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
 			dest.BoolVar(&a, "force", false, "overwrite files (plugin A)")
 			src.BoolVar(&b, "force", false, "regenerate all files (plugin B)")
 
-			err := mergeFlagSetInto(dest, src, duplicateValues, "pluginB/v1", firstPluginByFlag, true)
+			err := mergeFlagSetInto(dest, src, duplicateFlags, "pluginB/v1", firstPluginByFlag, true)
 			Expect(err).NotTo(HaveOccurred())
 
 			flag := dest.Lookup("force")
@@ -335,15 +336,15 @@ var _ = Describe("cmd_helpers", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			pluginA := pflag.NewFlagSet("a", pflag.ExitOnError)
 			pluginB := pflag.NewFlagSet("b", pflag.ExitOnError)
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
 			pluginA.BoolVar(&a, "force", false, "overwrite files (plugin A)")
 			pluginB.BoolVar(&b, "force", false, "regenerate all files (plugin B)")
 
-			Expect(mergeFlagSetInto(dest, pluginA, duplicateValues, "pluginA/v1", firstPluginByFlag, true)).NotTo(HaveOccurred())
-			Expect(mergeFlagSetInto(dest, pluginB, duplicateValues, "pluginB/v1", firstPluginByFlag, true)).NotTo(HaveOccurred())
+			Expect(mergeFlagSetInto(dest, pluginA, duplicateFlags, "pluginA/v1", firstPluginByFlag, true)).NotTo(HaveOccurred())
+			Expect(mergeFlagSetInto(dest, pluginB, duplicateFlags, "pluginB/v1", firstPluginByFlag, true)).NotTo(HaveOccurred())
 
 			flag := dest.Lookup("force")
 			Expect(flag).NotTo(BeNil())
@@ -355,16 +356,16 @@ var _ = Describe("cmd_helpers", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			goPlugin := pflag.NewFlagSet("go", pflag.ExitOnError)
 			helmPlugin := pflag.NewFlagSet("helm", pflag.ExitOnError)
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
 			goPlugin.BoolVar(&a, "force", false, "overwrite scaffolded files to apply changes (manual edits may be lost)")
 			helmPlugin.BoolVar(&b, "force", false, "if true, regenerates all the files")
 
-			Expect(mergeFlagSetInto(dest, goPlugin, duplicateValues, "base.go.kubebuilder.io/v4", firstPluginByFlag, true)).
+			Expect(mergeFlagSetInto(dest, goPlugin, duplicateFlags, "base.go.kubebuilder.io/v4", firstPluginByFlag, true)).
 				NotTo(HaveOccurred())
-			Expect(mergeFlagSetInto(dest, helmPlugin, duplicateValues, "helm.kubebuilder.io/v2-alpha", firstPluginByFlag, true)).
+			Expect(mergeFlagSetInto(dest, helmPlugin, duplicateFlags, "helm.kubebuilder.io/v2-alpha", firstPluginByFlag, true)).
 				NotTo(HaveOccurred())
 
 			flag := dest.Lookup("force")
@@ -377,13 +378,13 @@ var _ = Describe("cmd_helpers", func() {
 		It("should not show For plugin prefix when showPluginPrefix is false for a single flag", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			goPlugin := pflag.NewFlagSet("go", pflag.ExitOnError)
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a bool
 			goPlugin.BoolVar(&a, "force", false, "overwrite scaffolded files to apply changes")
 
-			Expect(mergeFlagSetInto(dest, goPlugin, duplicateValues, "base.go.kubebuilder.io/v4", firstPluginByFlag, false)).
+			Expect(mergeFlagSetInto(dest, goPlugin, duplicateFlags, "base.go.kubebuilder.io/v4", firstPluginByFlag, false)).
 				NotTo(HaveOccurred())
 
 			flag := dest.Lookup("force")
@@ -395,17 +396,17 @@ var _ = Describe("cmd_helpers", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			goPlugin := pflag.NewFlagSet("go", pflag.ExitOnError)
 			helmPlugin := pflag.NewFlagSet("helm", pflag.ExitOnError)
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
 			goPlugin.BoolVar(&a, "force", false, "overwrite scaffolded files to apply changes (manual edits may be lost)")
 			helmPlugin.BoolVar(&b, "force", false, "if true, regenerates all the files")
 
-			Expect(mergeFlagSetInto(dest, goPlugin, duplicateValues, "base.go.kubebuilder.io/v4", firstPluginByFlag, false)).
+			Expect(mergeFlagSetInto(dest, goPlugin, duplicateFlags, "base.go.kubebuilder.io/v4", firstPluginByFlag, false)).
 				NotTo(HaveOccurred())
 
-			Expect(mergeFlagSetInto(dest, helmPlugin, duplicateValues,
+			Expect(mergeFlagSetInto(dest, helmPlugin, duplicateFlags,
 				"helm.kubebuilder.io/v2-alpha", firstPluginByFlag, false)).NotTo(HaveOccurred())
 
 			flag := dest.Lookup("force")
@@ -418,7 +419,7 @@ var _ = Describe("cmd_helpers", func() {
 		It("should return error when same flag name is bound with different value types", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			src := pflag.NewFlagSet("src", pflag.ExitOnError)
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
 			firstPluginByFlag["flag"] = "pluginA/v1" // dest already has this flag from a previous plugin
 
@@ -427,7 +428,7 @@ var _ = Describe("cmd_helpers", func() {
 			dest.BoolVar(&a, "flag", false, "bool usage (plugin A)")
 			src.StringVar(&b, "flag", "", "string usage (plugin B)")
 
-			err := mergeFlagSetInto(dest, src, duplicateValues, "pluginB/v1", firstPluginByFlag, true)
+			err := mergeFlagSetInto(dest, src, duplicateFlags, "pluginB/v1", firstPluginByFlag, true)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("same flag name"))
 			Expect(err.Error()).To(ContainSubstring("different value types"))
@@ -438,21 +439,114 @@ var _ = Describe("cmd_helpers", func() {
 			Expect(err.Error()).To(ContainSubstring("pluginB/v1"))
 		})
 
+		DescribeTable("should keep the declared type of a flag an external plugin bound as a fallback",
+			func(externalFirst bool) {
+				dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
+				goPlugin := pflag.NewFlagSet("go", pflag.ContinueOnError)
+				externalPlugin := pflag.NewFlagSet("external", pflag.ContinueOnError)
+				duplicateFlags := make(map[string][]duplicateFlag)
+				firstPluginByFlag := make(map[string]string)
+
+				makeFlag := goPlugin.Bool("make", true, "if true, run make generate after generating files")
+				externalPlugin.String("make", "", "could not validate this flag")
+				Expect(externalPlugin.SetAnnotation("make", flagmetadata.ExternalPluginFallback,
+					[]string{flagValueTrue})).To(Succeed())
+
+				goKey, externalKey := "go.kubebuilder.io/v4", "external.example.com/v1"
+				first, firstKey, second, secondKey := goPlugin, goKey, externalPlugin, externalKey
+				if externalFirst {
+					first, firstKey, second, secondKey = externalPlugin, externalKey, goPlugin, goKey
+				}
+				Expect(mergeFlagSetInto(dest, first, duplicateFlags, firstKey, firstPluginByFlag, true)).To(Succeed())
+				Expect(mergeFlagSetInto(dest, second, duplicateFlags, secondKey, firstPluginByFlag, true)).To(Succeed())
+
+				Expect(dest.Lookup("make").Value.Type()).To(Equal("bool"))
+				Expect(dest.Lookup("make").Usage).To(Equal(
+					"For plugin (go.kubebuilder.io/v4): if true, run make generate after generating files"))
+				Expect(dest.Parse([]string{"--make=false"})).To(Succeed())
+				syncDuplicateFlags(dest, duplicateFlags)
+				Expect(*makeFlag).To(BeFalse())
+			},
+			Entry("when the declared flag is merged first", false),
+			Entry("when the fallback flag is merged first", true),
+		)
+
+		DescribeTable("should mark the flag a plugin declared as changed when the user passes it",
+			func(externalFirst bool, bindFallback func(*pflag.FlagSet)) {
+				dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
+				goPlugin := pflag.NewFlagSet("go", pflag.ContinueOnError)
+				externalPlugin := pflag.NewFlagSet("external", pflag.ContinueOnError)
+				duplicateFlags := make(map[string][]duplicateFlag)
+				firstPluginByFlag := make(map[string]string)
+
+				resource := goPlugin.Bool("resource", true, "if set, generate the resource without prompting the user")
+				// go/v4 keeps this pointer and checks Changed on it before prompting.
+				resourceFlag := goPlugin.Lookup("resource")
+				bindFallback(externalPlugin)
+				Expect(externalPlugin.SetAnnotation("resource", flagmetadata.ExternalPluginFallback,
+					[]string{flagValueTrue})).To(Succeed())
+
+				goKey, externalKey := "go.kubebuilder.io/v4", "external.example.com/v1"
+				first, firstKey, second, secondKey := goPlugin, goKey, externalPlugin, externalKey
+				if externalFirst {
+					first, firstKey, second, secondKey = externalPlugin, externalKey, goPlugin, goKey
+				}
+				Expect(mergeFlagSetInto(dest, first, duplicateFlags, firstKey, firstPluginByFlag, true)).To(Succeed())
+				Expect(mergeFlagSetInto(dest, second, duplicateFlags, secondKey, firstPluginByFlag, true)).To(Succeed())
+
+				Expect(dest.Parse([]string{"--resource=false"})).To(Succeed())
+				syncDuplicateFlags(dest, duplicateFlags)
+				Expect(*resource).To(BeFalse())
+				Expect(resourceFlag.Changed).To(BeTrue())
+			},
+			Entry("declared first, fallback bound as a bool", false,
+				func(fs *pflag.FlagSet) { fs.Bool("resource", false, "could not validate this flag") }),
+			Entry("fallback first, bound as a bool", true,
+				func(fs *pflag.FlagSet) { fs.Bool("resource", false, "could not validate this flag") }),
+			Entry("declared first, fallback bound as a string", false,
+				func(fs *pflag.FlagSet) { fs.String("resource", "", "could not validate this flag") }),
+			Entry("fallback first, bound as a string", true,
+				func(fs *pflag.FlagSet) { fs.String("resource", "", "could not validate this flag") }),
+		)
+
+		It("should not let a fallback flag hide a type conflict between declared flags", func() {
+			dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
+			externalPlugin := pflag.NewFlagSet("external", pflag.ContinueOnError)
+			stringPlugin := pflag.NewFlagSet("string", pflag.ContinueOnError)
+			boolPlugin := pflag.NewFlagSet("bool", pflag.ContinueOnError)
+			duplicateFlags := make(map[string][]duplicateFlag)
+			firstPluginByFlag := make(map[string]string)
+
+			externalPlugin.String("mode", "", "could not validate this flag")
+			Expect(externalPlugin.SetAnnotation("mode", flagmetadata.ExternalPluginFallback,
+				[]string{flagValueTrue})).To(Succeed())
+			stringPlugin.String("mode", "", "mode as a string")
+			boolPlugin.Bool("mode", false, "mode as a bool")
+
+			Expect(mergeFlagSetInto(dest, externalPlugin, duplicateFlags, "external/v1", firstPluginByFlag, true)).
+				To(Succeed())
+			Expect(mergeFlagSetInto(dest, stringPlugin, duplicateFlags, "string/v1", firstPluginByFlag, true)).
+				To(Succeed())
+			err := mergeFlagSetInto(dest, boolPlugin, duplicateFlags, "bool/v1", firstPluginByFlag, true)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("different value types"))
+		})
+
 		It("should sync parsed value to duplicate Values after syncDuplicateFlags", func() {
 			flags := pflag.NewFlagSet("cmd", pflag.ExitOnError)
 			var mainVal, dupVal bool
 			flags.BoolVar(&mainVal, "force", false, "usage")
 			tmpFS := pflag.NewFlagSet("", pflag.ExitOnError)
 			tmpFS.BoolVar(&dupVal, "force", false, "")
-			duplicateValues := map[string][]pflag.Value{
-				"force": {tmpFS.Lookup("force").Value},
+			duplicateFlags := map[string][]duplicateFlag{
+				"force": {{Flag: tmpFS.Lookup("force")}},
 			}
 
 			Expect(flags.Parse([]string{flagForce, flagValueTrue})).NotTo(HaveOccurred())
 			Expect(mainVal).To(BeTrue())
 			Expect(dupVal).To(BeFalse())
 
-			syncDuplicateFlags(flags, duplicateValues)
+			syncDuplicateFlags(flags, duplicateFlags)
 			Expect(dupVal).To(BeTrue())
 		})
 
@@ -464,15 +558,15 @@ var _ = Describe("cmd_helpers", func() {
 			pluginA.BoolVar(&forceA, "force", false, "plugin A force")
 			pluginB.BoolVar(&forceB, "force", false, "plugin B force")
 
-			duplicateValues := make(map[string][]pflag.Value)
+			duplicateFlags := make(map[string][]duplicateFlag)
 			firstPluginByFlag := make(map[string]string)
-			Expect(mergeFlagSetInto(cmdFlags, pluginA, duplicateValues,
+			Expect(mergeFlagSetInto(cmdFlags, pluginA, duplicateFlags,
 				"pluginA/v1", firstPluginByFlag, true)).NotTo(HaveOccurred())
-			Expect(mergeFlagSetInto(cmdFlags, pluginB, duplicateValues,
+			Expect(mergeFlagSetInto(cmdFlags, pluginB, duplicateFlags,
 				"pluginB/v1", firstPluginByFlag, true)).NotTo(HaveOccurred())
 
 			Expect(cmdFlags.Parse([]string{flagForce, flagValueTrue})).NotTo(HaveOccurred())
-			syncDuplicateFlags(cmdFlags, duplicateValues)
+			syncDuplicateFlags(cmdFlags, duplicateFlags)
 			Expect(forceA).To(BeTrue(), "plugin A must receive the value passed by the user")
 			Expect(forceB).To(BeTrue(), "plugin B must receive the same value as the command")
 		})
@@ -483,12 +577,12 @@ var _ = Describe("cmd_helpers", func() {
 			flags.StringVar(&mainVal, "name", "", "name usage")
 			tmpFS := pflag.NewFlagSet("", pflag.ExitOnError)
 			tmpFS.StringVar(&dupVal, "name", "", "")
-			duplicateValues := map[string][]pflag.Value{
-				"name": {tmpFS.Lookup("name").Value},
+			duplicateFlags := map[string][]duplicateFlag{
+				"name": {{Flag: tmpFS.Lookup("name")}},
 			}
 
 			Expect(flags.Parse([]string{"--name", "foo"})).NotTo(HaveOccurred())
-			syncDuplicateFlags(flags, duplicateValues)
+			syncDuplicateFlags(flags, duplicateFlags)
 			Expect(dupVal).To(Equal("foo"))
 		})
 
@@ -504,10 +598,10 @@ var _ = Describe("cmd_helpers", func() {
 
 			result, err := initializationHooks(cmd, tuples, meta, false)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.duplicateFlagValues["force"]).To(HaveLen(1), "second plugin's Value recorded as duplicate")
+			Expect(result.duplicateFlags["force"]).To(HaveLen(1), "second plugin's Value recorded as duplicate")
 
 			Expect(cmd.ParseFlags([]string{flagForce, flagValueTrue})).NotTo(HaveOccurred())
-			syncDuplicateFlags(cmd.Flags(), result.duplicateFlagValues)
+			syncDuplicateFlags(cmd.Flags(), result.duplicateFlags)
 			Expect(pluginA.Force).To(BeTrue(), "first plugin (flag on command) receives value")
 			Expect(pluginB.Force).To(BeTrue(), "second plugin (duplicate) receives same value after sync")
 		})
