@@ -29,8 +29,7 @@ var _ = Describe("ServiceMonitor", func() {
 
 		BeforeEach(func() {
 			serviceMonitor = &ServiceMonitor{
-				OutputDir:   helmChartOutputDir,
-				ServiceName: "test-project-controller-manager-metrics-service",
+				OutputDir: helmChartOutputDir,
 			}
 			serviceMonitor.InjectProjectName("test-project")
 		})
@@ -53,6 +52,18 @@ var _ = Describe("ServiceMonitor", func() {
 			Expect(serviceMonitor.TemplateBody).To(ContainSubstring(`omit . \"app.kubernetes.io/managed-by\"`))
 			Expect(serviceMonitor.TemplateBody).To(ContainSubstring(`\"control-plane\" }}`))
 			Expect(serviceMonitor.TemplateBody).To(ContainSubstring(`{{ "{{- with .Values.prometheus.annotations }}" }}`))
+		})
+
+		It("uses the default metrics service suffix", func() {
+			Expect(serviceMonitor.SetTemplateDefaults()).To(Succeed())
+			Expect(serviceMonitor.TemplateBody).To(ContainSubstring(`{{ "(dict \"suffix\" \"controller-manager-metrics-service\" \"context\" $) }}" }}`))
+		})
+
+		It("uses a renamed metrics service suffix for TLS serverName", func() {
+			serviceMonitor.ServiceSuffix = "custom-metrics-service"
+			Expect(serviceMonitor.SetTemplateDefaults()).To(Succeed())
+			Expect(serviceMonitor.TemplateBody).To(ContainSubstring(`{{ "(dict \"suffix\" \"custom-metrics-service\" \"context\" $) }}" }}`))
+			Expect(serviceMonitor.TemplateBody).NotTo(ContainSubstring(`{{ "(dict \"suffix\" \"controller-manager-metrics-service\" \"context\" $) }}" }}`))
 		})
 	})
 })
