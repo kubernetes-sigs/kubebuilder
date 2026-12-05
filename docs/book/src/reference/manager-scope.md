@@ -142,7 +142,7 @@ The `setupCacheNamespaces` helper function automatically handles both single and
 
 The `testdata/project-v4-with-plugins` in the Kubebuilder repository demonstrates a complete namespace-scoped manager configuration.
 
-See: [testdata/project-v4-with-plugins](https://github.com/kubernetes-sigs/kubebuilder/tree/master/testdata/project-v4-with-plugins)
+See: [testdata/project-v4-with-plugins](https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/testdata/project-v4-with-plugins)
 </aside>
 
 <aside class="warning" role="note">
