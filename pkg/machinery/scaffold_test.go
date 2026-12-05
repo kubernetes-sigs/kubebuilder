@@ -177,9 +177,8 @@ var _ = Describe("Scaffold", func() {
 
 		BeforeEach(func() {
 			testErr = errors.New("error text")
-			// Use NewScaffold so file/dir permissions are set. afero MemMapFs
-			// v1.16+ enforces modes; a zero filePerm creates files that cannot
-			// be read back.
+			// Use NewScaffold, as the CLI does, so the specs run with the
+			// default file and directory permissions.
 			s = NewScaffold(Filesystem{FS: afero.NewMemMapFs()})
 		})
 
@@ -539,32 +538,97 @@ func init() {
 			Expect(err).To(MatchError(CloseFileError{testErr}))
 		})
 
-		It("should create readable files when filePerm is unset", func() {
-			// afero MemMapFs v1.16+ rejects Open/ReadFile on mode 0 files.
-			unsetPermScaffold := &Scaffold{fs: afero.NewMemMapFs()}
-			Expect(unsetPermScaffold.Execute(&fakeTemplate{
-				fakeBuilder: fakeBuilder{path: path},
+		It("should keep the permissions of an existing file that is overwritten", func() {
+			const (
+				nestedPath = "dir/filename"
+				updated    = content + content
+			)
+			existingPermission := os.FileMode(0o640)
+			Expect(s.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: nestedPath},
 				body:        content,
 			})).To(Succeed())
+			Expect(s.fs.Chmod(nestedPath, existingPermission)).To(Succeed())
 
-			b, err := afero.ReadFile(unsetPermScaffold.fs, path)
+			Expect(s.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: nestedPath, ifExistsAction: OverwriteFile},
+				body:        updated,
+			})).To(Succeed())
+
+			written, err := afero.ReadFile(s.fs, nestedPath)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(b)).To(Equal(content))
+			Expect(string(written)).To(Equal(updated))
+
+			fileInfo, err := s.fs.Stat(nestedPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fileInfo.Mode().Perm()).To(Equal(existingPermission))
 		})
 
-		It("should preserve an explicit zero file permission", func() {
-			zeroPermScaffold := NewScaffold(
+		It("should use the default permissions when the permissions are zero", func() {
+			const nestedPath = "dir/filename"
+			s = NewScaffold(
 				Filesystem{FS: afero.NewMemMapFs()},
+				WithDirectoryPermissions(0),
 				WithFilePermissions(0),
 			)
-			Expect(zeroPermScaffold.Execute(&fakeTemplate{
-				fakeBuilder: fakeBuilder{path: path},
+			Expect(s.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: nestedPath},
 				body:        content,
 			})).To(Succeed())
 
-			fi, err := zeroPermScaffold.fs.Stat(path)
+			written, err := afero.ReadFile(s.fs, nestedPath)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(fi.Mode().Perm()).To(Equal(os.FileMode(0)))
+			Expect(string(written)).To(Equal(content))
+
+			fileInfo, err := s.fs.Stat(nestedPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fileInfo.Mode().Perm()).To(Equal(DefaultFilePermission))
+
+			dirInfo, err := s.fs.Stat("dir")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dirInfo.Mode().Perm()).To(Equal(DefaultDirectoryPermission))
+		})
+
+		It("should use the permissions that are set", func() {
+			const nestedPath = "dir/filename"
+			s = NewScaffold(
+				Filesystem{FS: afero.NewMemMapFs()},
+				WithDirectoryPermissions(0o700),
+				WithFilePermissions(0o600),
+			)
+			Expect(s.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: nestedPath},
+				body:        content,
+			})).To(Succeed())
+
+			fileInfo, err := s.fs.Stat(nestedPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fileInfo.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+
+			dirInfo, err := s.fs.Stat("dir")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dirInfo.Mode().Perm()).To(Equal(os.FileMode(0o700)))
+		})
+
+		It("should pick the file and the directory permissions one by one", func() {
+			const nestedPath = "dir/filename"
+			s = NewScaffold(
+				Filesystem{FS: afero.NewMemMapFs()},
+				WithDirectoryPermissions(0o700),
+				WithFilePermissions(0),
+			)
+			Expect(s.Execute(&fakeTemplate{
+				fakeBuilder: fakeBuilder{path: nestedPath},
+				body:        content,
+			})).To(Succeed())
+
+			fileInfo, err := s.fs.Stat(nestedPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fileInfo.Mode().Perm()).To(Equal(DefaultFilePermission))
+
+			dirInfo, err := s.fs.Stat("dir")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dirInfo.Mode().Perm()).To(Equal(os.FileMode(0o700)))
 		})
 
 		Context("WithConfig option", func() {
