@@ -108,7 +108,8 @@ var _ = Describe("kubebuilder", func() {
 			})
 		})
 
-		It("installs and runs the chart with fullnameOverride and cert-manager set in the values", func() {
+		It("installs, runs and upgrades the chart with fullnameOverride, cert-manager, and labels and "+
+			"annotations set in the values", func() {
 			By("generating a full-featured project with webhooks, metrics, and conversion webhooks")
 			helpers.GenerateV4(kbc)
 
@@ -124,6 +125,9 @@ var _ = Describe("kubebuilder", func() {
 				`fullnameOverride: "custom-operator"`)
 			Expect(err).NotTo(HaveOccurred())
 
+			By("setting labels and annotations on the Deployment, its Pods, the ServiceAccount, and the CRDs")
+			helpers.SetHelmMetadataValues(kbc)
+
 			By("deploying with custom chart name - validates cert-manager and all resources work correctly")
 			helpers.Run(kbc, helpers.RunOptions{
 				HasWebhook:           true,
@@ -133,6 +137,9 @@ var _ = Describe("kubebuilder", func() {
 				HelmFullnameOverride: "custom-operator",
 				SkipChartGeneration:  true, // Chart already generated and customized above
 			})
+
+			helpers.ValidateHelmMetadataValues(kbc, "custom-operator")
+			helpers.ValidateHelmUpgradeOfPodLabel(kbc, "custom-operator")
 		})
 
 		It("should not run the webhook server when installed with webhook.enabled=false", func() {

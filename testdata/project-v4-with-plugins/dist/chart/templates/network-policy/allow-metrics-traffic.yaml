@@ -3,15 +3,14 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   labels:
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . }}
+    {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project-v4-with-plugins.resourceName" (dict "suffix" "allow-metrics-traffic" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
   podSelector:
     matchLabels:
+      app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . | quote }}
       control-plane: controller-manager
-      app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . }}
   policyTypes:
     - Ingress
   ingress:

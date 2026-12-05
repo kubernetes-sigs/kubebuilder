@@ -156,6 +156,10 @@ All Kubernetes resources from `dist/install.yaml` are converted using the **temp
 - Uses `DynamicTemplate` wrapper (pre-rendered content, not Go templates)
 - **Always overwrites** (`IfExistsAction = OverwriteFile`)
 - Examples: `manager/manager.yaml`, `rbac/*.yaml`, `webhook/*.yaml`
+- The templater input is always `sigs.k8s.io/yaml` output: 2-space indentation, sorted keys, and flow style only for `{}`. Do not handle or test other shapes.
+- Each labels and annotations block is one call to a `_labels.tpl` helper: `<chart>.mergedLabels` (Helm labels, then `manifest`, then `values`) or `<chart>.mergedAnnotations` (`manifest`, then `values`). `appliers.TemplateMetadata` runs last and declares the `config/` entries as a manifest variable before each block, keeping the `if` that an earlier step wrapped the entry in (`common.Manifest`); the templates the chart adds use the same builders (`common.LabelsBlock`, `common.AnnotationsBlock`). Keep merge rules in the helpers, not in Go or in the templates.
+- A value replaces the same key from `config/`. The only exception: a pod label that a selector uses fails the render (`failOnSelectorLabels`), never a silent drop.
+- Every resource gets the Helm labels from the `<chart>.mergedLabels` helper.
 
 **Key file:** `dynamic_template.go` - Wraps pre-rendered templates for Machinery
 
@@ -165,7 +169,8 @@ All Kubernetes resources from `dist/install.yaml` are converted using the **temp
 
 Static chart files use standard Machinery Go templates:
 - `Chart.yaml` - **Never overwrites** (`IfExistsAction = SkipFile`)
-- `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore` - Respect `--force` flag
+- `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `network-policy/*.yaml`, `prometheus/controller-manager-metrics-monitor.yaml` - Respect `--force` flag
+- `_labels.tpl` - **Always regenerated**, so its helpers match the templates that call them.
 - Generated from Go templates, not kustomize output
 
 **Important:** Never delete the `templates/` directory. Let Machinery overwrite files in place.
@@ -178,6 +183,25 @@ When modifying what appears in values.yaml:
 3. Maintain comment/uncomment logic based on rules above
 4. Test with multiple project types (with/without webhooks, metrics, etc.)
 5. Follow Kubernetes Documentation Style Guide for all user-facing comments
+
+## References
+
+Follow these when you change how the chart renders labels, annotations or selectors.
+
+Helm:
+- [Labels and annotations best practices](https://helm.sh/docs/chart_best_practices/labels/): the recommended labels every resource gets.
+- [Templates best practices](https://helm.sh/docs/chart_best_practices/templates/): namespaced defines, `include`, whitespace control, comments.
+- [Values best practices](https://helm.sh/docs/chart_best_practices/values/): naming and types of values.
+- [Named templates](https://helm.sh/docs/chart_template_guide/named_templates/) and [template function list](https://helm.sh/docs/chart_template_guide/function_list/): `include`, `fail`, `required`, `set`, `quote`, `kindIs`.
+- [Values files](https://helm.sh/docs/chart_template_guide/values_files/): how `-f` and `--set` override values.
+- [Tell Helm not to uninstall a resource](https://helm.sh/docs/howto/charts_tips_and_tricks/#tell-helm-not-to-uninstall-a-resource): `helm.sh/resource-policy`, which `crd.keep` sets.
+
+Kubernetes:
+- [Recommended labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/).
+- [Labels and selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) and [annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/): valid keys and values.
+- [Deployment label selector updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates): why the chart fails when the values set a pod label that a selector uses.
+- [Well-known labels and annotations](https://kubernetes.io/docs/reference/labels-annotations-taints/#kubectl-kubernetes-io-default-container): `kubectl.kubernetes.io/default-container`.
+- [cert-manager CA injector](https://cert-manager.io/docs/concepts/ca-injector/): `cert-manager.io/inject-ca-from`.
 
 ## Critical Design Decisions
 
@@ -197,9 +221,9 @@ The plugin uses Kubebuilder's Machinery framework for file management:
 
 **Never overwrite:** `Chart.yaml` (user-managed version info)
 
-**Overwrite only with `--force`:** `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `.github/workflows/test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`
+**Overwrite only with `--force`:** `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `.github/workflows/test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`, `prometheus/controller-manager-metrics-monitor.yaml`
 
-**Always overwrite:** All `templates/` resources (manager, rbac, webhook, etc.)
+**Always overwrite:** `templates/_labels.tpl` and every other `templates/` resource converted from kustomize (manager, rbac, webhook, etc.)
 
 **Important:** Use Machinery's `IfExistsAction` to control overwrite behavior. Never delete the `templates/` directory or individual files - let Machinery overwrite them in place. This preserves file timestamps and avoids breaking user workflows (e.g., open editors, file watchers).
 

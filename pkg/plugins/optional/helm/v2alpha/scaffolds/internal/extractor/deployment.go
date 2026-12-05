@@ -273,19 +273,13 @@ func extractPodAffinity(specMap map[string]any, config map[string]any) {
 	config["podAffinity"] = result
 }
 
-// managerContainerName reads the default-container annotation; falls back to "manager".
+// managerContainerName returns the name of the manager container of deployment.
 func managerContainerName(deployment *unstructured.Unstructured) string {
 	if deployment == nil {
 		return common.DefaultManagerContainerName
 	}
-	annotations, found, err := unstructured.NestedStringMap(
-		deployment.Object, "spec", "template", "metadata", "annotations")
-	if found && err == nil {
-		if name, ok := annotations[common.DefaultContainerAnnotation]; ok && name != "" {
-			return name
-		}
-	}
-	return common.DefaultManagerContainerName
+	podAnnotations, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "annotations")
+	return common.ManagerContainerName(podAnnotations, deployment.GetAnnotations())
 }
 
 // findManagerContainer returns the named manager container; falls back to the first container.

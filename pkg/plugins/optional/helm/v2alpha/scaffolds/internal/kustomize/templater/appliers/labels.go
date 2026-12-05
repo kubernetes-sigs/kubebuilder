@@ -19,7 +19,6 @@ package appliers
 import (
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -27,217 +26,59 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
-const (
-	valuesServiceAccountLabels      = ".Values.serviceAccount.labels"
-	valuesServiceAccountAnnotations = ".Values.serviceAccount.annotations"
-	valuesPrometheusLabels          = ".Values.prometheus.labels"
-	valuesPrometheusAnnotations     = ".Values.prometheus.annotations"
-	valuesCRDLabels                 = ".Values.crd.labels"
-	valuesCRDAnnotations            = ".Values.crd.annotations"
+// helmManagedByLabel is the managed-by label line that Helm sets.
+const helmManagedByLabel = common.LabelAppManagedBy + ": {{ .Release.Service | quote }}"
 
-	// How many lines to scan around a label for its siblings before giving up.
-	labelScanWindow = 10
-)
+// kustomizeManagedByRegex matches the managed-by label that kustomize sets.
+var kustomizeManagedByRegex = regexp.MustCompile(`^( *)app\.kubernetes\.io/managed-by: kustomize$`)
 
-// AddHelmLabelsAndAnnotations replaces kustomize managed-by labels with Helm equivalents.
-func AddHelmLabelsAndAnnotations(detectedPrefix, chartName, yamlContent string) string {
-	managedByRegex := regexp.MustCompile(`(\s*)app\.kubernetes\.io/managed-by:\s+kustomize`)
-	yamlContent = managedByRegex.ReplaceAllString(yamlContent, "${1}app.kubernetes.io/managed-by: {{ .Release.Service }}")
-
-	hardcodedNameLabel := "app.kubernetes.io/name: " + detectedPrefix
-	templatedNameLabel := "app.kubernetes.io/name: {{ include \"" + chartName + ".name\" . }}"
-	yamlContent = strings.ReplaceAll(yamlContent, hardcodedNameLabel, templatedNameLabel)
-
-	return AddStandardHelmLabels(yamlContent)
-}
-
-// CheckExistingLabels checks if standard Helm labels already exist in a labels section.
-func CheckExistingLabels(lines []string, currentIndex int, indent string) (hasChart, hasInstance, hasManagedBy bool) {
-	markFound := func(line string) {
-		if strings.Contains(line, common.LabelKeyHelmChart) {
-			hasChart = true
-		}
-		if strings.Contains(line, common.LabelKeyAppInstance) {
-			hasInstance = true
-		}
-		if strings.Contains(line, common.LabelKeyAppManagedBy) {
-			hasManagedBy = true
-		}
-	}
-
-	// Look backward from current position (managed-by often appears before name in kustomize output)
-	for j := currentIndex - 1; j >= 0 && j >= currentIndex-labelScanWindow; j-- {
-		trimmed := strings.TrimSpace(lines[j])
-		lineIndent, _ := LeadingWhitespace(lines[j])
-
-		// Stop if we've moved out of the labels section
-		if trimmed == common.YamlKeyLabels {
-			break
-		}
-		if trimmed != "" && len(lineIndent) < len(indent) {
-			break
-		}
-		markFound(lines[j])
-	}
-
-	// Look ahead from current position
-	for j := currentIndex + 1; j < len(lines) && j < currentIndex+labelScanWindow; j++ {
-		trimmed := strings.TrimSpace(lines[j])
-		lineIndent, _ := LeadingWhitespace(lines[j])
-
-		// Stop if we've moved to a new section
-		if trimmed != "" && len(lineIndent) < len(indent) {
-			break
-		}
-		markFound(lines[j])
-	}
-
-	return hasChart, hasInstance, hasManagedBy
-}
-
-// AddStandardHelmLabels adds standard Helm labels to all labels sections except selectors.
-func AddStandardHelmLabels(yamlContent string) string {
+// TemplateHelmLabelValues makes the app.kubernetes.io/name label follow the chart name, and the
+// app.kubernetes.io/managed-by label of kustomize become Helm's, in metadata and in selectors, so the
+// selectors match the labels that the chart renders. The name in the labelSelector of a pod affinity
+// term that selects other namespaces stays as config/ has it, as the chart does not rename the pods
+// there.
+func TemplateHelmLabelValues(detectedPrefix, chartName, yamlContent string) string {
+	// The name may have a suffix, such as <project>-webhook, which stays after the chart name.
+	nameRegex := regexp.MustCompile(`^( *(?:- )?)app\.kubernetes\.io/name: ` + regexp.QuoteMeta(detectedPrefix) + `(\S*)$`)
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)
-	result := make([]string, 0, len(lines)+10) // slack for the labels added below
-	inSelector := false
-
-	for i := range lines {
-		line := lines[i]
-		result = append(result, line)
+	for i, line := range lines {
 		// Lines of a multi-line value are text, not labels.
 		if inBlockScalar[i] {
 			continue
 		}
-
-		// Track if we're in a selector section (matchLabels or spec.selector for Services)
-		trimmed := strings.TrimSpace(line)
-		isMatchLabels := trimmed == "matchLabels:"
-		isSelectorWithoutMatchLabels := trimmed == "selector:" && i+1 < len(lines) &&
-			!strings.Contains(lines[i+1], "matchLabels")
-		if isMatchLabels || isSelectorWithoutMatchLabels {
-			inSelector = true
+		managedByMatch := kustomizeManagedByRegex.MatchString(line)
+		match := nameRegex.FindStringSubmatch(line)
+		// The chart does not rename the pods in other namespaces, so a name there stays.
+		if match != nil && inOtherNamespacesSelector(lines, i) {
+			match = nil
 		}
-
-		// Exit selector section when we hit a line with less indentation
-		if inSelector && trimmed != "" && !strings.HasPrefix(trimmed, "app.kubernetes.io/") &&
-			!strings.HasPrefix(trimmed, "control-plane:") && strings.Contains(trimmed, ":") {
-			inSelector = false
+		if !managedByMatch && match == nil {
+			continue
 		}
-
-		// Add standard Helm labels to any labels section (metadata.labels, template.metadata.labels)
-		// but NOT to selectors (which must remain immutable)
-		if !inSelector && strings.Contains(line, common.LabelKeyAppName) {
-			indent, _ := LeadingWhitespace(line)
-
-			isInLabelsSection := false
-			for j := i - 1; j >= 0 && j >= i-5; j-- {
-				if inBlockScalar[j] {
-					continue
-				}
-				if strings.TrimSpace(lines[j]) == common.YamlKeyLabels {
-					isInLabelsSection = true
-					break
-				}
-				if strings.TrimSpace(lines[j]) == common.YamlKeyMetadata {
-					break
-				}
-			}
-
-			if !isInLabelsSection {
-				continue
-			}
-
-			hasHelmChart, hasInstance, hasManagedBy := CheckExistingLabels(lines, i, indent)
-
-			if !hasHelmChart {
-				result = append(result,
-					indent+common.LabelKeyHelmChart+` {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}`)
-			}
-
-			if !hasInstance {
-				result = append(result, indent+common.LabelKeyAppInstance+" {{ .Release.Name }}")
-			}
-
-			// Add app.kubernetes.io/managed-by if it doesn't exist (per Helm best practices)
-			if !hasManagedBy {
-				result = append(result, indent+common.LabelKeyAppManagedBy+" {{ .Release.Service }}")
-			}
+		line = kustomizeManagedByRegex.ReplaceAllString(line, "${1}"+helmManagedByLabel)
+		if match != nil {
+			line = match[1] + common.HelmLabel{
+				Key: common.LabelAppName, Value: common.NameLabelValue(chartName, match[2]),
+			}.Line()
 		}
+		lines[i] = line
 	}
 
-	return strings.Join(result, "\n")
+	return strings.Join(lines, "\n")
 }
 
-// AddServiceAccountLabelsAndAnnotations makes the ServiceAccount metadata honor
-// .Values.serviceAccount.labels and .Values.serviceAccount.annotations. It merges into whichever
-// labels and annotations blocks Kustomize already emitted, in either order, and injects the block
-// that is missing. User-supplied values therefore always render and no metadata key is duplicated.
-func AddServiceAccountLabelsAndAnnotations(yamlContent string) string {
-	return addMetadataLabelsAndAnnotations(yamlContent, valuesServiceAccountLabels, valuesServiceAccountAnnotations)
-}
-
-// AddServiceMonitorLabelsAndAnnotations makes the ServiceMonitor metadata honor
-// .Values.prometheus.labels and .Values.prometheus.annotations, using the same merge
-// semantics as AddServiceAccountLabelsAndAnnotations.
-func AddServiceMonitorLabelsAndAnnotations(yamlContent string) string {
-	return addMetadataLabelsAndAnnotations(yamlContent, valuesPrometheusLabels, valuesPrometheusAnnotations)
-}
-
-// AddCRDLabelsAndAnnotations makes CRD metadata honor .Values.crd.labels and .Values.crd.annotations,
-// using the same merge semantics as AddServiceAccountLabelsAndAnnotations. Keys the CRD already sets
-// (e.g. controller-gen.kubebuilder.io/version, helm.sh/resource-policy) are not duplicated.
-func AddCRDLabelsAndAnnotations(yamlContent string) string {
-	return addMetadataLabelsAndAnnotations(yamlContent, valuesCRDLabels, valuesCRDAnnotations)
-}
-
-// addMetadataLabelsAndAnnotations merges into the labels and annotations blocks under the resource's
-// own (first) metadata, in either order, and injects the missing one, so no key is duplicated.
-// Nested "metadata:" keys, such as those in a CRD's OpenAPI schema, are left untouched.
-func addMetadataLabelsAndAnnotations(yamlContent, labelsValuePath, annotationsValuePath string) string {
-	lines := strings.Split(yamlContent, "\n")
-	merged := make([]string, 0, len(lines))
-
-	metadataIndent := -1
-	metadataLineIndex := -1
-	metadataClosed := false
-	labelsBlockEnd := -1
-	annotationsBlockEnd := -1
-
-	for lineIndex := 0; lineIndex < len(lines); lineIndex++ {
-		trimmed := strings.TrimSpace(lines[lineIndex])
-		if metadataIndent >= 0 && !metadataClosed && closesMetadataBlock(lines[lineIndex], metadataIndent) {
-			metadataClosed = true
-		}
-		inMetadata := metadataIndent >= 0 && !metadataClosed
-
-		switch {
-		case trimmed == common.YamlKeyMetadata && metadataIndent < 0:
-			_, metadataIndent = LeadingWhitespace(lines[lineIndex])
-			metadataLineIndex = len(merged)
-			merged = append(merged, lines[lineIndex])
-		case inMetadata && isMetadataMapChildHeader(lines[lineIndex], common.YamlKeyLabels, metadataIndent):
-			merged, lineIndex = mergeMetadataMapBlock(
-				merged, lines, lineIndex, common.YamlKeyLabels, labelsValuePath)
-			labelsBlockEnd = len(merged)
-		case inMetadata && isMetadataMapChildHeader(lines[lineIndex], common.YamlKeyAnnotations, metadataIndent):
-			merged, lineIndex = mergeMetadataMapBlock(
-				merged, lines, lineIndex, common.YamlKeyAnnotations, annotationsValuePath)
-			annotationsBlockEnd = len(merged)
-		default:
-			merged = append(merged, lines[lineIndex])
+// mapBlockEnd returns the index of the first line after the map whose header is at headerIndex.
+func mapBlockEnd(lines []string, headerIndex int) int {
+	headerIndent := leadingIndent(lines[headerIndex])
+	end := headerIndex + 1
+	for ; end < len(lines); end++ {
+		trimmed := strings.TrimSpace(lines[end])
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") && leadingIndent(lines[end]) <= headerIndent {
+			break
 		}
 	}
-
-	childIndent := 2
-	if metadataIndent >= 0 {
-		childIndent = metadataIndent + 2
-	}
-
-	merged = injectMissingMetadataBlocks(
-		merged, childIndent, metadataLineIndex, labelsBlockEnd, annotationsBlockEnd,
-		labelsValuePath, annotationsValuePath)
-	return strings.Join(merged, "\n")
+	return end
 }
 
 // closesMetadataBlock reports whether line is a YAML key at or above metadataIndent, which ends
@@ -247,8 +88,7 @@ func closesMetadataBlock(line string, metadataIndent int) bool {
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "{{") {
 		return false
 	}
-	_, indent := LeadingWhitespace(line)
-	return indent <= metadataIndent
+	return leadingIndent(line) <= metadataIndent
 }
 
 // isMetadataMapHeader reports whether trimmed is the header for the given metadata map key
@@ -259,89 +99,38 @@ func isMetadataMapHeader(trimmed, mapKey string) bool {
 }
 
 // isMetadataMapChildHeader reports whether line is the mapKey header (labels: or annotations:)
-// sitting directly under metadata:, indented metadataIndent + 2. It returns false before metadata:
-// is seen, so a key nested deeper in the resource is left untouched instead of merged.
+// directly under a metadata: key indented metadataIndent.
 func isMetadataMapChildHeader(line, mapKey string, metadataIndent int) bool {
-	if metadataIndent < 0 {
-		return false
-	}
-	_, indent := LeadingWhitespace(line)
-	if indent != metadataIndent+2 {
-		return false
-	}
-	return isMetadataMapHeader(strings.TrimSpace(line), mapKey)
+	return leadingIndent(line) == metadataIndent+2 && isMetadataMapHeader(strings.TrimSpace(line), mapKey)
 }
 
-// injectMissingMetadataBlocks adds a guarded labels or annotations block for whichever one the
-// source metadata did not contain. The new block is placed next to the block that is present, or
-// right after "metadata:" when neither was present, so user-supplied values always render.
-func injectMissingMetadataBlocks(
-	merged []string,
-	childIndent, metadataLineIndex, labelsBlockEnd, annotationsBlockEnd int,
-	labelsValuePath, annotationsValuePath string,
-) []string {
-	labelsBlock := buildGuardedMetadataMapBlock(
-		childIndent, common.YamlKeyLabels, labelsValuePath)
-	annotationsBlock := buildGuardedMetadataMapBlock(
-		childIndent, common.YamlKeyAnnotations, annotationsValuePath)
-
-	switch {
-	case labelsBlockEnd >= 0 && annotationsBlockEnd < 0:
-		merged = slices.Insert(merged, labelsBlockEnd, annotationsBlock...)
-	case annotationsBlockEnd >= 0 && labelsBlockEnd < 0:
-		merged = slices.Insert(merged, annotationsBlockEnd, labelsBlock...)
-	case labelsBlockEnd < 0 && annotationsBlockEnd < 0 && metadataLineIndex >= 0:
-		bothBlocks := append(annotationsBlock, labelsBlock...)
-		merged = slices.Insert(merged, metadataLineIndex+1, bothBlocks...)
-	}
-	return merged
-}
-
-// mergeMetadataMapBlock re-emits the existing labels/annotations block that starts at headerIndex
-// and appends a Helm block that merges the matching .Values map, omitting keys the block already
-// defines so nothing is duplicated. An empty block (a bare header or an inline "{}") is replaced by
-// a guarded block, so the header renders only when the user supplies values and never as a null
-// key. It returns the updated output and the index of the last source line it consumed.
-func mergeMetadataMapBlock(merged, lines []string, headerIndex int, mapKey, valuePath string) ([]string, int) {
-	_, headerIndent := LeadingWhitespace(lines[headerIndex])
-
-	bodyStart := headerIndex + 1
-	bodyEnd := bodyStart
-	for ; bodyEnd < len(lines); bodyEnd++ {
-		trimmed := strings.TrimSpace(lines[bodyEnd])
-		_, indent := LeadingWhitespace(lines[bodyEnd])
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") && indent <= headerIndent {
+// withoutTrailingActions returns lines without the action-only lines at the key indentation at
+// their end, such as the "{{- end }}" and "{{- if ... }}" that wrap a neighbor entry.
+func withoutTrailingActions(lines []string) []string {
+	keyIndent, _ := LeadingWhitespace(lines[0])
+	end := len(lines)
+	for ; end > 1; end-- {
+		indent, _ := LeadingWhitespace(lines[end-1])
+		trimmed := strings.TrimSpace(lines[end-1])
+		if loc := helmTemplateRegex.FindStringIndex(trimmed); indent != keyIndent || loc == nil ||
+			loc[0] != 0 || loc[1] != len(trimmed) {
 			break
 		}
 	}
-
-	body := lines[bodyStart:bodyEnd]
-	existingKeys := extractMapKeys(body)
-	if len(existingKeys) == 0 {
-		merged = append(merged, buildGuardedMetadataMapBlock(headerIndent, mapKey, valuePath)...)
-		return merged, bodyEnd - 1
-	}
-
-	merged = append(merged, strings.Repeat(" ", headerIndent)+mapKey)
-	merged = append(merged, body...)
-	valueIndent := strings.Repeat(" ", headerIndent+2)
-	merged = appendHelmMapBlock(merged, valueIndent, valuePath, existingKeys)
-
-	return merged, bodyEnd - 1
+	return lines[:end]
 }
 
 // helmTemplateRegex matches a {{ }} action, including quoted strings containing {{ }}.
 var helmTemplateRegex = regexp.MustCompile(`\{\{(?:"(?:[^"\\]|\\.)*"|[^"}]|\}[^}])*\}\}`)
 
-// extractMapKeys extracts keys from a YAML map, replacing Helm actions with placeholders.
-func extractMapKeys(body []string) []string {
+// parseMap parses body as a YAML map, replacing Helm actions with placeholders.
+// It returns nil when body is not a map.
+func parseMap(body []string) *yaml.Node {
 	cleaned := make([]string, 0, len(body))
 	for _, line := range body {
 		trimmed := strings.TrimSpace(line)
 		if loc := helmTemplateRegex.FindStringIndex(trimmed); loc != nil && loc[0] == 0 && loc[1] == len(trimmed) {
-			// A line that is only a Helm action (such as "{{- if ... }}") becomes a comment: a bare
-			// placeholder there would break the map, while a comment keeps it valid and, inside a
-			// block scalar, stays as content with the same indentation.
+			// An action-only line becomes a comment, so the map still parses.
 			indent, _ := LeadingWhitespace(line)
 			cleaned = append(cleaned, indent+"#")
 			continue
@@ -352,10 +141,18 @@ func extractMapKeys(body []string) []string {
 	var document yaml.Node
 	if err := yaml.Unmarshal([]byte(strings.Join(cleaned, "\n")), &document); err != nil ||
 		len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	return document.Content[0]
+}
+
+// extractMapKeys returns the keys of the map in body.
+func extractMapKeys(body []string) []string {
+	mapping := parseMap(body)
+	if mapping == nil {
 		return extractKeysFromLines(body)
 	}
 
-	mapping := document.Content[0]
 	keys := make([]string, 0, len(mapping.Content)/2)
 	for i := 0; i < len(mapping.Content); i += 2 {
 		keys = append(keys, mapping.Content[i].Value)
@@ -363,78 +160,42 @@ func extractMapKeys(body []string) []string {
 	return keys
 }
 
-// buildGuardedMetadataMapBlock renders a labels/annotations block wrapped in
-// "{{- with <valuePath> }}" so it appears only when the user sets that map. headerIndent is the
-// indentation of the header key.
-func buildGuardedMetadataMapBlock(headerIndent int, mapKey, valuePath string) []string {
-	indent := strings.Repeat(" ", headerIndent)
-	valueIndent := strings.Repeat(" ", headerIndent+2)
-	return []string{
-		indent + "{{- with " + valuePath + " }}",
-		indent + mapKey,
-		valueIndent + "{{- toYaml . | nindent " + strconv.Itoa(headerIndent+2) + " }}",
-		indent + "{{- end }}",
-	}
+// mapEntry is a YAML map key and the lines body[start:end] it covers.
+type mapEntry struct {
+	key        string
+	start, end int
 }
 
-// appendAfterExistingEntries appends block after the existing entries in result. When they end with a
-// blank line, it ends a keep-chomped (|+) value: an unindented, untrimmed first action takes its
-// place and renders it back, where an indented "{{-" action would eat it.
-func appendAfterExistingEntries(result, block []string) []string {
-	if last := len(result) - 1; last >= 0 && strings.TrimSpace(result[last]) == "" {
-		result = result[:last]
-		block[0] = strings.Replace(strings.TrimLeft(block[0], " "), "{{- ", "{{ ", 1)
-	}
-	return append(result, block...)
-}
-
-// appendHelmMapBlock appends Helm template blocks for custom labels/annotations.
-func appendHelmMapBlock(result []string, indent, valuePath string, existingKeys []string) []string {
-	childIndentWidth := strconv.Itoa(len(indent))
-
-	if len(existingKeys) > 0 {
-		omitKeys := strings.Join(existingKeys, "\" \"")
-		return appendAfterExistingEntries(result, []string{
-			indent + "{{- with " + valuePath + " }}",
-			indent + "{{- with omit . \"" + omitKeys + "\" }}",
-			indent + "{{- toYaml . | nindent " + childIndentWidth + " }}",
-			indent + "{{- end }}",
-			indent + "{{- end }}",
-		})
+// splitMapEntries splits a block-style YAML map into its entries. It returns false when two keys
+// share a line or body is not a block-style map.
+func splitMapEntries(body []string) ([]mapEntry, bool) {
+	mapping := parseMap(body)
+	if mapping == nil || len(mapping.Content) == 0 {
+		return nil, false
 	}
 
-	return append(result,
-		indent+"{{- if "+valuePath+" }}",
-		indent+"{{- toYaml "+valuePath+" | nindent "+childIndentWidth+" }}",
-		indent+"{{- end }}",
-	)
-}
-
-// appendNestedHelmMapBlock appends nested Helm template blocks (e.g., .Values.manager.pod -> .labels).
-func appendNestedHelmMapBlock(result []string, indent, outerPath, innerPath string, existingKeys []string) []string {
-	childIndentWidth := strconv.Itoa(len(indent))
-
-	if len(existingKeys) > 0 {
-		omitKeys := strings.Join(existingKeys, "\" \"")
-		return appendAfterExistingEntries(result, []string{
-			indent + "{{- with " + outerPath + " }}",
-			indent + "{{- with " + innerPath + " }}",
-			indent + "{{- with omit . \"" + omitKeys + "\" }}",
-			indent + "{{- toYaml . | nindent " + childIndentWidth + " }}",
-			indent + "{{- end }}",
-			indent + "{{- end }}",
-			indent + "{{- end }}",
-		})
+	entries := make([]mapEntry, 0, len(mapping.Content)/2)
+	for i := 0; i < len(mapping.Content); i += 2 {
+		start := mapping.Content[i].Line - 1
+		if start < 0 || start >= len(body) {
+			return nil, false
+		}
+		if len(entries) > 0 && start <= entries[len(entries)-1].start {
+			return nil, false
+		}
+		entries = append(entries, mapEntry{key: mapping.Content[i].Value, start: start})
 	}
-
-	return append(result,
-		indent+"{{- with "+outerPath+" }}",
-		indent+"{{- with "+innerPath+" }}",
-		indent+"{{- toYaml . | nindent "+childIndentWidth+" }}",
-		indent+"{{- end }}",
-		indent+"{{- end }}",
-	)
+	for i := range entries {
+		entries[i].end = len(body)
+		if i+1 < len(entries) {
+			entries[i].end = entries[i+1].start
+		}
+	}
+	return entries, true
 }
+
+// yamlKeyRegex matches a YAML key line, "  key: value" or "  key:", and captures the key.
+var yamlKeyRegex = regexp.MustCompile(`^\s+([a-zA-Z0-9._/-]+):(\s|$)`)
 
 // extractKeysFromLines extracts YAML keys from labels/annotations sections.
 func extractKeysFromLines(lines []string) []string {
@@ -454,7 +215,6 @@ func extractKeysFromLines(lines []string) []string {
 	}
 
 	// Matches YAML keys "  key: value" and empty-value keys "  key:" (supports dots, slashes, hyphens)
-	keyPattern := regexp.MustCompile(`^\s+([a-zA-Z0-9._/-]+):(\s|$)`)
 
 	for i := sectionStart; i < len(lines); i++ {
 		line := lines[i]
@@ -471,7 +231,7 @@ func extractKeysFromLines(lines []string) []string {
 			break
 		}
 
-		if matches := keyPattern.FindStringSubmatch(line); len(matches) > 1 {
+		if matches := yamlKeyRegex.FindStringSubmatch(line); len(matches) > 1 {
 			keys = append(keys, matches[1])
 		}
 	}

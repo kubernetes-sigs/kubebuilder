@@ -299,8 +299,47 @@ var _ = Describe("ChartScaffolder", func() {
 			Expect(err.Error()).To(ContainSubstring("could not identify the controller-manager"))
 			Expect(err.Error()).To(ContainSubstring("control-plane: controller-manager"))
 		})
+
+		It("should select the metrics Service by its name and control-plane labels only", func() {
+			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
+			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithLabeledMetricsService), 0o600)).To(Succeed())
+
+			fs := executeChartScaffolder(manifestsPath)
+
+			content, err := afero.ReadFile(fs, serviceMonitorPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(HaveSuffix(managerMetricsSelector))
+			Expect(string(content)).NotTo(ContainSubstring("crew.testproject.org/team"))
+			Expect(string(content)).NotTo(ContainSubstring("managed-by: kustomize"))
+		})
+
+		It("should select the manager metrics Service when another metrics Service is listed first", func() {
+			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
+			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithAuxMetricsServiceFirst), 0o600)).To(Succeed())
+
+			fs := executeChartScaffolder(manifestsPath)
+
+			content, err := afero.ReadFile(fs, serviceMonitorPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(HaveSuffix(managerMetricsSelector))
+			Expect(string(content)).NotTo(ContainSubstring("aux"))
+			Expect(string(content)).To(ContainSubstring(
+				`serverName: {{ include "test-project.resourceName" ` +
+					`(dict "suffix" "controller-manager-metrics-service" "context" $) }}`))
+		})
 	})
 })
+
+// managerMetricsSelector is the end of the ServiceMonitor, which selects by the name and
+// control-plane labels only.
+const managerMetricsSelector = `  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "test-project.name" . | quote }}
+      control-plane: controller-manager
+{{- end }}
+`
+
+const serviceMonitorPath = "dist/chart/templates/prometheus/controller-manager-metrics-monitor.yaml"
 
 func executeChartScaffolder(manifestsPath string) afero.Fs {
 	return executeChartScaffolderWithFS(manifestsPath, afero.NewMemMapFs())
@@ -364,6 +403,92 @@ spec:
         - name: manager
           image: controller:latest
 `
+
+// namespaceAndManagerDeployment is manifestsWithoutNetworkPolicy without its metrics Service.
+const namespaceAndManagerDeployment = `apiVersion: v1
+kind: Namespace
+metadata:
+  name: test-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-project-controller-manager
+  namespace: test-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/name: test-project
+  template:
+    metadata:
+      labels:
+        control-plane: controller-manager
+        app.kubernetes.io/name: test-project
+    spec:
+      containers:
+        - name: manager
+          image: controller:latest
+`
+
+// manifestsWithLabeledMetricsService has a metrics Service with an extra label from config/.
+const manifestsWithLabeledMetricsService = `apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: test-project
+    control-plane: controller-manager
+    crew.testproject.org/team: deck
+  name: test-project-controller-manager-metrics-service
+  namespace: test-system
+spec:
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: test-project
+---
+` + namespaceAndManagerDeployment
+
+// manifestsWithAuxMetricsServiceFirst lists another component's metrics Service first.
+const manifestsWithAuxMetricsServiceFirst = `apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: test-project-aux
+    control-plane: aux
+  name: test-project-aux-metrics-service
+  namespace: test-system
+spec:
+  ports:
+    - name: https
+      port: 9090
+      targetPort: 9090
+  selector:
+    control-plane: aux
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/name: test-project
+    control-plane: controller-manager
+  name: test-project-controller-manager-metrics-service
+  namespace: test-system
+spec:
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: test-project
+---
+` + namespaceAndManagerDeployment
 
 const manifestsWithWebhooksWithoutNetworkPolicy = manifestsWithoutNetworkPolicy + `---
 apiVersion: admissionregistration.k8s.io/v1

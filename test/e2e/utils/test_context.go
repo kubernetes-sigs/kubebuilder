@@ -497,12 +497,19 @@ func (t *TestContext) HelmInstallReleaseWithOptions(crdKeep bool) error {
 // HelmUpgradeReleaseWithReplicas runs `helm upgrade` with manager.replicas set.
 // Uses --reuse-values so existing image and other settings are preserved.
 func (t *TestContext) HelmUpgradeReleaseWithReplicas(replicas int) error {
+	return t.HelmUpgradeRelease(fmt.Sprintf("manager.replicas=%d", replicas))
+}
+
+// HelmUpgradeRelease runs `helm upgrade` with each of setValues passed to --set, such as
+// "manager.replicas=3". Uses --reuse-values so existing image and other settings are preserved.
+func (t *TestContext) HelmUpgradeRelease(setValues ...string) error {
 	releaseName := fmt.Sprintf("e2e-%s", t.TestSuffix)
 	ns := fmt.Sprintf("e2e-%s-system", t.TestSuffix)
-	cmd := t.HelmCommand("upgrade", releaseName, "dist/chart",
-		"--namespace", ns,
-		"--reuse-values",
-		"--set", fmt.Sprintf("manager.replicas=%d", replicas))
-	_, err := t.Run(cmd)
+	args := make([]string, 0, 6+2*len(setValues))
+	args = append(args, "upgrade", releaseName, "dist/chart", "--namespace", ns, "--reuse-values")
+	for _, value := range setValues {
+		args = append(args, "--set", value)
+	}
+	_, err := t.Run(t.HelmCommand(args...))
 	return err
 }

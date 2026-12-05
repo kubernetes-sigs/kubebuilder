@@ -2,10 +2,16 @@
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
+  {{- $manifestAnnotations := dict }}
+  {{- if .Values.certManager.enabled }}
+  {{- $_ := set $manifestAnnotations "cert-manager.io/inject-ca-from" (tpl `{{ .Release.Namespace }}/{{ include "project.resourceName" (dict "suffix" "serving-cert" "context" $) }}` $) }}
+  {{- end }}
+  {{- with include "project.mergedAnnotations" (dict "manifest" $manifestAnnotations) }}
   annotations:
-    {{- if .Values.certManager.enabled }}
-    cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/{{ include "project.resourceName" (dict "suffix" "serving-cert" "context" $) }}
-    {{- end }}
+    {{- . | nindent 4 }}
+  {{- end }}
+  labels:
+    {{- include "project.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project.resourceName" (dict "suffix" "validating-webhook-configuration" "context" $) }}
 webhooks:
 - admissionReviewVersions:
