@@ -130,3 +130,23 @@ jobs:
 
       - name: Verify Helm charts
         run: make verify-helm
+
+  verify-external-plugin-gomod:
+    name: External plugin sample go.mod verification
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Verify the external plugin sample go.mod and go.sum
+        run: make verify-external-plugin-gomod
