@@ -213,7 +213,8 @@ var _ = Describe("kubebuilder", func() {
 
 			By("verifying the metrics Service exposes the custom port")
 			namePrefix := fmt.Sprintf("e2e-%s", kbc.TestSuffix)
-			Expect(helpers.GetMetricsServicePort(namePrefix, kbc)).To(Equal(customMetricsPort))
+			metricsService := helpers.RunOptions{}.MetricsServiceName(namePrefix)
+			Expect(helpers.GetMetricsServicePort(metricsService, kbc)).To(Equal(customMetricsPort))
 
 			By("verifying each NetworkPolicy selects exactly the manager Pod, which has the name from nameOverride")
 			helpers.ValidateNetworkPoliciesSelectManagerPods(kbc, nameOverride)

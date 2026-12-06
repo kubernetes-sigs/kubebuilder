@@ -865,6 +865,7 @@ spec:
 			serviceResource.SetAPIVersion("v1")
 			serviceResource.SetKind("Service")
 			serviceResource.SetName("test-project-controller-manager-metrics-service")
+			serviceResource.SetNamespace(testProjectSystemNamespace)
 
 			content := `apiVersion: v1
 kind: Service
@@ -2158,6 +2159,7 @@ spec:
 			metricsService.SetAPIVersion("v1")
 			metricsService.SetKind("Service")
 			metricsService.SetName("test-project-controller-manager-metrics-service")
+			metricsService.SetNamespace(testProjectSystemNamespace)
 
 			content := `apiVersion: v1
 kind: Service
@@ -2173,7 +2175,7 @@ spec:
   selector:
     control-plane: controller-manager`
 
-			result := templater.templatePorts(content, metricsService)
+			result := templater.ApplyHelmSubstitutions(content, metricsService)
 
 			// Should template metrics port
 			Expect(result).To(ContainSubstring("port: {{ .Values.metrics.port }}"))
