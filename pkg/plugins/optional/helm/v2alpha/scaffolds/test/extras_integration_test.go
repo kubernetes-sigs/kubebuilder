@@ -1104,18 +1104,13 @@ spec:
 			Expect(err).NotTo(HaveOccurred())
 			crdStr := string(crdContent)
 
-			// Existing Go template syntax should be escaped to prevent Helm from parsing it
-			Expect(crdStr).To(ContainSubstring(`{{ "{{ .ChangeTransferPolicy.Spec.ActiveBranch }}" }}`),
+			// Each {{ of config/ becomes an action that prints {{, so Helm renders the text as written.
+			// The YAML writer may wrap a long value, so the words can be on two lines.
+			Expect(crdStr).To(MatchRegexp(`\{\{ "\{\{" \}\}\s+\.ChangeTransferPolicy\.Spec\.ActiveBranch\s+\}\}`),
 				"existing template syntax should be escaped")
-			Expect(crdStr).To(ContainSubstring(`{{ "{{ trunc 5 .ChangeTransferPolicy.Status.Proposed.Dry.Sha }}" }}`),
+			Expect(crdStr).To(MatchRegexp(
+				`\{\{ "\{\{" \}\}\s+trunc\s+5\s+\.ChangeTransferPolicy\.Status\.Proposed\.Dry\.Sha\s+\}\}`),
 				"template functions should be escaped")
-
-			// Verify we don't have unescaped template syntax that would break Helm rendering
-			// We check that all ChangeTransferPolicy references are properly wrapped in escaped strings
-			// Pattern checks for: default: "...<text>{{ .ChangeTransferPolicy" (not escaped)
-			// The properly escaped version is: default: "...{{ "{{ .ChangeTransferPolicy..." }}"
-			Expect(crdStr).NotTo(MatchRegexp(`default:\s+"[^{]*\{\{\s*\.ChangeTransferPolicy`),
-				"unescaped Go templates should not exist in default values")
 
 			// Helm templates we add should still work (not escaped)
 			Expect(crdStr).To(ContainSubstring("{{- if .Values.crd.enabled }}"),

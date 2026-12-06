@@ -56,7 +56,9 @@ func (f *HelmValues) SetTemplateDefaults() error {
 		f.Path = filepath.Join(outputDir, "chart", "values.yaml")
 	}
 
-	f.TemplateBody = f.generateValues()
+	// The scaffolding engine reads the body as a Go template. A value from config/ may have {{, so
+	// every {{ is written as text.
+	f.TemplateBody = strings.ReplaceAll(f.generateValues(), "{{", `{{ "{{" }}`)
 
 	f.IfExistsAction = machinery.SkipFile
 	if f.Force {

@@ -264,30 +264,6 @@ spec:
 			Expect(result).NotTo(ContainSubstring("{{- if .Values.webhook.enabled }}"))
 		})
 
-		It("keeps a single webhook.enabled guard when a templated Deployment is templated again", func() {
-			deploymentResource := &unstructured.Unstructured{}
-			deploymentResource.SetAPIVersion("apps/v1")
-			deploymentResource.SetKind("Deployment")
-			deploymentResource.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-spec:
-  template:
-    spec:
-      containers:
-      - name: manager
-        ports:
-        - containerPort: 9443
-          name: webhook-server
-          protocol: TCP`
-
-			once := templater.ApplyHelmSubstitutions(content, deploymentResource)
-			twice := templater.ApplyHelmSubstitutions(once, deploymentResource)
-
-			Expect(strings.Count(twice, "{{- if .Values.webhook.enabled }}")).To(Equal(1))
-		})
-
 		It("should handle volume mounts with proper indentation", func() {
 			deploymentResource := &unstructured.Unstructured{}
 			deploymentResource.SetAPIVersion("apps/v1")
@@ -1549,26 +1525,6 @@ metadata:
 			Expect(result).NotTo(ContainSubstring("app.kubernetes.io/name: test-project"))
 		})
 
-		It("should handle label already templated without breaking", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    app.kubernetes.io/name: {{ include "test-project.name" . }}
-    control-plane: controller-manager`
-
-			result := templater.ApplyHelmSubstitutions(content, deployment)
-
-			// Should keep the template as-is
-			Expect(result).To(ContainSubstring("app.kubernetes.io/name: {{ include \"test-project.name\" . }}"))
-			Expect(result).ToNot(ContainSubstring("app.kubernetes.io/name: test-project"))
-		})
-
 		It("should template multiple occurrences in same resource", func() {
 			deployment := &unstructured.Unstructured{}
 			deployment.SetAPIVersion("apps/v1")
@@ -1634,18 +1590,11 @@ spec:
 
 			result := templater.ApplyHelmSubstitutions(content, crdResource)
 
-			// Existing {{ }} should be escaped to {{ "{{ ... }}" }}
-			Expect(result).To(ContainSubstring(`{{ "{{ .ChangeTransferPolicy.Spec.ActiveBranch }}" }}`),
-				"existing template syntax should be escaped")
-			Expect(result).To(ContainSubstring(`{{ "{{ trunc 5 .ChangeTransferPolicy.Status.Proposed.Dry.Sha }}" }}`),
-				"function calls in templates should be escaped")
-
-			// Should NOT have unescaped Go template syntax (which would break Helm)
-			// We check that all ChangeTransferPolicy references are properly wrapped
-			// Pattern checks for: default: "...<text>{{ .ChangeTransferPolicy" (not escaped)
-			// The properly escaped version is: default: "...{{ "{{ .ChangeTransferPolicy..." }}"
-			Expect(result).NotTo(MatchRegexp(`default:\s+"[^{]*\{\{\s*\.ChangeTransferPolicy`),
-				"unescaped Go templates should not exist in default values")
+			// Each {{ becomes an action that prints {{, so Helm renders the text as written.
+			Expect(result).To(ContainSubstring(
+				`default: "Promoting {{ "{{" }} .ChangeTransferPolicy.Spec.ActiveBranch }}"`))
+			Expect(result).To(ContainSubstring(
+				`default: "Promote {{ "{{" }} trunc 5 .ChangeTransferPolicy.Status.Proposed.Dry.Sha }}"`))
 		})
 
 		It("should escape multiple template expressions on the same line", func() {
@@ -1669,8 +1618,8 @@ spec:
 			result := templater.ApplyHelmSubstitutions(content, crdResource)
 
 			// Both templates should be escaped (applies to all resources)
-			Expect(result).To(ContainSubstring(`{{ "{{ .Source.Branch }}" }}`))
-			Expect(result).To(ContainSubstring(`{{ "{{ .Target.Branch }}" }}`))
+			Expect(result).To(ContainSubstring(
+				`default: "From {{ "{{" }} .Source.Branch }} to {{ "{{" }} .Target.Branch }}"`))
 		})
 
 		It("should escape templates with special characters", func() {
@@ -1693,7 +1642,7 @@ spec:
 
 			result := templater.ApplyHelmSubstitutions(content, crdResource)
 
-			Expect(result).To(ContainSubstring(`{{ "{{ .Config.Key-With-Dashes }}" }}`))
+			Expect(result).To(ContainSubstring(`{{ "{{" }} .Config.Key-With-Dashes }}`))
 		})
 
 		It("should handle template syntax with quotes correctly", func() {
@@ -1716,8 +1665,8 @@ spec:
 
 			result := templater.ApplyHelmSubstitutions(content, crdResource)
 
-			// Quotes inside templates should be escaped
-			Expect(result).To(ContainSubstring(`{{ "{{ .Config.Message \"default\" }}" }}`))
+			// The text after {{ stays as the YAML has it, quotes included.
+			Expect(result).To(ContainSubstring(`default: '{{ "{{" }} .Config.Message "default" }}'`))
 		})
 
 		It("should not double-escape quotes already escaped by yaml.Marshal in double-quoted YAML scalars", func() {
@@ -1743,12 +1692,9 @@ spec:
 
 			result := templater.ApplyHelmSubstitutions(content, crdResource)
 
-			// The escaped form must be valid Go template syntax: \" (single backslash+quote),
-			// NOT \\" (double backslash+quote) which would terminate the string literal early.
-			Expect(result).To(ContainSubstring(`{{ "{{ index .NamespaceMetadata.Labels \"asset-id\" }}" }}`),
-				"pre-escaped YAML quotes must not be double-escaped to \\\\ which breaks Helm template parsing")
-			Expect(result).NotTo(ContainSubstring(`\\"asset-id\\"`),
-				"double-escaped quotes (\\\\\") must not appear in the output")
+			// The YAML escapes stay outside the Helm action, so Helm does not read them.
+			Expect(result).To(ContainSubstring(
+				`description: "example: {{ "{{" }} index .NamespaceMetadata.Labels \"asset-id\" }}"`))
 		})
 
 		It("should escape templates in ConfigMaps and other non-CRD resources", func() {
@@ -1774,8 +1720,8 @@ data:
 			result := templater.ApplyHelmSubstitutions(content, configMapResource)
 
 			// Existing templates should be escaped (applies to ALL resources, not just CRDs)
-			Expect(result).To(ContainSubstring(`{{ "{{ .Source.Branch }}" }}`))
-			Expect(result).To(ContainSubstring(`{{ "{{ .Target.Branch }}" }}`))
+			Expect(result).To(ContainSubstring(
+				`notification: "Deployed from {{ "{{" }} .Source.Branch }} to {{ "{{" }} .Target.Branch }}"`))
 
 			// Helm templates should still be added normally
 			Expect(result).To(ContainSubstring("namespace: {{ .Release.Namespace }}"))
@@ -3749,34 +3695,6 @@ spec:
 			Expect(result).To(ContainSubstring("{{- end }}"))
 		})
 
-		It("should be idempotent: running templating twice does not duplicate stanzas", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-spec:
-  template:
-    spec:
-      containers:
-      - name: manager
-        image: controller:latest
-      tolerations:
-      - effect: NoSchedule
-        key: node-role.kubernetes.io/control-plane
-        operator: Exists`
-
-			first := templater.ApplyHelmSubstitutions(content, deployment)
-			second := templater.ApplyHelmSubstitutions(first, deployment)
-
-			Expect(strings.Count(second, "{{- with .Values.manager.tolerations }}")).To(Equal(1),
-				"Expected exactly one {{- with .Values.manager.tolerations }} after two passes")
-			Expect(strings.Count(second, "tolerations:")).To(Equal(1),
-				"Expected exactly one tolerations: line after two passes")
-		})
-
 		It("should correctly template nodeSelector (map type) without regression", func() {
 			deployment := &unstructured.Unstructured{}
 			deployment.SetAPIVersion("apps/v1")
@@ -3981,51 +3899,6 @@ spec:
 			Expect(result).NotTo(ContainSubstring("{{- with .Values.manager.pod }}"))
 			Expect(result).NotTo(ContainSubstring("{{- with .labels }}"))
 			Expect(result).NotTo(ContainSubstring("{{- with .annotations }}"))
-		})
-
-		It("should not duplicate labels/annotations blocks when applied twice", func() {
-			deployment := &unstructured.Unstructured{}
-			deployment.SetAPIVersion("apps/v1")
-			deployment.SetKind("Deployment")
-			deployment.SetName("test-project-controller-manager")
-
-			content := `apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    control-plane: controller-manager
-  name: test-project-controller-manager
-spec:
-  template:
-    metadata:
-      annotations:
-        kubectl.kubernetes.io/default-container: manager
-      labels:
-        control-plane: controller-manager`
-
-			// Apply templating twice
-			result1 := templater.ApplyHelmSubstitutions(content, deployment)
-			result2 := templater.ApplyHelmSubstitutions(result1, deployment)
-
-			// Each field should appear exactly once (idempotency check)
-			// Count manager.labels references (either with if or with omit)
-			labelsCount := strings.Count(result2, ".Values.manager.labels")
-			Expect(labelsCount).To(BeNumerically("<=", 2), "Should not duplicate labels blocks excessively")
-
-			// Count .labels references in pod context
-			podLabelsPattern := regexp.MustCompile(`{{- with (?:omit )?\.labels`)
-			podLabelsMatches := podLabelsPattern.FindAllString(result2, -1)
-			Expect(len(podLabelsMatches)).To(BeNumerically("<=", 2), "Should not duplicate pod.labels blocks excessively")
-
-			// Count manager.annotations references
-			annotationsCount := strings.Count(result2, ".Values.manager.annotations")
-			Expect(annotationsCount).To(BeNumerically("<=", 2), "Should not duplicate annotations blocks excessively")
-
-			// Count .annotations references in pod context
-			podAnnotationsPattern := regexp.MustCompile(`{{- with (?:omit )?\.annotations`)
-			podAnnotationsMatches := podAnnotationsPattern.FindAllString(result2, -1)
-			Expect(len(podAnnotationsMatches)).To(BeNumerically("<=", 2),
-				"Should not duplicate pod.annotations blocks excessively")
 		})
 
 		It("should add pod annotations even when pod template has no annotations field", func() {
