@@ -22,6 +22,25 @@ import (
 )
 
 var _ = Describe("TemplateDeploymentFields", func() {
+	// The YAML writer sorts the keys, so image is the first key of a container with no args, command
+	// or env.
+	It("templates the image of a manager container whose first key is image", func() {
+		result := TemplateDeploymentFields("test-project", "test-project", `spec:
+  template:
+    spec:
+      containers:
+      - image: controller:latest
+        imagePullPolicy: Always
+        name: manager
+`)
+
+		Expect(result).To(ContainSubstring("      - image: \"{{ .Values.manager.image.repository"))
+		Expect(result).To(ContainSubstring("        {{- with .Values.manager.image.pullPolicy }}\n" +
+			"        imagePullPolicy: {{ . }}\n        {{- end }}\n        name: manager\n"))
+		Expect(result).NotTo(ContainSubstring("controller:latest"))
+		Expect(result).NotTo(ContainSubstring("imagePullPolicy: Always"))
+	})
+
 	It("keeps the text of a multi-line annotation that looks like Deployment fields", func() {
 		runbook := `        example.com/runbook: |
           spec:
