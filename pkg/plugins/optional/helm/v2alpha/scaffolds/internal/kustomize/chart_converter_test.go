@@ -18,6 +18,7 @@ package kustomize
 
 import (
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -128,6 +129,37 @@ var _ = Describe("ChartConverter", func() {
 			exists, err = afero.Exists(fs.FS, "dist/chart/templates/rbac")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exists).To(BeTrue())
+		})
+
+		It("should write a file for each of two resources of other kinds that have the same name", func() {
+			kinds := []string{"StatefulSet", "Service"}
+			for _, kind := range kinds {
+				object := &unstructured.Unstructured{}
+				object.SetAPIVersion("v1")
+				object.SetKind(kind)
+				object.SetName("test-project-cache")
+				object.SetNamespace(testNamespaceTestSystem)
+				resources.Other = append(resources.Other, object)
+			}
+
+			Expect(machinery.NewScaffold(fs).Execute(converter.GetChartBuilders()...)).To(Succeed())
+
+			extras := filepath.Join("dist", "chart", "templates", "extras")
+			files, err := afero.ReadDir(fs.FS, extras)
+			Expect(err).NotTo(HaveOccurred())
+			names, written := make([]string, 0, len(files)), make([]string, 0, len(files))
+			for _, file := range files {
+				names = append(names, file.Name())
+				content, err := afero.ReadFile(fs.FS, filepath.Join(extras, file.Name()))
+				Expect(err).NotTo(HaveOccurred())
+				for _, kind := range kinds {
+					if strings.Contains(string(content), "kind: "+kind+"\n") {
+						written = append(written, kind)
+					}
+				}
+			}
+			Expect(names).To(ConsistOf("cache.yaml", "cache-service.yaml"))
+			Expect(written).To(ConsistOf(kinds))
 		})
 
 		It("should deduplicate identical resources within a group", func() {
