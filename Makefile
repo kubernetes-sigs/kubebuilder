@@ -45,6 +45,9 @@ LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
 	mkdir -p $(LOCALBIN)
 
+## Location of the external plugin sample, a Go module of its own
+EXTERNAL_PLUGIN_SAMPLE ?= docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1
+
 ##@ General
 
 # The help target prints out all targets with their descriptions organized
@@ -78,6 +81,7 @@ install: build ## Build and install the binary with the current source code. Use
 .PHONY: generate
 generate: generate-testdata generate-docs ## Update/generate all mock data. You should run this commands to update the mock data after your changes.
 	go mod tidy
+	$(MAKE) external-plugin-gomod
 	make remove-spaces
 
 .PHONY: remove-spaces
@@ -100,6 +104,10 @@ generate-testdata: ## Update/generate the testdata in $GOPATH/src/sigs.k8s.io/ku
 generate-docs: ## Update/generate the docs
 	./hack/docs/generate.sh
 	$(MAKE) fix-docs
+
+.PHONY: external-plugin-gomod
+external-plugin-gomod: ## Update the go.mod and go.sum of the external plugin sample
+	cd $(EXTERNAL_PLUGIN_SAMPLE) && go mod tidy
 
 .PHONY: generate-charts
 generate-charts: build ## Re-generate the helm chart testdata and docs samples
@@ -270,8 +278,8 @@ test-docker-build-context: ## Check the scaffolded .dockerignore ships only the 
 
 .PHONY: test-external-plugin
 test-external-plugin: install  ## Run tests for external plugin
-	make -C docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1 install
-	make -C docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1 test-plugin
+	make -C $(EXTERNAL_PLUGIN_SAMPLE) install
+	make -C $(EXTERNAL_PLUGIN_SAMPLE) test-plugin
 
 .PHONY: install-kube-linter
 install-kube-linter: ## Install kube-linter locally if necessary
@@ -295,7 +303,7 @@ kube-linter: helm install-kube-linter ## Lint all Helm charts with kube-linter
 ##@ Verification
 
 .PHONY: verify
-verify: verify-lint verify-license verify-sample-permissions verify-testdata verify-docs verify-helm ## Run all verification checks
+verify: verify-lint verify-license verify-sample-permissions verify-testdata verify-docs verify-helm verify-external-plugin-gomod ## Run all verification checks
 
 .PHONY: verify-lint
 verify-lint: verify-lint-config lint-fmt yamllint-yaml lint-project-rules ## Run linting checks (config, format, YAML, project rules on integration files). Note: the full golangci-lint run is done via CI action for PR comments
@@ -328,6 +336,11 @@ verify-docs: ## Verify documentation (generation, accessibility, trailing spaces
 
 .PHONY: verify-helm
 verify-helm: yamllint-helm helm-lint kube-linter ## Verify Helm charts (yamllint + helm lint + kube-linter)
+
+.PHONY: verify-external-plugin-gomod
+verify-external-plugin-gomod: ## Verify the go.mod and go.sum of the external plugin sample are up to date
+	@cd $(EXTERNAL_PLUGIN_SAMPLE) && go mod tidy -diff || \
+		{ echo "The external plugin sample go.mod or go.sum is out of date. Run: make external-plugin-gomod"; exit 1; }
 
 ## Tool Binaries
 GO_APIDIFF ?= $(LOCALBIN)/go-apidiff
