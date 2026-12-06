@@ -55,6 +55,10 @@ const (
 	YamlKeyTemplate    = "template:"
 )
 
+// ScaffoldedMetricsServiceSuffix is the name, without the resource prefix, of the metrics Service
+// that Kubebuilder scaffolds.
+const ScaffoldedMetricsServiceSuffix = "controller-manager-metrics-service"
+
 // Manager container resolution constants
 const (
 	DefaultContainerAnnotation  = "kubectl.kubernetes.io/default-container"
@@ -80,4 +84,9 @@ func ManagerContainerName(podAnnotations map[string]string) string {
 		return name
 	}
 	return DefaultManagerContainerName
+}
+
+// ScaffoldedMetricsServiceName returns the name of the metrics Service that Kubebuilder scaffolds.
+func ScaffoldedMetricsServiceName(detectedPrefix string) string {
+	return detectedPrefix + "-" + ScaffoldedMetricsServiceSuffix
 }
