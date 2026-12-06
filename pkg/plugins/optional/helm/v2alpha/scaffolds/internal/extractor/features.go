@@ -76,14 +76,11 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 		}
 	}
 
-	for _, svc := range resources.Services {
-		name := svc.GetName()
-		if strings.HasSuffix(name, "-metrics-service") || strings.HasSuffix(name, "-controller-manager-metrics-service") {
-			features.HasMetrics = true
-			if port := extractPortFromService(svc); port > 0 {
-				features.MetricsPort = port
-			}
-			break
+	if metricsService := FindMetricsService(
+		resources.Services, resources.Deployment, namePrefix); metricsService != nil {
+		features.HasMetrics = true
+		if port := extractPortFromService(metricsService); port > 0 {
+			features.MetricsPort = port
 		}
 	}
 

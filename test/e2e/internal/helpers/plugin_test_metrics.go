@@ -94,13 +94,15 @@ const defaultMetricsPort = 8443
 // defaultWebhookPort is the scaffolded webhook server port
 const defaultWebhookPort = 9443
 
-// GetMetricsServicePort returns the port exposed by the controller-manager metrics Service.
-// namePrefix is the prefix for service names (e.g., "e2e-{suffix}" or "custom-operator" from fullnameOverride)
-func GetMetricsServicePort(namePrefix string, kbc *utils.TestContext) int {
-	metricsServiceName := fmt.Sprintf("%s-controller-manager-metrics-service", namePrefix)
+// defaultMetricsServiceSuffix is the name, without the prefix, of the scaffolded metrics Service.
+const defaultMetricsServiceSuffix = "controller-manager-metrics-service"
+
+// GetMetricsServicePort returns the port exposed by the metrics Service of the manager.
+// metricsService is its name: see RunOptions.MetricsServiceName.
+func GetMetricsServicePort(metricsService string, kbc *utils.TestContext) int {
 	portOutput, err := kbc.Kubectl.Get(
 		true,
-		"service", metricsServiceName,
+		"service", metricsService,
 		"-o", "jsonpath={.spec.ports[*].port}",
 	)
 	Expect(err).NotTo(HaveOccurred(), "Controller-manager service should exist")
@@ -114,7 +116,8 @@ func GetMetricsServicePort(namePrefix string, kbc *utils.TestContext) int {
 // GetMetricsOutput returns the metrics output from curl pod
 // namePrefix is the prefix for service names (e.g., "e2e-{suffix}" or "custom-operator" from fullnameOverride)
 // The scrape port is read from the deployed metrics Service, so customized ports are honored automatically.
-func GetMetricsOutput(controllerPodName, namePrefix string, kbc *utils.TestContext) string {
+// metricsService is the name of the metrics Service: see RunOptions.MetricsServiceName.
+func GetMetricsOutput(controllerPodName, namePrefix, metricsService string, kbc *utils.TestContext) string {
 	var err error
 	// All Kubebuilder projects are cluster-scoped, so use ClusterRoleBinding
 	_, err = kbc.Kubectl.Command(
@@ -136,10 +139,8 @@ func GetMetricsOutput(controllerPodName, namePrefix string, kbc *utils.TestConte
 	Expect(token).NotTo(BeEmpty())
 
 	var metricsOutput string
-	metricsServiceName := fmt.Sprintf("%s-controller-manager-metrics-service", namePrefix)
-
 	By("reading the metrics port from the controller-manager service")
-	metricsPort := GetMetricsServicePort(namePrefix, kbc)
+	metricsPort := GetMetricsServicePort(metricsService, kbc)
 
 	By("ensuring the service endpoint is ready")
 	checkServiceEndpoint := func(g Gomega) {
@@ -147,7 +148,7 @@ func GetMetricsOutput(controllerPodName, namePrefix string, kbc *utils.TestConte
 		output, err = kbc.Kubectl.Command(
 			"get", "endpointslices.discovery.k8s.io",
 			"-n", kbc.Kubectl.Namespace,
-			"-l", fmt.Sprintf("kubernetes.io/service-name=%s", metricsServiceName),
+			"-l", fmt.Sprintf("kubernetes.io/service-name=%s", metricsService),
 			"-o", "jsonpath={range .items[*]}{range .endpoints[*]}{.addresses[*]}{end}{end}",
 		)
 		g.Expect(err).NotTo(HaveOccurred(), "endpointslices should exist")
@@ -192,7 +193,7 @@ func GetMetricsOutput(controllerPodName, namePrefix string, kbc *utils.TestConte
 	}
 
 	By("creating a curl pod to access the metrics endpoint")
-	cmdOpts := cmdOptsToCreateCurlPod(namePrefix, kbc, token, metricsPort)
+	cmdOpts := cmdOptsToCreateCurlPod(metricsService, kbc, token, metricsPort)
 	_, err = kbc.Kubectl.CommandInNamespace(cmdOpts...)
 	Expect(err).NotTo(HaveOccurred())
 
@@ -230,7 +231,8 @@ func GetMetricsOutput(controllerPodName, namePrefix string, kbc *utils.TestConte
 
 // ValidateMetricsUnavailable validates that metrics are not exposed
 // namePrefix is the prefix for service names (e.g., "e2e-{suffix}" or "custom-operator" from fullnameOverride)
-func ValidateMetricsUnavailable(namePrefix string, kbc *utils.TestContext) {
+// metricsService is the name of the metrics Service: see RunOptions.MetricsServiceName.
+func ValidateMetricsUnavailable(namePrefix, metricsService string, kbc *utils.TestContext) {
 	// All Kubebuilder projects are cluster-scoped, so use ClusterRoleBinding
 	_, err := kbc.Kubectl.Command(
 		"create", "clusterrolebinding", fmt.Sprintf("metrics-%s", kbc.TestSuffix),
@@ -243,7 +245,7 @@ func ValidateMetricsUnavailable(namePrefix string, kbc *utils.TestContext) {
 	Expect(token).NotTo(BeEmpty())
 
 	By("creating a curl pod to access the metrics endpoint")
-	cmdOpts := cmdOptsToCreateCurlPod(namePrefix, kbc, token, defaultMetricsPort)
+	cmdOpts := cmdOptsToCreateCurlPod(metricsService, kbc, token, defaultMetricsPort)
 	_, err = kbc.Kubectl.CommandInNamespace(cmdOpts...)
 	Expect(err).NotTo(HaveOccurred())
 
@@ -268,7 +270,7 @@ func ValidateMetricsUnavailable(namePrefix string, kbc *utils.TestContext) {
 	removeCurlPod(kbc)
 }
 
-func cmdOptsToCreateCurlPod(namePrefix string, kbc *utils.TestContext, token string, metricsPort int) []string {
+func cmdOptsToCreateCurlPod(metricsService string, kbc *utils.TestContext, token string, metricsPort int) []string {
 	cmdOpts := []string{
 		"run", "curl",
 		"--restart=Never",
@@ -284,7 +286,7 @@ func cmdOptsToCreateCurlPod(namePrefix string, kbc *utils.TestContext, token str
 					"args": [
 						"for i in $(seq 1 30); do `+
 			`curl -v -k -H 'Authorization: Bearer %s' `+
-			`https://%s-controller-manager-metrics-service.%s.svc.cluster.local:%d/metrics `+
+			`https://%s.%s.svc.cluster.local:%d/metrics `+
 			`&& exit 0 || sleep 2; done; exit 1"
 					],
 					"securityContext": {
@@ -302,7 +304,7 @@ func cmdOptsToCreateCurlPod(namePrefix string, kbc *utils.TestContext, token str
 				}],
 				"serviceAccountName": "%s"
 			}
-    }`, token, namePrefix, kbc.Kubectl.Namespace, metricsPort, kbc.Kubectl.ServiceAccount),
+    }`, token, metricsService, kbc.Kubectl.Namespace, metricsPort, kbc.Kubectl.ServiceAccount),
 	}
 	return cmdOpts
 }
@@ -342,7 +344,7 @@ func validateNetworkPolicyEnforcement(
 	})
 
 	if opts.HasMetrics {
-		validateMetricsNetworkPolicyDenied(namePrefix, unlabeledNamespace, kbc)
+		validateMetricsNetworkPolicyDenied(opts.MetricsServiceName(namePrefix), unlabeledNamespace, kbc)
 	}
 
 	By("proving the NetworkPolicies deny ingress to a manager port they do not allow")
@@ -382,16 +384,15 @@ func validateWebhookNetworkPolicyAllowed(
 
 // validateMetricsNetworkPolicyDenied proves the metrics NetworkPolicy drops scrapes from a
 // namespace without the 'metrics: enabled' label.
-func validateMetricsNetworkPolicyDenied(namePrefix, unlabeledNamespace string, kbc *utils.TestContext) {
-	metricsServiceName := fmt.Sprintf("%s-controller-manager-metrics-service", namePrefix)
-	metricsPort := GetMetricsServicePort(namePrefix, kbc)
+func validateMetricsNetworkPolicyDenied(metricsService, unlabeledNamespace string, kbc *utils.TestContext) {
+	metricsPort := GetMetricsServicePort(metricsService, kbc)
 
 	By("ensuring the metrics endpoint is ready so a blocked request cannot be mistaken for a slow start")
 	Eventually(func(g Gomega) {
 		output, err := kbc.Kubectl.Command(
 			"get", "endpointslices.discovery.k8s.io",
 			"-n", kbc.Kubectl.Namespace,
-			"-l", fmt.Sprintf("kubernetes.io/service-name=%s", metricsServiceName),
+			"-l", fmt.Sprintf("kubernetes.io/service-name=%s", metricsService),
 			"-o", "jsonpath={range .items[*]}{range .endpoints[*]}{.addresses[*]}{end}{end}",
 		)
 		g.Expect(err).NotTo(HaveOccurred(), "endpointslices should exist")
@@ -400,7 +401,7 @@ func validateMetricsNetworkPolicyDenied(namePrefix, unlabeledNamespace string, k
 
 	By("proving the metrics NetworkPolicy blocks scrapes from namespaces without the 'metrics: enabled' label")
 	metricsURL := fmt.Sprintf("https://%s.%s.svc.cluster.local:%d/metrics",
-		metricsServiceName, kbc.Kubectl.Namespace, metricsPort)
+		metricsService, kbc.Kubectl.Namespace, metricsPort)
 	expectRequestTimedOut(kbc, "np-denied-metrics", unlabeledNamespace, metricsURL)
 }
 

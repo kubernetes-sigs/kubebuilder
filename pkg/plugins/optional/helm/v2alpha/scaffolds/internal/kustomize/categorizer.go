@@ -31,6 +31,14 @@ import (
 // This categorization determines how resources are organized in the final Helm chart templates.
 type ResourceCategorizer struct {
 	resources *ParsedResources
+	// metricsService is the metrics Service of the manager, or nil when config/ has none.
+	metricsService *unstructured.Unstructured
+}
+
+// SetMetricsService sets the metrics Service of the manager. Only that Service goes to the metrics
+// group, whatever its name is.
+func (c *ResourceCategorizer) SetMetricsService(service *unstructured.Unstructured) {
+	c.metricsService = service
 }
 
 // NewResourceCategorizer creates a new resource categorizer.
@@ -166,15 +174,11 @@ func (c *ResourceCategorizer) isWebhookService(service *unstructured.Unstructure
 	return strings.HasSuffix(serviceName, "webhook-service")
 }
 
-// isMetricsService determines if a service is metrics-related.
-// It verifies the KIND is "Service" and name ends with "metrics-service" suffix.
-// Suffix matching avoids false positives when project names contain "metrics".
+// isMetricsService determines if a service is the metrics Service of the manager.
 func (c *ResourceCategorizer) isMetricsService(service *unstructured.Unstructured) bool {
-	if service.GetKind() != common.KindService {
-		return false
-	}
-	serviceName := service.GetName()
-	return strings.HasSuffix(serviceName, "metrics-service")
+	return c.metricsService != nil && service.GetKind() == common.KindService &&
+		service.GetName() == c.metricsService.GetName() &&
+		service.GetNamespace() == c.metricsService.GetNamespace()
 }
 
 // collectExtrasResources gathers uncategorized resources that don't fit standard categories.

@@ -43,12 +43,9 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 		(resourceKind == common.KindNetworkPolicy &&
 			IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-webhook-traffic"))
 
-	// Use suffix matching to avoid false positives when project name contains "metrics"
-	isMetrics := (resourceKind == common.KindService &&
-		(strings.HasSuffix(resourceName, "-controller-manager-metrics-service") ||
-			strings.HasSuffix(resourceName, "-metrics-service"))) ||
-		(resourceKind == common.KindNetworkPolicy &&
-			IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-metrics-traffic"))
+	// The metrics Service has its own step: see TemplateMetricsServicePorts.
+	isMetrics := resourceKind == common.KindNetworkPolicy &&
+		IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-metrics-traffic")
 
 	// For Deployments, detect webhook ports from content
 	if resourceKind == common.KindDeployment {
@@ -80,23 +77,7 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 
 	// Template metrics ports
 	if isMetrics {
-		if resourceKind == common.KindNetworkPolicy {
-			return templateNetworkPolicyIngressPort(yamlContent, "{{ .Values.metrics.port }}")
-		}
-
-		// Replace port with metrics.port template (matches any numeric port)
-		yamlContent = regexp.MustCompile(`(\s*)port:\s*\d+`).
-			ReplaceAllString(yamlContent, "${1}port: {{ .Values.metrics.port }}")
-
-		// Replace targetPort with metrics.port template (matches any numeric port)
-		yamlContent = regexp.MustCompile(`(\s*)targetPort:\s*\d+`).
-			ReplaceAllString(yamlContent, "${1}targetPort: {{ .Values.metrics.port }}")
-
-		// The port name follows metrics.secure so Service and ServiceMonitor agree on the scheme.
-		if resource.GetKind() == common.KindService {
-			yamlContent = regexp.MustCompile(`(\s*)- name:\s*https(\s+port:)`).
-				ReplaceAllString(yamlContent, `${1}- name: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}${2}`)
-		}
+		return templateNetworkPolicyIngressPort(yamlContent, "{{ .Values.metrics.port }}")
 	}
 
 	// Template port-related arguments in Deployment
@@ -114,6 +95,22 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 	}
 
 	return yamlContent
+}
+
+// TemplateMetricsServicePorts makes the ports of the metrics Service follow metrics.port, and the
+// name of its https port follow metrics.secure, so the Service and the ServiceMonitor agree on the
+// scheme.
+func TemplateMetricsServicePorts(yamlContent string) string {
+	// Replace port with metrics.port template (matches any numeric port)
+	yamlContent = regexp.MustCompile(`(\s*)port:\s*\d+`).
+		ReplaceAllString(yamlContent, "${1}port: {{ .Values.metrics.port }}")
+
+	// Replace targetPort with metrics.port template (matches any numeric port)
+	yamlContent = regexp.MustCompile(`(\s*)targetPort:\s*\d+`).
+		ReplaceAllString(yamlContent, "${1}targetPort: {{ .Values.metrics.port }}")
+
+	return regexp.MustCompile(`(\s*)- name:\s*https(\s+port:)`).
+		ReplaceAllString(yamlContent, `${1}- name: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}${2}`)
 }
 
 // makeWebhookContainerPortConditional renders the webhook-server container port only when
