@@ -801,7 +801,12 @@ func templateImageReference(yamlContent string) string {
 		if i < managerStartLine || i > managerEndLine {
 			continue
 		}
+		// image is the first key of the container when it has no args, command or env before it.
 		trimmed := strings.TrimSpace(lines[i])
+		itemMarker := ""
+		if strings.HasPrefix(trimmed, "- image:") {
+			itemMarker, trimmed = "- ", strings.TrimPrefix(trimmed, "- ")
+		}
 		if !strings.HasPrefix(trimmed, "image:") {
 			continue
 		}
@@ -811,6 +816,12 @@ func templateImageReference(yamlContent string) string {
 		}
 
 		indentStr, indentLen := LeadingWhitespace(lines[i])
+		// The keys after the first one of a list item are two spaces deeper than its marker.
+		imageIndent := indentStr + itemMarker
+		if itemMarker != "" {
+			indentStr += "  "
+			indentLen += 2
+		}
 
 		end := i + 1
 		for ; end < len(lines); end++ {
@@ -841,7 +852,7 @@ func templateImageReference(yamlContent string) string {
 		lines = append(lines[:i+1], append(filtered, lines[end:]...)...)
 		end = i + 1 + len(filtered)
 
-		imageLine := indentStr + "image: \"{{ .Values.manager.image.repository | default \"controller\" }}" +
+		imageLine := imageIndent + "image: \"{{ .Values.manager.image.repository | default \"controller\" }}" +
 			"{{- if not (contains \"@\" (.Values.manager.image.repository | default \"controller\")) }}" +
 			":{{ .Values.manager.image.tag | default .Chart.AppVersion }}{{- end }}\""
 		pullPolicyLineStart := indentStr + "{{- with .Values.manager.image.pullPolicy }}"
