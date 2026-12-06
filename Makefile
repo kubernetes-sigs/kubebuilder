@@ -206,8 +206,8 @@ test-unit: ## Run the unit tests
 	go test -race $(TEST_PKGS)
 
 .PHONY: test-integration
-test-integration: install ## Run the integration tests (requires kubebuilder binary in PATH)
-	go test -race -tags=integration -timeout 30m $(TEST_PKGS)
+test-integration: install helm ## Run the integration tests (requires kubebuilder binary in PATH)
+	PATH="$(LOCALBIN):$$PATH" go test -race -tags=integration -timeout 30m $(TEST_PKGS)
 
 # Running every spec in random order ensures each spec sets up what it uses
 # and puts back what it changes. It catches a spec that passes only because
@@ -215,21 +215,22 @@ test-integration: install ## Run the integration tests (requires kubebuilder bin
 # an empty HOME, that breaks the specs after it. Neither shows while the order
 # stays the same. TEST_PKGS leaves out the alpha update suite, as in the other
 # test targets, because it is heavy: it downloads old Kubebuilder release
-# binaries on every run. It installs Helm first, because the Helm plugin's
-# integration specs render the chart with `helm template` and skip themselves
-# when `helm` is not on PATH; the installed Helm is used when there is none.
+# binaries on every run. Like the other integration targets, it installs Helm
+# first and puts it first on PATH, because the Helm plugin's integration specs
+# render the chart with `helm template` and skip themselves when `helm` is not
+# on PATH.
 # A failure prints the seed; rerun it with
 # make test-random GINKGO_RANDOM_FLAGS="-ginkgo.randomize-all -ginkgo.seed=<seed>".
 GINKGO_RANDOM_FLAGS ?= -ginkgo.randomize-all
 .PHONY: test-random
 test-random: install helm ## Run the unit and integration tests with every Ginkgo spec in random order
-	PATH="$$PATH:$(LOCALBIN)" go test -race $(TEST_PKGS) $(GINKGO_RANDOM_FLAGS)
-	PATH="$$PATH:$(LOCALBIN)" go test -race -tags=integration -timeout 30m $(TEST_PKGS) $(GINKGO_RANDOM_FLAGS)
+	PATH="$(LOCALBIN):$$PATH" go test -race $(TEST_PKGS) $(GINKGO_RANDOM_FLAGS)
+	PATH="$(LOCALBIN):$$PATH" go test -race -tags=integration -timeout 30m $(TEST_PKGS) $(GINKGO_RANDOM_FLAGS)
 
 .PHONY: test-coverage
-test-coverage: ## Run unit and integration tests with coverage report
+test-coverage: helm ## Run unit and integration tests with coverage report
 	- rm -rf *.out  # Remove all coverage files if exists
-	go test -race -failfast -tags=integration -timeout 30m \
+	PATH="$(LOCALBIN):$$PATH" go test -race -failfast -tags=integration -timeout 30m \
 		-coverprofile=coverage-all.out \
 		-coverpkg="\
 ./pkg/cli/...,\
