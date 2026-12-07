@@ -55,10 +55,14 @@ func (e noAvailablePluginError) Error() string {
 }
 
 // cmdErr updates a cobra command to output error information when executed
-// or used with the help flag.
+// or used with the help flag. A flag error, such as a flag with no value, returns
+// the same error, so it does not hide the error that stops the command.
 func cmdErr(cmd *cobra.Command, err error) {
 	cmd.Long = fmt.Sprintf("%s\nNote: %v", cmd.Long, err)
 	cmd.RunE = errCmdFunc(err)
+	cmd.SetFlagErrorFunc(func(*cobra.Command, error) error {
+		return err
+	})
 }
 
 // errCmdFunc returns a cobra RunE function that returns the provided error
@@ -191,28 +195,23 @@ func (c *CLI) shouldShowPluginPrefix(args []string) bool {
 	})
 }
 
-// initHooksResult holds the result of initializationHooks: resource options and
-// duplicate-flag values to sync after parse.
+// initHooksResult holds the result of initializationHooks: the resource options and
+// the duplicate flags to sync after parse.
 type initHooksResult struct {
 	options        *resourceOptions
-	duplicateFlags map[string][]duplicateFlag
-}
-
-// duplicateFlag is a flag a plugin bound under a name the command already had.
-type duplicateFlag struct {
-	*pflag.Flag
-	// sharesValue is true when the command flag already uses this flag's Value,
-	// so only Changed needs to be synced.
-	sharesValue bool
+	duplicateFlags map[string][]*pflag.Flag
 }
 
 // mergeFlagSetInto merges flags from src into dest using AddFlagSet. If a flag name already exists,
-// the flag is not added again; its Value is stored in duplicateFlags for later sync and the existing
+// the flag is not added again; it is stored in duplicateFlags for later sync and the existing
 // Usage is extended. Returns an error if the same flag name is used with a different value type.
+// A fallback flag of an external plugin is dropped when another plugin declared the flag
+// in dest. A flag declared after a fallback flag gets no such precedence, so callers merge
+// the fallback flag sets last.
 func mergeFlagSetInto(
 	dest *pflag.FlagSet,
 	src *pflag.FlagSet,
-	duplicateFlags map[string][]duplicateFlag,
+	duplicateFlags map[string][]*pflag.Flag,
 	pluginKey string,
 	firstPluginByFlag map[string]string,
 	showPluginPrefix bool,
@@ -238,26 +237,13 @@ func mergeFlagSetInto(
 			}
 			return
 		}
+		// An external plugin without a flags command binds the flags it is given with a
+		// guessed type, only so that they can be parsed. A flag another plugin declares
+		// under the same name wins: the command keeps its type, default, usage and shorthand.
+		if isFallbackFlag(flag) && !isFallbackFlag(existing) {
+			return
+		}
 		if existing.Value.Type() != flag.Value.Type() {
-			// An external plugin without a flags command binds the flags it is
-			// given with a guessed type; a declared flag of the same name wins.
-			if isFallbackFlag(flag) {
-				return
-			}
-			if isFallbackFlag(existing) {
-				// The plugin that declared the flag keeps a pointer to its own *pflag.Flag
-				// (go/v4 reads Changed on it), while the command keeps this copy. Record it
-				// as a duplicate so syncDuplicateFlags carries Changed over after parse.
-				*existing = *flag
-				duplicateFlags[flag.Name] = append(duplicateFlags[flag.Name], duplicateFlag{Flag: flag, sharesValue: true})
-				firstPluginByFlag[flag.Name] = pluginKey
-				if showPluginPrefix {
-					existing.Usage = "For plugin (" + pluginKey + "): " + strings.TrimSpace(flag.Usage)
-				} else {
-					existing.Usage = strings.TrimSpace(flag.Usage)
-				}
-				return
-			}
 			firstKey := firstPluginByFlag[flag.Name]
 			err = fmt.Errorf(
 				"plugins %q and %q use the same flag name %q but expect different value types: one %s, other %s",
@@ -265,11 +251,7 @@ func mergeFlagSetInto(
 			)
 			return
 		}
-		if isFallbackFlag(existing) && !isFallbackFlag(flag) {
-			// The type is now declared, so a later flag with another type must conflict.
-			existing.Annotations = withoutFallbackAnnotation(existing.Annotations)
-		}
-		duplicateFlags[flag.Name] = append(duplicateFlags[flag.Name], duplicateFlag{Flag: flag})
+		duplicateFlags[flag.Name] = append(duplicateFlags[flag.Name], flag)
 
 		if !showPluginPrefix && len(duplicateFlags[flag.Name]) == 1 {
 			// This is the first time we realize the flag is duplicated. We must rewrite the
@@ -292,21 +274,20 @@ func isFallbackFlag(flag *pflag.Flag) bool {
 	return ok
 }
 
-// withoutFallbackAnnotation returns a copy of annotations without the fallback marker.
-func withoutFallbackAnnotation(annotations map[string][]string) map[string][]string {
-	result := make(map[string][]string, len(annotations))
-	for key, value := range annotations {
-		if key != flagmetadata.ExternalPluginFallback {
-			result[key] = value
-		}
-	}
-	return result
+// hasFallbackFlags reports whether the set holds a flag that an external plugin
+// bound without knowing its type.
+func hasFallbackFlags(flags *pflag.FlagSet) bool {
+	found := false
+	flags.VisitAll(func(flag *pflag.Flag) {
+		found = found || isFallbackFlag(flag)
+	})
+	return found
 }
 
 // syncDuplicateFlags copies the parsed value and the Changed state of each flag to all
 // duplicate flags from merge, so every plugin sees what the user passed.
 // Call after the command has parsed flags (e.g. at the start of PreRunE).
-func syncDuplicateFlags(flags *pflag.FlagSet, duplicateFlags map[string][]duplicateFlag) {
+func syncDuplicateFlags(flags *pflag.FlagSet, duplicateFlags map[string][]*pflag.Flag) {
 	for name, duplicates := range duplicateFlags {
 		parsed := flags.Lookup(name)
 		if parsed == nil {
@@ -314,9 +295,7 @@ func syncDuplicateFlags(flags *pflag.FlagSet, duplicateFlags map[string][]duplic
 		}
 		srcVal := parsed.Value.String()
 		for _, duplicate := range duplicates {
-			if !duplicate.sharesValue {
-				_ = duplicate.Value.Set(srcVal)
-			}
+			_ = duplicate.Value.Set(srcVal)
 			duplicate.Changed = parsed.Changed
 		}
 	}
@@ -364,30 +343,42 @@ func initializationHooks(
 
 	// Bind flags hook: each plugin binds to a temporary FlagSet, then we merge into the command so
 	// duplicate names do not panic; values are synced after parse and help text is aggregated.
-	duplicateFlags := make(map[string][]duplicateFlag)
+	duplicateFlags := make(map[string][]*pflag.Flag)
 	firstPluginByFlag := make(map[string]string)
 
 	type pluginFlagSet struct {
 		key   string
 		flags *pflag.FlagSet
 	}
-	var flagSets []pluginFlagSet
+	// The fallback flag sets of external plugins are merged last, so a flag another plugin
+	// declares is added to the command as it is, shorthand included: pflag cannot change a
+	// flag once it is in the set.
+	var declaredFlagSets, fallbackFlagSets []pluginFlagSet
 
 	for _, tuple := range subcommands {
 		if subcommand, hasFlags := tuple.subcommand.(plugin.HasFlags); hasFlags {
 			tmpSet := pflag.NewFlagSet(cmd.Name(), pflag.ExitOnError)
 			subcommand.BindFlags(tmpSet)
-			if tmpSet.HasFlags() {
-				flagSets = append(flagSets, pluginFlagSet{key: tuple.key, flags: tmpSet})
+			flagSet := pluginFlagSet{key: tuple.key, flags: tmpSet}
+			if hasFallbackFlags(tmpSet) {
+				fallbackFlagSets = append(fallbackFlagSets, flagSet)
+			} else if tmpSet.HasFlags() {
+				declaredFlagSets = append(declaredFlagSets, flagSet)
 			}
 		}
 	}
 
-	for _, pfs := range flagSets {
+	// After a type conflict, the other flag sets are still merged, so the command can parse every
+	// flag on the command line and report the conflict rather than an unknown flag.
+	var mergeErr error
+	for _, pfs := range slices.Concat(declaredFlagSets, fallbackFlagSets) {
 		err := mergeFlagSetInto(cmd.Flags(), pfs.flags, duplicateFlags, pfs.key, firstPluginByFlag, showPluginPrefix)
-		if err != nil {
-			return nil, err
+		if err != nil && mergeErr == nil {
+			mergeErr = err
 		}
+	}
+	if mergeErr != nil {
+		return nil, mergeErr
 	}
 
 	return &initHooksResult{options: options, duplicateFlags: duplicateFlags}, nil
@@ -410,7 +401,7 @@ type executionHooksFactory struct {
 	// cliVersion is the version of the CLI.
 	cliVersion string
 	// duplicateFlags maps flag names to the flags to sync from the parsed flag in PreRunE.
-	duplicateFlags map[string][]duplicateFlag
+	duplicateFlags map[string][]*pflag.Flag
 }
 
 func (factory *executionHooksFactory) forEach(cb func(subcommand plugin.Subcommand) error, errorMessage string) error {
@@ -501,13 +492,13 @@ func equalStringSlices(a, b []string) bool {
 	return true
 }
 
-// preRunEFunc returns a cobra RunE function that loads the configuration, creates the resource,
-// and executes inject config, inject resource, and pre-scaffold hooks.
+// preRunEFunc returns a cobra RunE function that loads the configuration, refuses positional
+// arguments, creates the resource, and executes inject config, inject resource, and pre-scaffold hooks.
 func (factory *executionHooksFactory) preRunEFunc(
 	options *resourceOptions,
 	createConfig bool,
 ) func(*cobra.Command, []string) error {
-	return func(cmd *cobra.Command, _ []string) error {
+	return func(cmd *cobra.Command, args []string) error {
 		if len(factory.duplicateFlags) > 0 {
 			syncDuplicateFlags(cmd.Flags(), factory.duplicateFlags)
 		}
@@ -535,6 +526,13 @@ func (factory *executionHooksFactory) preRunEFunc(
 			if _, err := factory.store.Config().MarshalYAML(); err != nil {
 				return fmt.Errorf("%s: the configuration file cannot be saved: %w", factory.errorMessage, err)
 			}
+		}
+
+		// The command takes flags only. A positional argument is refused here and not through the
+		// Args of the command, which cobra checks first, so a missing project is still reported first.
+		if err := cobra.NoArgs(cmd, args); err != nil {
+			return fmt.Errorf("%s: %w: the command takes no positional arguments, "+
+				"pass the value of a boolean flag as --name=value", factory.errorMessage, err)
 		}
 		cfg := factory.store.Config()
 

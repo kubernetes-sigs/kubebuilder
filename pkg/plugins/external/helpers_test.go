@@ -65,6 +65,16 @@ var _ = Describe("helpers", func() {
 			args := []string{argFlag}
 			Expect(isBooleanFlag(0, args)).To(BeTrue())
 		})
+
+		It("should return true when next arg is the help shorthand", func() {
+			args := []string{argFlag, "-h"}
+			Expect(isBooleanFlag(0, args)).To(BeTrue())
+		})
+
+		It("should return false when next arg is a value starting with a hyphen", func() {
+			Expect(isBooleanFlag(0, []string{"--offset", "-1"})).To(BeFalse())
+			Expect(isBooleanFlag(0, []string{"--pattern", "-foo"})).To(BeFalse())
+		})
 	})
 
 	Context("bindAllFlags", func() {
@@ -91,6 +101,31 @@ var _ = Describe("helpers", func() {
 			Expect(fs.Lookup("resource").Annotations).To(HaveKey(flagmetadata.ExternalPluginFallback))
 		})
 
+		It("stops at a bare double hyphen", func() {
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			args := []string{"--verbose", "--", "--positional"}
+
+			bindAllFlags(fs, args, nil)
+
+			Expect(fs.Lookup("verbose").Value.Type()).To(Equal("bool"))
+			Expect(fs.Lookup("")).To(BeNil())
+			Expect(fs.Lookup("positional")).To(BeNil())
+			Expect(fs.Parse(args)).To(Succeed())
+			Expect(fs.Args()).To(Equal([]string{"--positional"}))
+		})
+
+		It("binds a flag before the help shorthand as a boolean, so that help is not read as its value", func() {
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			help := fs.BoolP(flagNameHelp, "h", false, "")
+			args := []string{"--verbose", "-h"}
+
+			bindAllFlags(fs, args, []argFilterFunc{gvkArgFilter, helpArgFilter})
+
+			Expect(fs.Lookup("verbose").Value.Type()).To(Equal("bool"))
+			Expect(fs.Parse(args)).To(Succeed())
+			Expect(*help).To(BeTrue())
+		})
+
 		DescribeTable("binds the flags so that the args can be parsed",
 			func(args []string) {
 				fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
@@ -111,6 +146,22 @@ var _ = Describe("helpers", func() {
 				[]string{"--group=batch", "--force"}),
 			Entry("with a flag passed more than once",
 				[]string{"--spoke", "v1", "--spoke", "v2", argGroup, valGroup}),
+			Entry("with a flag passed more than once as --name=value",
+				[]string{"--spoke=v1", "--spoke=v2", argGroup, valGroup}),
+			Entry("with a flag passed as --name=value and as --name value",
+				[]string{"--tag=v1", "--tag", "v2", argGroup, valGroup}),
+			Entry("with a boolean flag passed more than once",
+				[]string{"--debug", "--debug", argGroup, valGroup}),
+			Entry("with an empty value",
+				[]string{"--image=", argGroup, valGroup}),
+			Entry("with a value that holds an equals sign",
+				[]string{"--label=tier=web", argGroup, valGroup}),
+			Entry("with a negative number as the value",
+				[]string{"--offset", "-1", argGroup, valGroup}),
+			Entry("with a value that starts with a hyphen",
+				[]string{"--pattern", "-foo", argGroup, valGroup}),
+			Entry("with a value named as a filtered flag",
+				[]string{"--image", "kind", argGroup, valGroup}),
 		)
 	})
 
