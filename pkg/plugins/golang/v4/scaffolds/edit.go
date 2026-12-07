@@ -17,14 +17,18 @@ limitations under the License.
 package scaffolds
 
 import (
+	"errors"
 	"fmt"
 	log "log/slog"
 	"os"
+	"regexp"
+	"strings"
 
 	"github.com/spf13/afero"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugin/util"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins"
 	kustomizecommonv2 "sigs.k8s.io/kubebuilder/v4/pkg/plugins/common/kustomize/v2/scaffolds"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/v4/scaffolds/internal/templates/hack"
@@ -199,6 +203,7 @@ func (s *editScaffolder) updateBoilerplate() error {
 			}
 		}
 		log.Info("Removed license header file (--license none)", "path", boilerplatePath)
+		s.updateMakefileHeaderFile("")
 		return nil
 	}
 
@@ -238,5 +243,103 @@ func (s *editScaffolder) updateBoilerplate() error {
 	}
 
 	log.Info("License header updated successfully", "path", hack.DefaultBoilerplatePath)
+	s.updateMakefileHeaderFile(hack.DefaultBoilerplatePath)
 	return nil
+}
+
+// updateMakefileHeaderFile makes the controller-gen commands in the Makefile use
+// the boilerplate file only when it exists. An empty boilerplatePath removes headerFile.
+// On failure, logs a warning and does not stop scaffolding.
+func (s *editScaffolder) updateMakefileHeaderFile(boilerplatePath string) {
+	const makefilePath = "Makefile"
+	updated, err := setMakefileHeaderFile(makefilePath, boilerplatePath)
+	if err != nil {
+		log.Warn("unable to update the controller-gen headerFile in the Makefile. "+
+			"The 'object' and 'applyconfiguration' generators should set headerFile only when "+
+			hack.DefaultBoilerplatePath+" exists", "error", err)
+		return
+	}
+	if updated {
+		log.Info("Updated the controller-gen headerFile in the Makefile", "path", makefilePath)
+	}
+}
+
+// makefileControllerGenPrefix matches a recipe line up to a generator argument of its
+// controller-gen command: the commands before it, the make prefixes (@, -, +), the
+// environment assignments, the controller-gen binary and the arguments before the generator.
+// Arguments never cross a shell separator or a comment, so other commands on the line are not
+// matched. Lines ending with a backslash continue the command.
+const makefileControllerGenPrefix = `(?m)(^\t[ \t]*(?:[^#\n]*?(?:&&|\|\|?|;)[ \t]*)?[@+-]*(?:[^\s=#]+=\S*[ \t]+)*` +
+	`["']?(?:\$\(CONTROLLER_GEN\)|\$\{CONTROLLER_GEN\}|\S*controller-gen)["']?` +
+	`(?:` + makefileArgSeparator + `[^\s&|;#]+)*?` + makefileArgSeparator + `)`
+
+// makefileArgSeparator matches the blanks between two arguments, including a line continuation.
+const makefileArgSeparator = `(?:[ \t]|\\\r?\n)+`
+
+// makefileArgEnd matches what ends a generator argument: a blank, the end of the line or a
+// shell separator (;, &&, || or |) written right after it, which the replacement keeps.
+const makefileArgEnd = `([ \t;&|]|$)`
+
+// makefileHeaderFileGenerators are the controller-gen generators that read the boilerplate file.
+var makefileHeaderFileGenerators = []string{"object", makefileApplyConfigurationMarker}
+
+// generatorWithHeaderFile returns the generator argument with headerFile set to
+// boilerplatePath, as in the scaffolded Makefile.
+func generatorWithHeaderFile(generator, boilerplatePath string) string {
+	arg := fmt.Sprintf("%s:headerFile=%q", generator, boilerplatePath)
+	if generator == "object" {
+		arg += ",year=$(YEAR)"
+	}
+	return arg
+}
+
+// makefileHeaderFileRewrite returns the regular expression and its replacement that set the
+// headerFile of a controller-gen generator to boilerplatePath. A bare generator gets the
+// headerFile. With an empty boilerplatePath, a generator that reads the default boilerplate
+// file loses its headerFile and the year, which is only used with the header.
+func makefileHeaderFileRewrite(generator, boilerplatePath string) (pattern, replacement string) {
+	if boilerplatePath == "" {
+		return makefileControllerGenPrefix + regexp.QuoteMeta(generator) + `:headerFile=["']?` +
+				regexp.QuoteMeta(hack.DefaultBoilerplatePath) + `["']?(?:,year=[^\s,;&|]+)?` + makefileArgEnd,
+			"${1}" + generator + "${2}"
+	}
+	// $ is escaped because the replacement expands ${1} and ${2}.
+	withHeaderFile := strings.ReplaceAll(generatorWithHeaderFile(generator, boilerplatePath), "$", "$$")
+	return makefileControllerGenPrefix + regexp.QuoteMeta(generator) + makefileArgEnd,
+		"${1}" + withHeaderFile + "${2}"
+}
+
+// setMakefileHeaderFile sets the headerFile of the object and applyconfiguration generators
+// of the controller-gen commands in the Makefile to boilerplatePath, as in the scaffolded
+// Makefile. An empty boilerplatePath removes the headerFile that points to the default
+// boilerplate file, while a custom headerFile is kept. A missing Makefile is not an error.
+// Returns true when the Makefile was changed.
+func setMakefileHeaderFile(makefilePath, boilerplatePath string) (bool, error) {
+	updated := false
+	for _, generator := range makefileHeaderFileGenerators {
+		pattern, replacement := makefileHeaderFileRewrite(generator, boilerplatePath)
+		content, err := os.ReadFile(makefilePath)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("failed to read %q: %w", makefilePath, err)
+		}
+		// Each match starts at the beginning of a recipe line and its prefix can span the
+		// commands before the generator, so one pass changes a single controller-gen command
+		// per line. Replace again until nothing matches to change every command on the line.
+		// Every pass changes one generator argument that the pattern no longer matches, so the
+		// loop ends. ReplaceRegexInFile fails when nothing matches, so the check comes first.
+		re := regexp.MustCompile(pattern)
+		for re.Match(content) {
+			if err = util.ReplaceRegexInFile(makefilePath, pattern, replacement); err != nil {
+				return updated, fmt.Errorf("failed to set the %s headerFile in %q: %w", generator, makefilePath, err)
+			}
+			updated = true
+			if content, err = os.ReadFile(makefilePath); err != nil {
+				return updated, fmt.Errorf("failed to read %q: %w", makefilePath, err)
+			}
+		}
+	}
+	return updated, nil
 }
