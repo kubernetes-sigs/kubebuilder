@@ -19,6 +19,7 @@ package templates
 import (
 	"fmt"
 	"strings"
+	"text/template"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -30,6 +31,25 @@ import (
 const testProjectName = "test-project"
 
 var _ = Describe("HelmValues", func() {
+	// The scaffolding engine reads the body of the file as a Go template.
+	It("should write {{ text of a value from config/ to values.yaml as it is", func() {
+		values := &HelmValues{Extraction: &extractor.Extraction{Values: extractor.ValuesConfig{
+			Manager: extractor.ManagerConfig{Env: []any{
+				map[string]any{"name": "MESSAGE", "value": "Promoting {{ .Spec.Branch }}"},
+			}},
+		}}}
+		values.ProjectName = testProjectName
+		Expect(values.SetTemplateDefaults()).To(Succeed())
+
+		body, err := template.New("values").Parse(values.TemplateBody)
+		Expect(err).NotTo(HaveOccurred())
+		var written strings.Builder
+		Expect(body.Execute(&written, nil)).To(Succeed())
+
+		Expect(written.String()).To(Equal(values.generateValues()))
+		Expect(written.String()).To(ContainSubstring("value: Promoting {{ .Spec.Branch }}"))
+	})
+
 	Describe("NetworkPolicy section", func() {
 		It("should default networkPolicy.enabled to false when no NetworkPolicy resources exist", func() {
 			values := &HelmValues{
