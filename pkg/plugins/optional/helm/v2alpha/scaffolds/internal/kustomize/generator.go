@@ -90,6 +90,12 @@ func (g *TemplatesGenerator) Generate(
 				templatedYAML := g.templateResource(resource, t)
 				filename := g.generateFileName(resource, i, groupName, detectedPrefix, managerNamespace)
 				path := fmt.Sprintf("%s/%s", groupName, filename)
+				// Two resources of other kinds may have the same name, such as a StatefulSet and its
+				// Service. The second one gets its kind in the file name, so neither is lost.
+				if existing, taken := templates[path]; taken && existing != templatedYAML {
+					path = fmt.Sprintf("%s/%s-%s.yaml", groupName,
+						strings.TrimSuffix(filename, ".yaml"), strings.ToLower(resource.GetKind()))
+				}
 				templates[path] = templatedYAML
 			}
 		} else {
