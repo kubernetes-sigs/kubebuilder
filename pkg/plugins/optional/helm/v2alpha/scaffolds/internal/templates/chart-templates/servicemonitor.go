@@ -19,6 +19,8 @@ package charttemplates
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strconv"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
@@ -33,7 +35,9 @@ type ServiceMonitor struct {
 
 	// ServiceName is the full name of the metrics service, derived from Kustomize
 	ServiceName string
-
+	// Selector holds the rendered matchLabels lines of the metrics Service. When empty, the
+	// scaffolded labels are used.
+	Selector []string
 	// OutputDir specifies the output directory for the chart
 	OutputDir string
 	// Force if true allows overwriting the scaffolded file
@@ -51,7 +55,9 @@ func (f *ServiceMonitor) SetTemplateDefaults() error {
 	}
 
 	chartName := f.ProjectName
-	f.TemplateBody = fmt.Sprintf(serviceMonitorTemplate, chartName, chartName, chartName, chartName)
+	matchLabels := matchLabelsLines(f.Selector, defaultManagerSelector(chartName))
+	f.TemplateBody = fmt.Sprintf(serviceMonitorTemplate, chartName, matchLabels,
+		serviceMonitorMetadataLines(chartName))
 
 	// User-owned file: preserve local edits on regeneration unless --force is set.
 	if f.Force {
@@ -63,28 +69,24 @@ func (f *ServiceMonitor) SetTemplateDefaults() error {
 	return nil
 }
 
+// serviceMonitorMetadataLines returns the labels and annotations of the ServiceMonitor, which
+// .Values.prometheus.labels and .Values.prometheus.annotations replace and extend.
+func serviceMonitorMetadataLines(chartName string) string {
+	manifestLabels := common.Manifest{Name: "manifestLabels", Entries: []common.ManifestEntry{
+		{Key: common.LabelControlPlane, Value: strconv.Quote(common.ControlPlaneManager)},
+	}}
+	return rawLines("", slices.Concat(
+		common.AnnotationsBlock(chartName, 2, common.Manifest{}, common.ValuesPrometheusAnnotations),
+		common.LabelsBlock(chartName, 2, manifestLabels, common.ValuesPrometheusLabels, nil)))
+}
+
 const serviceMonitorTemplate = `{{` + "`" +
 	`{{- if and .Values.prometheus.enabled .Values.metrics.enabled }}` + "`" + `}}
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  labels:
-    app.kubernetes.io/managed-by: {{ "{{ .Release.Service }}" }}
-    app.kubernetes.io/name: {{ "{{ include \"%s.name\" . }}" }}
-    helm.sh/chart: {{ "{{ .Chart.Name }}-{{ .Chart.Version | replace \"+\" \"_\" }}" }}
-    app.kubernetes.io/instance: {{ "{{ .Release.Name }}" }}
-    control-plane: controller-manager
-    {{ "{{- with .Values.prometheus.labels }}" }}
-` + `    {{ "{{- with omit . \"app.kubernetes.io/managed-by\" \"app.kubernetes.io/name\" \"helm.sh/chart\" \"app.kubernetes.io/instance\" \"control-plane\" }}" }}` + "\n" + //nolint:lll
-	`    {{ "{{- toYaml . | nindent 4 }}" }}
-    {{ "{{- end }}" }}
-    {{ "{{- end }}" }}
-  {{ "{{- with .Values.prometheus.annotations }}" }}
-  annotations:
-    {{ "{{- toYaml . | nindent 4 }}" }}
-  {{ "{{- end }}" }}
-  name: ` +
-	`{{ "{{ include \"%s.resourceName\" " }}` +
+%[3]s  name: ` +
+	`{{ "{{ include \"%[1]s.resourceName\" " }}` +
 	`{{ "(dict \"suffix\" \"controller-manager-metrics-monitor\" \"context\" $) }}" }}
   namespace: {{ "{{ .Release.Namespace }}" }}
 spec:
@@ -98,7 +100,7 @@ spec:
     {{ "{{- if .Values.metrics.secure }}" }}
     tlsConfig:
       serverName: ` +
-	`{{ "{{ include \"%s.resourceName\" " }}` +
+	`{{ "{{ include \"%[1]s.resourceName\" " }}` +
 	`{{ "(dict \"suffix\" \"controller-manager-metrics-service\" \"context\" $) }}" }}.` +
 	`{{ "{{ .Release.Namespace }}" }}.svc
       {{ "{{- if .Values.certManager.enabled }}" }}
@@ -119,7 +121,5 @@ spec:
     {{ "{{- end }}" }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ "{{ include \"%s.name\" . }}" }}
-      control-plane: controller-manager
-{{` + "`" + `{{- end }}` + "`" + `}}
+%[2]s{{` + "`" + `{{- end }}` + "`" + `}}
 `

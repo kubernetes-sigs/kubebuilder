@@ -18,10 +18,12 @@ package kustomize
 
 import (
 	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/extractor"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/kustomize/templater"
 )
@@ -46,6 +48,21 @@ func NewChartConverter(
 ) *ChartConverter {
 	categorizer := NewResourceCategorizer(resources)
 	t := templater.NewTemplater(detectedPrefix, chartName, managerNamespace, roleNamespaces)
+	if resources != nil {
+		t.SetPodSelectors(slices.Concat(
+			resources.Services, resources.ExtraDeployments, resources.NetworkPolicies, resources.Other))
+		t.SetManagerDeployment(resources.Deployment)
+		t.SetExtraServiceAccounts(resources.ExtraServiceAccounts)
+		// The parser decides which ServiceAccount the manager runs as. With none, as when the manager
+		// runs as a ServiceAccount that config/ does not have, no ServiceAccount is the chart's own.
+		managerAccount := ""
+		if resources.ServiceAccount != nil {
+			managerAccount = resources.ServiceAccount.GetName()
+		}
+		if resources.ServiceAccount != nil || len(resources.ExtraServiceAccounts) > 0 {
+			t.SetManagerServiceAccount(managerAccount)
+		}
+	}
 	chartGenerator := NewChartGenerator(t, detectedPrefix)
 
 	return &ChartConverter{
@@ -57,6 +74,56 @@ func NewChartConverter(
 		templater:      t,
 		generator:      chartGenerator,
 	}
+}
+
+// ManagerPodSelector returns the rendered matchLabels and matchExpressions lines of the manager
+// Deployment selector, so the resources the chart adds select the same pods. It adds the name and
+// control-plane labels of the pods, so the selector does not match the pods of another project in the
+// namespace, nor other pods of the project, such as those of a second Deployment.
+func (c *ChartConverter) ManagerPodSelector() (matchLabels, matchExpressions []string) {
+	if c.resources == nil || c.resources.Deployment == nil {
+		return nil, nil
+	}
+	deployment := c.resources.Deployment.Object
+	labels, _, _ := unstructured.NestedStringMap(deployment, "spec", "selector", "matchLabels")
+	expressions, _, _ := unstructured.NestedSlice(deployment, "spec", "selector", "matchExpressions")
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	podLabels, _, _ := unstructured.NestedStringMap(deployment, "spec", "template", "metadata", "labels")
+	for _, key := range []string{common.LabelAppName, common.LabelControlPlane} {
+		if value, ok := podLabels[key]; ok {
+			labels[key] = value
+		}
+	}
+	return c.templater.RenderLabels(labels, c.resources.Deployment),
+		c.templater.RenderMatchExpressions(expressions, c.resources.Deployment)
+}
+
+// MetricsService returns the name of the metrics Service and the selector lines that find it. It
+// returns defaultName and false when config/ has no metrics Service.
+func (c *ChartConverter) MetricsService(defaultName string) (string, []string, bool) {
+	if c.resources == nil {
+		return defaultName, nil, false
+	}
+	service := findMetricsService(c.resources.Services)
+	if service == nil {
+		return defaultName, nil, false
+	}
+	return service.GetName(), c.metricsServiceSelector(service), true
+}
+
+// metricsServiceSelector returns the rendered labels that select the metrics Service, or nil when
+// it has no labels. It uses only the name and control-plane labels when the Service has both, so
+// later label changes do not break the ServiceMonitor, which is kept without --force.
+func (c *ChartConverter) metricsServiceSelector(service *unstructured.Unstructured) []string {
+	labels := service.GetLabels()
+	name, hasName := labels[common.LabelAppName]
+	controlPlane, hasControlPlane := labels[common.LabelControlPlane]
+	if hasName && hasControlPlane {
+		labels = map[string]string{common.LabelAppName: name, common.LabelControlPlane: controlPlane}
+	}
+	return c.templater.RenderLabels(labels, service)
 }
 
 // GetChartBuilders converts resources to machinery.Builders for chart template files.
@@ -175,4 +242,14 @@ func convertValuesConfigToMap(vc extractor.ValuesConfig) map[string]any {
 	}
 
 	return config
+}
+
+// findMetricsService returns the first Service whose name ends in -metrics-service, or nil.
+func findMetricsService(services []*unstructured.Unstructured) *unstructured.Unstructured {
+	for _, service := range services {
+		if strings.HasSuffix(service.GetName(), "-metrics-service") {
+			return service
+		}
+	}
+	return nil
 }

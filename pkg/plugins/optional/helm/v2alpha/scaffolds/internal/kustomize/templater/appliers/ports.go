@@ -192,14 +192,15 @@ const healthProbeEnabledCondition = `{{- if ne (toString .Values.manager.healthP
 // --health-probe-bind-address, the manager listens on the default in its cmd/main.go, and
 // the manifest's "health" port (or its probes) says which port that is.
 func templateHealthProbePort(yamlContent string, resource *unstructured.Unstructured) string {
-	start, end := FindManagerContainerRange(yamlContent)
+	containerName := ManagerContainerNameOf(resource)
+	start, end := FindManagerContainerRange(yamlContent, containerName)
 	if start < 0 {
 		return yamlContent
 	}
 	lines := strings.Split(yamlContent, "\n")
 	manager := strings.Join(lines[start:end+1], "\n")
 
-	healthProbe := readManagerHealthProbe(resource, GetDefaultContainerName(yamlContent))
+	healthProbe := readManagerHealthProbe(resource, containerName)
 	portTemplate := healthProbePortTemplate(healthProbe.defaultPort())
 
 	// containerPort for the port named "health". kustomize sorts the keys of a port, so a
@@ -268,8 +269,8 @@ func (h managerHealthProbe) serverPort() int {
 	}
 }
 
-// readManagerHealthProbe reads the manager container named containerName from resource, or
-// its first container when none has that name.
+// readManagerHealthProbe reads the manager container named containerName from resource, or else
+// the one named manager, or else its first container.
 func readManagerHealthProbe(resource *unstructured.Unstructured, containerName string) managerHealthProbe {
 	var health managerHealthProbe
 	if resource == nil {
@@ -284,10 +285,13 @@ func readManagerHealthProbe(resource *unstructured.Unstructured, containerName s
 		return health
 	}
 	container, _ := containers[0].(map[string]any)
-	for _, c := range containers {
-		if named, isMap := c.(map[string]any); isMap && named["name"] == containerName {
-			container = named
-			break
+	matched := false
+	// The named container, or else the one named manager, or else the first one.
+	for _, candidate := range []string{containerName, common.DefaultManagerContainerName} {
+		for _, c := range containers {
+			if named, isMap := c.(map[string]any); isMap && named["name"] == candidate && !matched {
+				container, matched = named, true
+			}
 		}
 	}
 	if container == nil {

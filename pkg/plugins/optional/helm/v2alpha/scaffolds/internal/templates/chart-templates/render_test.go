@@ -38,8 +38,8 @@ const (
 	valuesKeyName    = "name"
 )
 
-// renderChart scaffolds _helpers.tpl and builders for test-project, renders the chart with values,
-// and returns the rendered files by path, such as "templates/helper.yaml".
+// renderChart scaffolds _helpers.tpl, _labels.tpl and builders for test-project, renders the
+// chart with values, and returns the rendered files by path, such as "templates/helper.yaml".
 func renderChart(values map[string]any, builders ...machinery.Builder) map[string]string {
 	rendered, err := tryRenderChart(values, builders...)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
@@ -52,7 +52,10 @@ func tryRenderChart(values map[string]any, builders ...machinery.Builder) (map[s
 	ExpectWithOffset(1, cfg.SetProjectName(testChartName)).To(Succeed())
 	fs := afero.NewMemMapFs()
 	scaffold := machinery.NewScaffold(machinery.Filesystem{FS: fs}, machinery.WithConfig(cfg))
-	all := append([]machinery.Builder{&HelmHelpers{OutputDir: helmChartOutputDir}}, builders...)
+	all := append([]machinery.Builder{
+		&HelmHelpers{OutputDir: helmChartOutputDir},
+		&HelmLabels{OutputDir: helmChartOutputDir},
+	}, builders...)
 	ExpectWithOffset(1, scaffold.Execute(all...)).To(Succeed())
 
 	chartDir := filepath.Join(helmChartOutputDir, "chart")

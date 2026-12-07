@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
 // This file contains RBAC and ServiceAccount name/enable transformations:
@@ -115,33 +117,42 @@ func templateServiceAccountSubject(lines []string, detectedPrefix, chartName str
 		(namespace != "" && namespace != `""` && namespace != "null" && namespace != "{{ .Release.Namespace }}") {
 		return
 	}
-	if name == controllerManagerName || name == detectedPrefix+"-"+controllerManagerName ||
-		name == ResourceNameTemplate(chartName, controllerManagerName) {
+	if slices.Contains(managerAccountNames(detectedPrefix, chartName), name) {
 		colon := strings.IndexByte(lines[nameLine], ':')
 		lines[nameLine] = lines[nameLine][:colon+1] + ` {{ include "` + chartName + `.serviceAccountName" . }}`
 	}
 }
 
-// TemplateServiceAccountNameInDeployment templates spec.template.spec.serviceAccountName in a Deployment.
-// A label or selector with the same key is left unchanged.
-func TemplateServiceAccountNameInDeployment(detectedPrefix, chartName, yamlContent string) string {
-	managerNames := []string{
-		ResourceNameTemplate(chartName, controllerManagerName),
-		detectedPrefix + "-" + controllerManagerName,
-		controllerManagerName,
+// managerAccountNames returns the names that the ServiceAccount Kubebuilder scaffolds for the manager
+// can have in the content: with and without the resource prefix, and as the chart renders it. The
+// chart renders that ServiceAccount with the serviceAccountName helper. A ServiceAccount with another
+// name is rendered as any other resource is.
+func managerAccountNames(detectedPrefix, chartName string) []string {
+	return []string{
+		ResourceNameTemplate(chartName, common.ControlPlaneManager),
+		detectedPrefix + "-" + common.ControlPlaneManager,
+		common.ControlPlaneManager,
 	}
+}
 
+// TemplateServiceAccountNameInDeployment templates spec.template.spec.serviceAccountName in a
+// Deployment, and serviceAccount, the deprecated name of that field, when they name the
+// ServiceAccount of the manager. A label or selector with the same key is left unchanged.
+func TemplateServiceAccountNameInDeployment(detectedPrefix, chartName, yamlContent string) string {
+	managerNames := managerAccountNames(detectedPrefix, chartName)
 	lines := strings.Split(yamlContent, "\n")
-	index := podSpecFieldIndex(lines, "serviceAccountName")
-	if index < 0 {
-		return yamlContent
+	for _, field := range []string{"serviceAccountName", "serviceAccount"} {
+		index := podSpecFieldIndex(lines, field)
+		if index < 0 {
+			continue
+		}
+		_, value, _ := strings.Cut(strings.TrimSpace(lines[index]), ":")
+		if !slices.Contains(managerNames, strings.TrimSpace(value)) {
+			continue
+		}
+		indent, _ := LeadingWhitespace(lines[index])
+		lines[index] = indent + field + `: {{ include "` + chartName + `.serviceAccountName" . }}`
 	}
-	_, value, _ := strings.Cut(strings.TrimSpace(lines[index]), ":")
-	if !slices.Contains(managerNames, strings.TrimSpace(value)) {
-		return yamlContent
-	}
-	indent, _ := LeadingWhitespace(lines[index])
-	lines[index] = indent + `serviceAccountName: {{ include "` + chartName + `.serviceAccountName" . }}`
 	return strings.Join(lines, "\n")
 }
 
@@ -176,28 +187,25 @@ func podSpecFieldIndex(lines []string, field string) int {
 	return -1
 }
 
-// TemplateServiceAccount applies all ServiceAccount-specific transformations.
+// TemplateServiceAccount applies all transformations of the ServiceAccount of the manager.
 func TemplateServiceAccount(detectedPrefix, chartName, yamlContent string) string {
-	yamlContent = AddServiceAccountLabelsAndAnnotations(yamlContent)
 	yamlContent = TemplateServiceAccountName(detectedPrefix, chartName, yamlContent)
 	yamlContent = WrapServiceAccountWithEnabledConditional(yamlContent)
 	return yamlContent
 }
 
-// TemplateServiceAccountName replaces SA name with serviceAccountName helper.
+// TemplateServiceAccountName replaces the metadata name of the ServiceAccount that Kubebuilder
+// scaffolds for the manager with the serviceAccountName helper.
 func TemplateServiceAccountName(detectedPrefix, chartName, yamlContent string) string {
-	replacement := `${1}name: {{ include "` + chartName + `.serviceAccountName" . }}`
-
-	// Handle name with prefix
-	namePattern := regexp.MustCompile(
-		`(?m)^(\s*)name:\s+` + regexp.QuoteMeta(detectedPrefix) + `-controller-manager\s*$`)
-	yamlContent = namePattern.ReplaceAllString(yamlContent, replacement)
-
-	// Handle name without prefix
-	namePatternSimple := regexp.MustCompile(`(?m)^(\s*)name:\s+controller-manager\s*$`)
-	yamlContent = namePatternSimple.ReplaceAllString(yamlContent, replacement)
-
-	return yamlContent
+	lines := strings.Split(yamlContent, "\n")
+	for i, line := range lines {
+		// The name is the direct child of the metadata key of the resource.
+		value, isName := strings.CutPrefix(line, "  name:")
+		if isName && slices.Contains(managerAccountNames(detectedPrefix, chartName), strings.TrimSpace(value)) {
+			lines[i] = `  name: {{ include "` + chartName + `.serviceAccountName" . }}`
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // WrapServiceAccountWithEnabledConditional wraps SA in serviceAccount.enabled conditional.

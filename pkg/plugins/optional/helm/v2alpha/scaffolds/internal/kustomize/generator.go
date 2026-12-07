@@ -161,7 +161,8 @@ func (g *TemplatesGenerator) generateFileName(
 	// For namespace-scoped RBAC resources, include namespace suffix only if NOT in manager namespace.
 	// This distinguishes cross-namespace RBAC resources while keeping manager namespace resources clean.
 	if resourceName != "" {
-		if (kind == "Role" || kind == "RoleBinding") && namespace != "" && namespace != managerNamespace {
+		isNamespaced := kind == "Role" || kind == "RoleBinding" || kind == "ServiceAccount"
+		if isNamespaced && namespace != "" && namespace != managerNamespace {
 			return fmt.Sprintf("%s-%s.yaml", resourceName, namespace)
 		}
 		return fmt.Sprintf("%s.yaml", resourceName)

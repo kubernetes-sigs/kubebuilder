@@ -74,10 +74,12 @@ func (f *HelmValues) generateValues() string {
 
 	// Header comments
 	buf.WriteString(`## String to partially override chart.fullname template (will maintain the release name)
+## Note: the chart cuts the value to 63 characters, the limit of a label value. Keep it short.
 ##
 # nameOverride: ""
 
 ## String to fully override chart.fullname template
+## Note: the chart cuts the value to 63 characters, the limit of some names, such as a Service name.
 ##
 # fullnameOverride: ""
 
@@ -121,7 +123,7 @@ crd:
   keep: true
 
   ## Custom CRD annotations
-  ## Note: helm.sh/resource-policy is controlled by keep
+  ## Note: a value for helm.sh/resource-policy replaces the one that keep sets
   ##
   # annotations: {}
 

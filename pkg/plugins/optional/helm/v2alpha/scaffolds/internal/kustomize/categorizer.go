@@ -96,6 +96,7 @@ func (c *ResourceCategorizer) collectRBACResources() []*unstructured.Unstructure
 	if c.resources.ServiceAccount != nil {
 		rbacResources = append(rbacResources, c.resources.ServiceAccount)
 	}
+	rbacResources = append(rbacResources, c.resources.ExtraServiceAccounts...)
 
 	rbacResources = append(rbacResources, c.resources.Roles...)
 	rbacResources = append(rbacResources, c.resources.ClusterRoles...)

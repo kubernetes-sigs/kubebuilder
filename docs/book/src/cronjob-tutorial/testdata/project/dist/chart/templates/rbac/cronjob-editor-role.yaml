@@ -6,14 +6,11 @@ kind: Role
 kind: ClusterRole
 {{- end }}
 metadata:
+  labels:
+    {{- include "project.mergedLabels" (dict "context" $) | nindent 4 }}
 {{- if .Values.rbac.namespaced }}
   namespace: {{ .Release.Namespace }}
 {{- end }}
-  labels:
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "project.name" . }}
-    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
   name: {{ include "project.resourceName" (dict "suffix" "cronjob-editor-role" "context" $) }}
 rules:
 - apiGroups:

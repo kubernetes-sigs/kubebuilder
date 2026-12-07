@@ -23,11 +23,12 @@ import (
 
 // TemplateServiceMonitor applies all ServiceMonitor-specific transformations.
 func TemplateServiceMonitor(yamlContent string) string {
-	yamlContent = regexp.MustCompile(`(\s*)port:\s*https`).
-		ReplaceAllString(yamlContent, `${1}port: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}`)
-
-	yamlContent = regexp.MustCompile(`(\s*)scheme:\s*https`).
-		ReplaceAllString(yamlContent, `${1}scheme: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}`)
+	// Only the port and scheme fields of an endpoint: an annotation whose key ends with one of these
+	// words stays as config/ has it.
+	for _, field := range []string{"port", "scheme"} {
+		yamlContent = regexp.MustCompile(`(?m)^([ \t]*(?:- )?)`+field+`:[ \t]*https[ \t]*$`).
+			ReplaceAllString(yamlContent, `${1}`+field+`: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}`)
+	}
 
 	// Make bearer token and TLS config conditional on metrics.secure
 	yamlContent = MakeServiceMonitorBearerTokenConditional(yamlContent)

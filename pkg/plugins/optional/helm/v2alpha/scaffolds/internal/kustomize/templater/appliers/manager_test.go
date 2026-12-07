@@ -25,7 +25,7 @@ var _ = Describe("TemplateDeploymentFields", func() {
 	// The YAML writer sorts the keys, so image is the first key of a container with no args, command
 	// or env.
 	It("templates the image of a manager container whose first key is image", func() {
-		result := TemplateDeploymentFields("test-project", "test-project", `spec:
+		result := TemplateDeploymentFields("test-project", "test-project", "manager", `spec:
   template:
     spec:
       containers:
@@ -62,7 +62,7 @@ spec:
         image: controller:latest
 `
 
-		result := TemplateDeploymentFields("test-project", "test-project", deployment)
+		result := TemplateDeploymentFields("test-project", "test-project", "manager", deployment)
 
 		Expect(result).To(ContainSubstring(runbook))
 		Expect(result).To(ContainSubstring("  replicas: {{ .Values.manager.replicas }}\n"))

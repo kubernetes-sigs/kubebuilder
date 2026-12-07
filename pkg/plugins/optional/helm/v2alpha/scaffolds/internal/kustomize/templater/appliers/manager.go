@@ -19,68 +19,37 @@ package appliers
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
-type metadataPosition int
-
-const (
-	positionStart metadataPosition = iota
-	positionDeploymentMetadata
-	positionAfterDeploymentMetadata
-	positionPodMetadata
-)
-
-type blockType int
-
-const (
-	blockNone blockType = iota
-	blockDeploymentLabels
-	blockDeploymentAnnotations
-	blockPodLabels
-	blockPodAnnotations
-)
-
-type customFieldsState struct {
-	position                metadataPosition
-	deploymentMetadataDepth int
-
-	addedLabelsToDeployment      bool
-	addedPodLabels               bool
-	addedAnnotationsToDeployment bool
-	addedPodAnnotations          bool
-	hasDeploymentAnnotations     bool
-
-	currentBlock       blockType
-	currentBlockIndent int
-	// currentBlockStart is the index in the output of the first line after the current block's header.
-	currentBlockStart int
-}
-
 // TemplateDeploymentFields applies all Deployment-specific transformations. The text of multi-line
 // values is hidden from them, as a line such as "replicas: 3" in an annotation is not a field.
-func TemplateDeploymentFields(detectedPrefix, chartName, yamlContent string) string {
+// containerName is the name of the manager container, as ManagerContainerNameOf returns it.
+func TemplateDeploymentFields(detectedPrefix, chartName, containerName, yamlContent string) string {
 	return withBlockScalarsHidden(yamlContent, func(yamlContent string) string {
-		return templateDeploymentFields(detectedPrefix, chartName, yamlContent)
+		return templateDeploymentFields(detectedPrefix, chartName, containerName, yamlContent)
 	})
 }
 
-func templateDeploymentFields(detectedPrefix, chartName, yamlContent string) string {
+func templateDeploymentFields(detectedPrefix, chartName, containerName, yamlContent string) string {
 	yamlContent = templateReplicas(yamlContent)
-	yamlContent = templateImageReference(yamlContent)
+	yamlContent = templateImageReference(yamlContent, containerName)
 	yamlContent = TemplateServiceAccountNameInDeployment(detectedPrefix, chartName, yamlContent)
-	yamlContent = templateEnvironmentVariables(yamlContent)
+	yamlContent = templateEnvironmentVariables(yamlContent, containerName)
 	yamlContent = templateImagePullSecrets(yamlContent)
 	yamlContent = templatePodSecurityContext(yamlContent)
-	yamlContent = templateContainerSecurityContext(yamlContent)
-	yamlContent = templateResources(yamlContent)
+	yamlContent = templateContainerSecurityContext(yamlContent, containerName)
+	yamlContent = templateResources(yamlContent, containerName)
 	yamlContent = templateSecurityContexts(yamlContent)
 	yamlContent = templateVolumeMounts(yamlContent)
 	yamlContent = templateVolumes(yamlContent)
-	yamlContent = templateControllerManagerArgs(yamlContent)
+	yamlContent = templateControllerManagerArgs(yamlContent, containerName)
 	yamlContent = templateBasicWithStatement(
 		yamlContent,
 		"nodeSelector",
@@ -116,6 +85,12 @@ func templateDeploymentFields(detectedPrefix, chartName, yamlContent string) str
 	)
 	yamlContent = templateTerminationGracePeriodSeconds(yamlContent)
 
+	// These two values hold selectors of the manager pods, which values.yaml writes as template text,
+	// so the name label in them follows nameOverride as it does on the pods.
+	for _, key := range []string{"affinity", "topologySpreadConstraints"} {
+		yamlContent = strings.Replace(yamlContent, key+": {{ toYaml . |", key+": {{ tpl (toYaml .) $ |", 1)
+	}
+
 	return yamlContent
 }
 
@@ -127,66 +102,89 @@ func templateReplicas(yamlContent string) string {
 	return replicasPattern.ReplaceAllString(yamlContent, "${1}replicas: {{ .Values.manager.replicas }}")
 }
 
-func AddCustomLabelsAndAnnotations(yamlContent string) string {
-	hasDeploymentLabels := strings.Contains(yamlContent, "{{- if .Values.manager.labels }}") ||
-		strings.Contains(yamlContent, "{{- with .Values.manager.labels }}")
-	hasDeploymentAnnotations := strings.Contains(yamlContent, "{{- if .Values.manager.annotations }}") ||
-		strings.Contains(yamlContent, "{{- with .Values.manager.annotations }}")
-	hasPodBlock := strings.Contains(yamlContent, "{{- with .Values.manager.pod }}")
-	hasPodLabels := hasPodBlock && strings.Contains(yamlContent, "{{- with .labels }}")
-	hasPodAnnotations := hasPodBlock && (strings.Contains(yamlContent, "{{- with .annotations }}") ||
-		strings.Contains(yamlContent, "{{- if .Values.manager.pod.annotations }}"))
-
+// TemplateManagerPodValues declares $managerPodValues, the manager.pod values, at the start of the
+// pod template's metadata, and makes the chart fail to render when its labels set a label in
+// selectorKeys, which selectors use to find the manager pods.
+func TemplateManagerPodValues(chartName, yamlContent string, selectorKeys []string) string {
 	lines := strings.Split(yamlContent, "\n")
-	inBlockScalar := blockScalarLines(lines)
-	result := make([]string, 0, len(lines))
-	state := &customFieldsState{
-		position:                     positionStart,
-		addedLabelsToDeployment:      hasDeploymentLabels,
-		addedAnnotationsToDeployment: hasDeploymentAnnotations,
-		addedPodLabels:               hasPodLabels,
-		addedPodAnnotations:          hasPodAnnotations,
+	metadataLine, _ := podTemplateMetadataLine(lines)
+	if metadataLine < 0 {
+		return yamlContent
 	}
-
-	for i := range lines {
-		line := lines[i]
-		// Lines of a multi-line value are text, so they never open or close a block.
-		if inBlockScalar[i] {
-			result = append(result, line)
-			continue
-		}
-		trimmed := strings.TrimSpace(line)
-		indent, indentLen := LeadingWhitespace(line)
-
-		// Create missing annotations block if Deployment has none
-		if state.position == positionDeploymentMetadata &&
-			trimmed == common.YamlKeySpec &&
-			!state.addedAnnotationsToDeployment &&
-			!state.hasDeploymentAnnotations {
-			metadataChildIndent := strings.Repeat(" ", state.deploymentMetadataDepth) + "  "
-			result = append(result, metadataChildIndent+"{{- if .Values.manager.annotations }}")
-			result = append(result, metadataChildIndent+"annotations:")
-			childIndent := metadataChildIndent + "  "
-			childIndentWidth := strconv.Itoa(len(childIndent))
-			result = append(result, childIndent+"{{- toYaml .Values.manager.annotations | nindent "+childIndentWidth+" }}")
-			result = append(result, metadataChildIndent+"{{- end }}")
-			state.addedAnnotationsToDeployment = true
-		}
-
-		updateMetadataTracking(state, lines, i, trimmed, indentLen)
-		result = append(result, line)
-
-		result = handleDeploymentAnnotations(state, result, line, trimmed, indent, indentLen)
-		result = handleDeploymentLabels(state, result, line, trimmed, indentLen)
-		result = handlePodAnnotations(state, result, line, trimmed, indent, indentLen)
-		result = handlePodLabels(state, result, line, trimmed, indentLen)
+	indent := strings.Repeat(" ", leadingIndent(lines[metadataLine])+2)
+	declaration := []string{indent + common.ManagerPodValuesDeclaration}
+	if len(selectorKeys) > 0 {
+		declaration = append(declaration, indent+`{{- include "`+chartName+`.failOnSelectorLabels" (dict "values" `+
+			common.ValuesManagerPodLabels+` "selectorKeys" (list `+common.QuotedArguments(selectorKeys)+")) }}")
 	}
-
-	return strings.Join(result, "\n")
+	lines = slices.Insert(lines, metadataLine+1, declaration...)
+	return strings.Join(lines, "\n")
 }
 
-func templateEnvironmentVariables(yamlContent string) string {
-	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent)
+// EnsurePodTemplateMetadata adds an empty metadata key to a pod template that has none, as a
+// Deployment whose selector only excludes labels may have. The steps that render the manager.pod
+// values and check them against the selectors need that key.
+func EnsurePodTemplateMetadata(yamlContent string) string {
+	lines := strings.Split(yamlContent, "\n")
+	if metadataLine, isWorkload := podTemplateMetadataLine(lines); metadataLine >= 0 || !isWorkload {
+		return yamlContent
+	}
+	inBlockScalar := blockScalarLines(lines)
+	for i, line := range lines {
+		if !inBlockScalar[i] && strings.TrimSpace(line) == common.YamlKeyTemplate {
+			metadata := strings.Repeat(" ", leadingIndent(line)+2) + common.YamlKeyMetadata
+			return strings.Join(slices.Insert(lines, i+1, metadata), "\n")
+		}
+	}
+	return yamlContent
+}
+
+// FailOnExcludedPodName makes the chart fail to render when nameOverride gives the manager pods a
+// name label that the selector of deployment excludes with NotIn. In config/ the name of the pods is
+// not one of the excluded values, but the chart renders both from the chart name: with nameOverride
+// set to sailor-webhook, the pods of a project named sailor get the excluded value sailor-webhook.
+// Kubernetes rejects a Deployment whose selector does not match its pods, so the render stops and
+// says which name to change.
+func FailOnExcludedPodName(
+	detectedPrefix, chartName, yamlContent string, deployment *unstructured.Unstructured,
+) string {
+	podLabels, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "labels")
+	podSuffix, follows := strings.CutPrefix(podLabels[common.LabelAppName], detectedPrefix)
+	if !follows {
+		return yamlContent
+	}
+	expressions, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "selector", "matchExpressions")
+	var excluded []string
+	for _, expression := range expressions {
+		requirement, _ := expression.(map[string]any)
+		if requirement["key"] != common.LabelAppName || requirement["operator"] != operatorNotIn {
+			continue
+		}
+		values, _ := requirement["values"].([]any)
+		for _, value := range values {
+			text, _ := value.(string)
+			if suffix, hasPrefix := strings.CutPrefix(text, detectedPrefix); hasPrefix {
+				excluded = append(excluded, "("+common.NameLabelValue(chartName, suffix)+")")
+			} else {
+				excluded = append(excluded, strconv.Quote(text))
+			}
+		}
+	}
+	lines := strings.Split(yamlContent, "\n")
+	metadataLine, _ := podTemplateMetadataLine(lines)
+	if len(excluded) == 0 || metadataLine < 0 {
+		return yamlContent
+	}
+	podName := "(" + common.NameLabelValue(chartName, podSuffix) + ")"
+	check := strings.Repeat(" ", leadingIndent(lines[metadataLine])) + "{{- if has " + podName + " (list " +
+		strings.Join(excluded, " ") + ") }}{{ fail (printf " + strconv.Quote("cannot name the manager pods %q, "+
+		"because the selector of the manager Deployment excludes that value of "+common.LabelAppName+
+		". Set another nameOverride") + " " + podName + ") }}{{- end }}"
+	return strings.Join(slices.Insert(lines, metadataLine, check), "\n")
+}
+
+func templateEnvironmentVariables(yamlContent, containerName string) string {
+	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent, containerName)
 	if managerStartLine < 0 {
 		return yamlContent
 	}
@@ -237,9 +235,9 @@ func templateEnvironmentVariables(yamlContent string) string {
 			childIndent+"{{- toYaml .Values.manager.env | nindent "+childIndentWidth+" }}",
 			childIndent+`{{- end }}`,
 			childIndent+`{{- if kindIs "map" .Values.manager.envOverrides }}`,
-			childIndent+`{{- range $k, $v := .Values.manager.envOverrides }}`,
-			childIndent+`- name: {{ $k }}`,
-			childIndent+`  value: {{ $v | quote }}`,
+			childIndent+`{{- range $name, $value := .Values.manager.envOverrides }}`,
+			childIndent+`- name: {{ $name }}`,
+			childIndent+`  value: {{ $value | quote }}`,
 			childIndent+`{{ end }}`,
 			childIndent+`{{- end }}`,
 			childIndent+`{{- else }}`,
@@ -256,12 +254,12 @@ func templateEnvironmentVariables(yamlContent string) string {
 	return yamlContent
 }
 
-func templateResources(yamlContent string) string {
+func templateResources(yamlContent, containerName string) string {
 	if !strings.Contains(yamlContent, "resources:") {
 		return yamlContent
 	}
 
-	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent)
+	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent, containerName)
 	if managerStartLine < 0 {
 		return yamlContent
 	}
@@ -534,12 +532,12 @@ func templatePodSecurityContext(yamlContent string) string {
 	return yamlContent
 }
 
-func templateContainerSecurityContext(yamlContent string) string {
+func templateContainerSecurityContext(yamlContent, containerName string) string {
 	if !strings.Contains(yamlContent, "securityContext:") {
 		return yamlContent
 	}
 
-	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent)
+	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent, containerName)
 	if managerStartLine < 0 {
 		return yamlContent
 	}
@@ -601,8 +599,8 @@ func templateContainerSecurityContext(yamlContent string) string {
 	return yamlContent
 }
 
-func templateControllerManagerArgs(yamlContent string) string {
-	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent)
+func templateControllerManagerArgs(yamlContent, containerName string) string {
+	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent, containerName)
 	if managerStartLine < 0 || managerEndLine < managerStartLine {
 		return yamlContent
 	}
@@ -790,8 +788,8 @@ func replaceManagerArguments(
 	return strings.Join(updatedLines, "\n")
 }
 
-func templateImageReference(yamlContent string) string {
-	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent)
+func templateImageReference(yamlContent, containerName string) string {
+	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent, containerName)
 	if managerStartLine < 0 {
 		return yamlContent
 	}
@@ -1057,293 +1055,6 @@ func templateTerminationGracePeriodSeconds(yamlContent string) string {
 	newLines = append(newLines, block...)
 	newLines = append(newLines, lines[insertAt:]...)
 	return strings.Join(newLines, "\n")
-}
-
-func handleDeploymentAnnotations(
-	state *customFieldsState, result []string, line, trimmed, indent string, indentLen int,
-) []string {
-	if state.position == positionDeploymentMetadata &&
-		state.currentBlock == blockNone &&
-		(trimmed == common.YamlKeyAnnotations || strings.HasPrefix(trimmed, common.YamlKeyAnnotations)) {
-		state.hasDeploymentAnnotations = true
-		state.currentBlock = blockDeploymentAnnotations
-		state.currentBlockIndent = indentLen
-		state.currentBlockStart = len(result)
-		return handleFlowStyleAnnotations(result, line, indent)
-	}
-
-	if shouldInjectDeploymentAnnotations(state, trimmed, indentLen) {
-		result = result[:len(result)-1]
-
-		existingKeys := extractMapKeys(result[state.currentBlockStart:])
-		parentIndent := strings.Repeat(" ", state.currentBlockIndent)
-		// Each resource is re-marshaled with sigs.k8s.io/yaml before templating, so children sit
-		// 2 spaces under the header.
-		childIndent := parentIndent + "  "
-
-		if len(existingKeys) == 0 {
-			result = result[:state.currentBlockStart-1]
-			childIndentWidth := strconv.Itoa(len(childIndent))
-			result = append(result,
-				parentIndent+"{{- if .Values.manager.annotations }}",
-				parentIndent+"annotations:",
-				childIndent+"{{- toYaml .Values.manager.annotations | nindent "+childIndentWidth+" }}",
-				parentIndent+"{{- end }}",
-			)
-		} else {
-			result = injectDeploymentAnnotations(result, childIndent, existingKeys)
-		}
-
-		result = append(result, line)
-		state.addedAnnotationsToDeployment = true
-		state.currentBlock = blockNone
-	}
-
-	return result
-}
-
-func handlePodAnnotations(
-	state *customFieldsState, result []string, line, trimmed, indent string, indentLen int,
-) []string {
-	if state.position == positionPodMetadata &&
-		state.currentBlock == blockNone &&
-		(trimmed == common.YamlKeyAnnotations || strings.HasPrefix(trimmed, common.YamlKeyAnnotations)) {
-		state.currentBlock = blockPodAnnotations
-		state.currentBlockIndent = indentLen
-		state.currentBlockStart = len(result)
-		return handleFlowStyleAnnotations(result, line, indent)
-	}
-
-	if shouldInjectPodAnnotations(state, trimmed, indentLen) {
-		result = result[:len(result)-1]
-
-		existingKeys := extractMapKeys(result[state.currentBlockStart:])
-		parentIndent := strings.Repeat(" ", state.currentBlockIndent)
-		childIndent := parentIndent + "  "
-
-		if len(existingKeys) == 0 {
-			result = result[:state.currentBlockStart-1]
-			childIndentWidth := strconv.Itoa(len(childIndent))
-			result = append(result,
-				parentIndent+"{{- with .Values.manager.pod }}",
-				parentIndent+"{{- with .annotations }}",
-				parentIndent+"annotations:",
-				childIndent+"{{- toYaml . | nindent "+childIndentWidth+" }}",
-				parentIndent+"{{- end }}",
-				parentIndent+"{{- end }}",
-			)
-		} else {
-			result = addPodAnnotations(result, childIndent, existingKeys)
-		}
-
-		result = append(result, line)
-		state.addedPodAnnotations = true
-		state.currentBlock = blockNone
-	}
-
-	if state.position == positionPodMetadata && !state.addedPodAnnotations && trimmed == common.YamlKeyLabels {
-		result = result[:len(result)-1]
-		result = append(result, indent+"{{- with .Values.manager.pod }}")
-		result = append(result, indent+"{{- with .annotations }}")
-		result = append(result, indent+"annotations:")
-		result = addPodAnnotations(result, indent+"  ", nil)
-		result = append(result, indent+"{{- end }}")
-		result = append(result, indent+"{{- end }}")
-		result = append(result, indent+common.YamlKeyLabels)
-		state.addedPodAnnotations = true
-	}
-
-	return result
-}
-
-func shouldInjectDeploymentAnnotations(
-	state *customFieldsState, trimmed string, indentLen int,
-) bool {
-	return (state.position == positionDeploymentMetadata || state.position == positionAfterDeploymentMetadata) &&
-		state.currentBlock == blockDeploymentAnnotations &&
-		!state.addedAnnotationsToDeployment &&
-		indentLen <= state.currentBlockIndent &&
-		trimmed != "" &&
-		trimmed != common.YamlKeyAnnotations &&
-		!strings.HasPrefix(trimmed, common.YamlKeyAnnotations+" {")
-}
-
-func shouldInjectPodAnnotations(state *customFieldsState, trimmed string, indentLen int) bool {
-	return (state.position == positionPodMetadata || state.position == positionAfterDeploymentMetadata) &&
-		state.currentBlock == blockPodAnnotations &&
-		!state.addedPodAnnotations &&
-		indentLen <= state.currentBlockIndent &&
-		trimmed != "" &&
-		trimmed != common.YamlKeyAnnotations &&
-		!strings.HasPrefix(trimmed, common.YamlKeyAnnotations+" {")
-}
-
-func handleDeploymentLabels(
-	state *customFieldsState, result []string, line, trimmed string, indentLen int,
-) []string {
-	if state.position == positionDeploymentMetadata &&
-		state.currentBlock == blockNone &&
-		trimmed == common.YamlKeyLabels {
-		state.currentBlock = blockDeploymentLabels
-		state.currentBlockIndent = indentLen
-		state.currentBlockStart = len(result)
-		return result
-	}
-
-	if shouldInjectDeploymentLabels(state, trimmed, indentLen) {
-		result = result[:len(result)-1]
-		existingKeys := extractMapKeys(result[state.currentBlockStart:])
-		childIndent := strings.Repeat(" ", state.currentBlockIndent) + "  "
-		result = injectDeploymentLabels(result, childIndent, existingKeys)
-		result = append(result, line)
-		state.addedLabelsToDeployment = true
-		state.currentBlock = blockNone
-	}
-
-	return result
-}
-
-// handlePodLabels handles injection of custom Pod template labels.
-func handlePodLabels(
-	state *customFieldsState, result []string, line, trimmed string, indentLen int,
-) []string {
-	if state.position == positionPodMetadata &&
-		state.currentBlock == blockNone &&
-		trimmed == common.YamlKeyLabels {
-		state.currentBlock = blockPodLabels
-		state.currentBlockIndent = indentLen
-		state.currentBlockStart = len(result)
-		return result
-	}
-
-	if shouldInjectPodLabels(state, trimmed, indentLen) {
-		result = result[:len(result)-1]
-		existingKeys := extractMapKeys(result[state.currentBlockStart:])
-		childIndent := strings.Repeat(" ", state.currentBlockIndent) + "  "
-		result = injectPodLabels(result, childIndent, existingKeys)
-		result = append(result, line)
-		state.addedPodLabels = true
-		state.currentBlock = blockNone
-	}
-
-	return result
-}
-
-// shouldInjectDeploymentLabels checks if we should inject Deployment labels.
-func shouldInjectDeploymentLabels(
-	state *customFieldsState, trimmed string, indentLen int,
-) bool {
-	return (state.position == positionDeploymentMetadata || state.position == positionAfterDeploymentMetadata) &&
-		state.currentBlock == blockDeploymentLabels &&
-		!state.addedLabelsToDeployment &&
-		indentLen <= state.currentBlockIndent &&
-		trimmed != "" &&
-		trimmed != common.YamlKeyLabels
-}
-
-// shouldInjectPodLabels checks if we should inject Pod labels.
-func shouldInjectPodLabels(
-	state *customFieldsState, trimmed string, indentLen int,
-) bool {
-	return (state.position == positionPodMetadata || state.position == positionAfterDeploymentMetadata) &&
-		state.currentBlock == blockPodLabels &&
-		!state.addedPodLabels &&
-		indentLen <= state.currentBlockIndent &&
-		trimmed != "" &&
-		trimmed != common.YamlKeyLabels
-}
-
-func injectDeploymentLabels(result []string, childIndent string, existingKeys []string) []string {
-	return appendHelmMapBlock(result, childIndent, ".Values.manager.labels", existingKeys)
-}
-
-func injectPodLabels(result []string, childIndent string, existingKeys []string) []string {
-	return appendNestedHelmMapBlock(result, childIndent, ".Values.manager.pod", ".labels", existingKeys)
-}
-
-func injectDeploymentAnnotations(result []string, indent string, existingKeys []string) []string {
-	return appendHelmMapBlock(result, indent, ".Values.manager.annotations", existingKeys)
-}
-
-func addPodAnnotations(result []string, indent string, existingKeys []string) []string {
-	return appendNestedHelmMapBlock(result, indent, ".Values.manager.pod", ".annotations", existingKeys)
-}
-
-func handleFlowStyleAnnotations(
-	result []string, line string, indent string,
-) []string {
-	trimmed := strings.TrimSpace(line)
-
-	// Detect flow-style annotations: annotations:{} or annotations: {}
-	flowPattern := regexp.MustCompile(`annotations:\s*\{`)
-	if !flowPattern.MatchString(trimmed) {
-		return result
-	}
-
-	// Extract the flow-style content
-	annotationsStart := strings.Index(line, common.YamlKeyAnnotations)
-	if annotationsStart == -1 {
-		return result
-	}
-
-	// Find the content after "annotations: "
-	contentStart := annotationsStart + len(common.YamlKeyAnnotations)
-	flowContent := strings.TrimSpace(line[contentStart:])
-
-	// Remove the flow-style line we just added
-	result = result[:len(result)-1]
-
-	// Add block-style annotations: key
-	result = append(result, indent+common.YamlKeyAnnotations)
-
-	// Parse and convert flow-style entries to block-style
-	if strings.HasPrefix(flowContent, "{") && strings.HasSuffix(flowContent, "}") {
-		flowContent = strings.TrimPrefix(flowContent, "{")
-		flowContent = strings.TrimSuffix(flowContent, "}")
-		flowContent = strings.TrimSpace(flowContent)
-		if flowContent != "" {
-			entries := strings.Split(flowContent, ",")
-			childIndent := indent + "  "
-			for _, entry := range entries {
-				entry = strings.TrimSpace(entry)
-				if entry != "" {
-					result = append(result, childIndent+entry)
-				}
-			}
-		}
-	}
-
-	return result
-}
-
-// Helper functions for custom labels/annotations injection
-
-// updateMetadataTracking updates the position state as we traverse the YAML structure.
-func updateMetadataTracking(
-	state *customFieldsState, lines []string, i int, trimmed string, indentLen int,
-) {
-	// Track Deployment metadata section
-	if trimmed == common.YamlKeyMetadata && i > 0 {
-		prevLine := strings.TrimSpace(lines[i-1])
-		if strings.HasPrefix(prevLine, "kind: Deployment") || prevLine == "kind: Deployment" {
-			state.position = positionDeploymentMetadata
-			state.deploymentMetadataDepth = indentLen
-		} else if prevLine == common.YamlKeyTemplate {
-			// Track Pod template metadata section
-			state.position = positionPodMetadata
-		}
-	}
-
-	// Exit deployment metadata when we reach spec:
-	if state.position == positionDeploymentMetadata &&
-		trimmed == common.YamlKeySpec && indentLen == state.deploymentMetadataDepth {
-		state.position = positionAfterDeploymentMetadata
-	}
-
-	// Exit pod template metadata when we reach spec: (pod spec)
-	if state.position == positionPodMetadata && trimmed == common.YamlKeySpec {
-		state.position = positionAfterDeploymentMetadata
-	}
 }
 
 // MakeContainerArgsConditional makes certificate path args conditional.

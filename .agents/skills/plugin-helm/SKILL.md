@@ -57,8 +57,8 @@ After code changes in `pkg/plugins/optional/helm/v2alpha/`:
 
 Use `{{- with }}` for optional blocks:
 ```yaml
-{{- with .Values.manager.affinity }}
-affinity: {{ toYaml . | nindent 10 }}
+{{- with .Values.manager.tolerations }}
+tolerations: {{ toYaml . | nindent 10 }}
 {{- end }}
 ```
 
@@ -75,7 +75,7 @@ resources:
 **Never:** Direct value reference without conditionals
 ```yaml
 # WRONG - breaks if removed from values.yaml
-affinity: {{ toYaml .Values.manager.affinity | nindent 10 }}
+tolerations: {{ toYaml .Values.manager.tolerations | nindent 10 }}
 ```
 
 **When to use `| default` vs conditionals:**
@@ -156,6 +156,7 @@ All Kubernetes resources from `dist/install.yaml` are converted using the **temp
 - Uses `DynamicTemplate` wrapper (pre-rendered content, not Go templates)
 - **Always overwrites** (`IfExistsAction = OverwriteFile`)
 - Examples: `manager/manager.yaml`, `rbac/*.yaml`, `webhook/*.yaml`
+- The templater input is always `sigs.k8s.io/yaml` output: 2-space indentation, sorted keys, and flow style only for `{}` and `[]`. Do not handle or test other shapes.
 
 **Key file:** `dynamic_template.go` - Wraps pre-rendered templates for Machinery
 
@@ -166,6 +167,7 @@ All Kubernetes resources from `dist/install.yaml` are converted using the **temp
 Static chart files use standard Machinery Go templates:
 - `Chart.yaml` - **Never overwrites** (`IfExistsAction = SkipFile`)
 - `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore` - Respect `--force` flag
+- `_labels.tpl` - **Always overwrites**
 - Generated from Go templates, not kustomize output
 
 **Important:** Never delete the `templates/` directory. Let Machinery overwrite files in place.
@@ -191,15 +193,25 @@ When modifying what appears in values.yaml:
 
 **Action:** Preserve this placement. Do not move CRDs to `crds/` directory.
 
+### Labels, Annotations and Selectors
+
+Do not change these rules:
+- A value replaces the same key from `config/`. Order for labels: Helm labels, `config/`, values. For annotations: `config/`, values.
+- A value is applied or the render fails. It is never dropped silently.
+- A pod label that a selector uses cannot be set by the values. The render fails.
+- With `nameOverride`, the `app.kubernetes.io/name` label and the selectors that use it change together.
+- The merge rules live only in `templates/_labels.tpl`, which is always regenerated.
+- The `manager` values apply to the container that the `kubectl.kubernetes.io/default-container` pod annotation names, else the one named `manager`, else the first one.
+
 ### File Preservation
 
 The plugin uses Kubebuilder's Machinery framework for file management:
 
 **Never overwrite:** `Chart.yaml` (user-managed version info)
 
-**Overwrite only with `--force`:** `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `.github/workflows/test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`
+**Overwrite only with `--force`:** `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `.github/workflows/test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`, `prometheus/controller-manager-metrics-monitor.yaml` (the last three only when the plugin adds them as defaults; converted from kustomize, they are always overwritten)
 
-**Always overwrite:** All `templates/` resources (manager, rbac, webhook, etc.)
+**Always overwrite:** `templates/_labels.tpl` and every other `templates/` resource converted from kustomize (manager, rbac, webhook, etc.)
 
 **Important:** Use Machinery's `IfExistsAction` to control overwrite behavior. Never delete the `templates/` directory or individual files - let Machinery overwrite them in place. This preserves file timestamps and avoids breaking user workflows (e.g., open editors, file watchers).
 

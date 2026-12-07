@@ -108,7 +108,8 @@ var _ = Describe("kubebuilder", func() {
 			})
 		})
 
-		It("installs and runs the chart with fullnameOverride and cert-manager set in the values", func() {
+		It("installs, runs and upgrades the chart with fullnameOverride, cert-manager, and labels and "+
+			"annotations set in the values", func() {
 			By("generating a full-featured project with webhooks, metrics, and conversion webhooks")
 			helpers.GenerateV4(kbc)
 
@@ -124,6 +125,9 @@ var _ = Describe("kubebuilder", func() {
 				`fullnameOverride: "custom-operator"`)
 			Expect(err).NotTo(HaveOccurred())
 
+			By("setting labels and annotations on the Deployment, its Pods, the ServiceAccount, and the CRDs")
+			helpers.SetHelmMetadataValues(kbc)
+
 			By("deploying with custom chart name - validates cert-manager and all resources work correctly")
 			helpers.Run(kbc, helpers.RunOptions{
 				HasWebhook:           true,
@@ -133,6 +137,9 @@ var _ = Describe("kubebuilder", func() {
 				HelmFullnameOverride: "custom-operator",
 				SkipChartGeneration:  true, // Chart already generated and customized above
 			})
+
+			helpers.ValidateHelmMetadataValues(kbc, "custom-operator")
+			helpers.ValidateHelmUpgradeOfPodLabel(kbc, "custom-operator")
 		})
 
 		It("should not run the webhook server when installed with webhook.enabled=false", func() {
@@ -329,16 +336,29 @@ var _ = Describe("kubebuilder", func() {
 			expectHealthProbeServer(kbc, "", healthProbeServer{port: ownPort})
 		})
 
-		It("should generate a namespeced runnable project using webhooks and installed with the HelmChart", func() {
+		It("should generate a namespeced runnable project using webhooks and installed with the HelmChart, "+
+			"with labels and annotations set in the values", func() {
 			helpers.GenerateV4Namespaced(kbc)
 
+			By("building installer and generating helm chart")
+			Expect(kbc.Make("build-installer")).To(Succeed())
+			Expect(kbc.EditHelmPlugin()).To(Succeed())
+
+			By("setting labels and annotations on the Deployment, its Pods, the ServiceAccount, and the CRDs")
+			helpers.SetHelmMetadataValues(kbc)
+
 			helpers.Run(kbc, helpers.RunOptions{
-				HasWebhook:         true,
-				HasMetrics:         true,
-				HasNetworkPolicies: false,
-				IsNamespaced:       true,
-				InstallMethod:      helpers.InstallMethodHelm,
+				HasWebhook:          true,
+				HasMetrics:          true,
+				HasNetworkPolicies:  false,
+				IsNamespaced:        true,
+				InstallMethod:       helpers.InstallMethodHelm,
+				SkipChartGeneration: true, // Chart already generated and customized above
 			})
+
+			namePrefix := "e2e-" + kbc.TestSuffix
+			helpers.ValidateHelmMetadataValues(kbc, namePrefix)
+			helpers.ValidateHelmUpgradeOfPodLabel(kbc, namePrefix)
 		})
 
 		It("should delete CRDs on helm uninstall when crd.keep=false", func() {

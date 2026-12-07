@@ -1,6 +1,8 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
+  labels:
+    {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project-v4-with-plugins.resourceName" (dict "suffix" "manager-role" "context" $) }}
   namespace: {{ .Release.Namespace }}
 rules:
