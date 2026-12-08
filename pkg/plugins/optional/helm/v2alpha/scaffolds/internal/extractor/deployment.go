@@ -279,7 +279,7 @@ func managerContainerName(deployment *unstructured.Unstructured) string {
 	if deployment == nil {
 		return common.DefaultManagerContainerName
 	}
-	podAnnotations, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "annotations")
+	podAnnotations := common.PodTemplateAnnotations(deployment.Object)
 	if podAnnotations[common.DefaultContainerAnnotation] == "" &&
 		deployment.GetAnnotations()[common.DefaultContainerAnnotation] != "" {
 		slog.Warn("the manager Deployment sets the default-container annotation on its own metadata, which "+
@@ -716,7 +716,7 @@ func FindManagerDeployment(deployments []*unstructured.Unstructured) *unstructur
 		}
 	}
 	for _, d := range deployments {
-		annotations, _, _ := unstructured.NestedStringMap(d.Object, "spec", "template", "metadata", "annotations")
+		annotations := common.PodTemplateAnnotations(d.Object)
 		if annotations[common.DefaultContainerAnnotation] != "" {
 			return d
 		}

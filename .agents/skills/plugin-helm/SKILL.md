@@ -197,9 +197,9 @@ When modifying what appears in values.yaml:
 
 Do not change these rules:
 - A value replaces the same key from `config/`. Order for labels: Helm labels, `config/`, values. For annotations: `config/`, values.
-- A value is applied or the render fails. It is never dropped silently.
-- A pod label that a selector uses cannot be set by the values. The render fails.
-- With `nameOverride`, the `app.kubernetes.io/name` label and the selectors that use it change together.
+- A value is applied or the render fails. It is never dropped silently. `null` is not a value: it keeps what `config/` or the chart sets.
+- A pod label that a `spec.selector` or `spec.podSelector` uses to find the manager pods cannot be set by the values. The render fails. Other selectors, such as a pod affinity term, are not checked.
+- With `nameOverride`, an `app.kubernetes.io/name` value that starts with the project name follows the chart name, in the labels and in the selectors of the objects the chart creates alike. Never change one without the other.
 - The merge rules live only in `templates/_labels.tpl`, which is always regenerated.
 - The `manager` values apply to the container that the `kubectl.kubernetes.io/default-container` pod annotation names, else the one named `manager`, else the first one.
 

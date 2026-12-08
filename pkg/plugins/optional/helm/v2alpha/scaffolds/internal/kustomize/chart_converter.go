@@ -85,12 +85,12 @@ func (c *ChartConverter) ManagerPodSelector() (matchLabels, matchExpressions []s
 		return nil, nil
 	}
 	deployment := c.resources.Deployment.Object
-	labels, _, _ := unstructured.NestedStringMap(deployment, "spec", "selector", "matchLabels")
+	labels, _, _ := unstructured.NestedNullCoercingStringMap(deployment, "spec", "selector", "matchLabels")
 	expressions, _, _ := unstructured.NestedSlice(deployment, "spec", "selector", "matchExpressions")
 	if labels == nil {
 		labels = map[string]string{}
 	}
-	podLabels, _, _ := unstructured.NestedStringMap(deployment, "spec", "template", "metadata", "labels")
+	podLabels := common.PodTemplateLabels(deployment)
 	for _, key := range []string{common.LabelAppName, common.LabelControlPlane} {
 		if value, ok := podLabels[key]; ok {
 			labels[key] = value
