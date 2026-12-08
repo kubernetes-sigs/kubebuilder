@@ -505,6 +505,42 @@ spec:
         crew.testproject.org/tier: backend
 `
 
+// Kubernetes reads a null label or annotation as an empty string, so the other entries of the map
+// still count.
+var _ = Describe("pod labels with a null entry", func() {
+	var manager *unstructured.Unstructured
+
+	BeforeEach(func() {
+		manager = &unstructured.Unstructured{}
+		Expect(yaml.Unmarshal([]byte(managerWithTier+"        crew.testproject.org/optional: null\n"),
+			&manager.Object)).To(Succeed())
+	})
+
+	It("adds the keys of a Service selector that matches the other pod labels", func() {
+		service := &unstructured.Unstructured{}
+		Expect(yaml.Unmarshal([]byte("kind: Service\nspec:\n  selector:\n    crew.testproject.org/tier: backend\n"),
+			&service.Object)).To(Succeed())
+
+		Expect(PodSelectorKeys(manager, []*unstructured.Unstructured{service})).To(
+			Equal([]string{controlPlaneKey, tierLabelKey}))
+	})
+
+	It("leaves out a Helm label that a budget matching the other pod labels excludes", func() {
+		budget := &unstructured.Unstructured{}
+		Expect(yaml.Unmarshal([]byte(`kind: PodDisruptionBudget
+spec:
+  selector:
+    matchLabels:
+      crew.testproject.org/tier: backend
+    matchExpressions:
+    - {key: app.kubernetes.io/managed-by, operator: DoesNotExist}
+`), &budget.Object)).To(Succeed())
+
+		Expect(SelectorExcludedHelmLabels(manager, []*unstructured.Unstructured{budget})).To(
+			Equal([]string{common.LabelAppManagedBy}))
+	})
+})
+
 var _ = Describe("PodSelectorKeys with selectors of other resources", func() {
 	DescribeTable("adds the keys of the selector of a resource that matches the manager pods",
 		func(other string, want []string) {

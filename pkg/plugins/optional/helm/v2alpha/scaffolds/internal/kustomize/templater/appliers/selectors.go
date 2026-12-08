@@ -42,7 +42,7 @@ func TemplateNameMatchExpressions(
 	// A Deployment selector is immutable, so the workload's own selector follows the chart name only
 	// when the name label of its pods does.
 	_, isWorkload, _ := unstructured.NestedFieldNoCopy(resource.Object, "spec", "template")
-	podLabels, _, _ := unstructured.NestedStringMap(resource.Object, "spec", "template", "metadata", "labels")
+	podLabels := common.PodTemplateLabels(resource.Object)
 	// The name label follows the chart name when it starts with the prefix (see TemplateHelmLabelValues).
 	ownSelectorFollows := !isWorkload || strings.HasPrefix(podLabels[common.LabelAppName], detectedPrefix)
 	return replaceNameRequirements(yamlContent, detectedPrefix, chartName, ownSelectorFollows)
@@ -184,7 +184,7 @@ const kindPersistentVolumeClaim = "PersistentVolumeClaim"
 // PodDisruptionBudget. The chart fails to render when the values set one of them on the pods.
 func PodSelectorKeys(deployment *unstructured.Unstructured, others []*unstructured.Unstructured) []string {
 	_, keys := podSelector(deployment)
-	podLabels, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "labels")
+	podLabels := common.PodTemplateLabels(deployment.Object)
 	for _, key := range []string{common.LabelAppName, common.LabelControlPlane} {
 		if _, podsHaveIt := podLabels[key]; podsHaveIt {
 			keys = appendMissing(keys, key)
@@ -214,7 +214,7 @@ var helmLabelKeys = []string{
 // stop matching them, which Kubernetes rejects for the Deployment selector, so the chart leaves the
 // label out of the pods.
 func SelectorExcludedHelmLabels(deployment *unstructured.Unstructured, others []*unstructured.Unstructured) []string {
-	podLabels, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "labels")
+	podLabels := common.PodTemplateLabels(deployment.Object)
 	var omitted []string
 	for _, object := range append([]*unstructured.Unstructured{deployment}, others...) {
 		// A Service selector is a label map, which cannot exclude a label.

@@ -725,6 +725,9 @@ spec:
 		// kubectl reads the annotation on pods only.
 		Entry("an annotation only on the Deployment: the container named manager",
 			defaultContainerDeployment(defaultContainer(deploymentIndent, otherValue), ""), managerVal),
+		Entry("a pod annotation naming the sidecar container, next to a null annotation",
+			defaultContainerDeployment("", podIndent+"crew.testproject.org/note: null\n"+
+				defaultContainer(podIndent, otherValue)), otherValue),
 		Entry("an empty quoted pod annotation: the container named manager",
 			defaultContainerDeployment(defaultContainer(deploymentIndent, otherValue),
 				defaultContainer(podIndent, `""`)), managerVal),

@@ -148,7 +148,7 @@ func EnsurePodTemplateMetadata(yamlContent string) string {
 func FailOnExcludedPodName(
 	detectedPrefix, chartName, yamlContent string, deployment *unstructured.Unstructured,
 ) string {
-	podLabels, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "labels")
+	podLabels := common.PodTemplateLabels(deployment.Object)
 	podSuffix, follows := strings.CutPrefix(podLabels[common.LabelAppName], detectedPrefix)
 	if !follows {
 		return yamlContent

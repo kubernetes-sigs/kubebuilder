@@ -34,7 +34,7 @@ func ManagerContainerNameOf(deployment *unstructured.Unstructured) string {
 	if deployment == nil {
 		return common.DefaultManagerContainerName
 	}
-	annotations, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "annotations")
+	annotations := common.PodTemplateAnnotations(deployment.Object)
 	return common.ManagerContainerName(annotations)
 }
 

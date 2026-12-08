@@ -1364,6 +1364,37 @@ patches:
 			Expect(out).To(ContainSubstring(`manager.pod.labels must not set "control-plane"`))
 		})
 
+	// Kubernetes reads a null label as an empty string, so the other pod labels still count.
+	It("fails when manager.pod.labels sets a label that a Service selects, when the pods also have a null label",
+		func() {
+			generate(project(samplePrefix, withoutPrometheus, patchDeployment(`    - op: add
+      path: /spec/template/metadata/labels/crew.testproject.org~1tier
+      value: backend
+    - op: add
+      path: /spec/template/metadata/labels/crew.testproject.org~1optional
+      value: null
+`), `apiVersion: v1
+kind: Service
+metadata:
+  name: sailor-service
+spec:
+  ports:
+  - port: 9000
+  selector:
+    crew.testproject.org/tier: backend
+`), true)
+			rendered := decodeStrict(template())
+			service := objectNamed(rendered, kindService, "sailor-service")
+			pods := stringMapAt(objectNamed(rendered, kindDeployment, controllerManager),
+				"spec", "template", "metadata", "labels")
+			Expect(labels.SelectorFromSet(stringMapAt(service, "spec", "selector")).Matches(labels.Set(pods))).To(
+				BeTrue(), "the Service does not select the manager pods %v", pods)
+
+			out, err := templateOutput(releaseName, setFlag, "manager.pod.labels.crew\\.testproject\\.org/tier=frontend")
+			Expect(err).To(HaveOccurred(), "rendered:\n%s", out)
+			Expect(out).To(ContainSubstring(`manager.pod.labels must not set "crew.testproject.org/tier"`))
+		})
+
 	// Kubernetes reads {{ }} as plain text, so the chart renders it as kustomize deploys it, also when
 	// it reads as a Helm action and the values have the key it names.
 	It("renders template text of a config/ annotation as written, whatever the values", func() {
@@ -2049,9 +2080,11 @@ spec:
 	// The docs show the escaped key in single quotes, so the shell keeps the backslashes for Helm.
 	It("reads the quoted --set argument of the docs as one annotation key", func() {
 		generate(project(samplePrefix, withoutPrometheus, "", ""), true)
-		command := "helm template " + releaseName + " '" + filepath.Join(tmpDir, "dist", "chart") +
-			"' --namespace captain-system --set 'serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=VALUE'"
-		out, err := exec.Command("sh", "-c", command).CombinedOutput()
+		// The chart path is relative, so the name of the temporary directory is not part of the command.
+		command := exec.Command("sh", "-c", "helm template "+releaseName+" dist/chart --namespace captain-system "+
+			"--set 'serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=VALUE'")
+		command.Dir = tmpDir
+		out, err := command.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
 		Expect(objectNamed(decodeStrict(string(out)), kindServiceAccount, controllerManager).GetAnnotations()).To(
 			HaveKeyWithValue("eks.amazonaws.com/role-arn", "VALUE"))
