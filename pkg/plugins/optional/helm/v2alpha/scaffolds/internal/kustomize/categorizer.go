@@ -31,6 +31,14 @@ import (
 // This categorization determines how resources are organized in the final Helm chart templates.
 type ResourceCategorizer struct {
 	resources *ParsedResources
+	// webhookService is the webhook Service of the manager, when SetWebhookService gave one.
+	webhookService *unstructured.Unstructured
+}
+
+// SetWebhookService sets the webhook Service of the manager. Only that Service goes to the webhook
+// group, whatever its name is.
+func (c *ResourceCategorizer) SetWebhookService(service *unstructured.Unstructured) {
+	c.webhookService = service
 }
 
 // NewResourceCategorizer creates a new resource categorizer.
@@ -155,12 +163,15 @@ func (c *ResourceCategorizer) collectNetworkPolicyResources() []*unstructured.Un
 	return c.resources.NetworkPolicies
 }
 
-// isWebhookService determines if a service is webhook-related.
-// It verifies the KIND is "Service" and name ends with "webhook-service" suffix.
+// isWebhookService determines if a service is the webhook Service of the manager: the one that
+// SetWebhookService gave, or else one whose name ends with the "webhook-service" suffix.
 // Suffix matching avoids false positives when project names contain "webhook".
 func (c *ResourceCategorizer) isWebhookService(service *unstructured.Unstructured) bool {
 	if service.GetKind() != common.KindService {
 		return false
+	}
+	if c.webhookService != nil {
+		return service == c.webhookService
 	}
 	serviceName := service.GetName()
 	return strings.HasSuffix(serviceName, "webhook-service")
@@ -171,6 +182,10 @@ func (c *ResourceCategorizer) isWebhookService(service *unstructured.Unstructure
 // Suffix matching avoids false positives when project names contain "metrics".
 func (c *ResourceCategorizer) isMetricsService(service *unstructured.Unstructured) bool {
 	if service.GetKind() != common.KindService {
+		return false
+	}
+	// One Service goes to one group: the webhook Service is not a metrics Service, whatever its name is.
+	if c.webhookService != nil && service == c.webhookService {
 		return false
 	}
 	serviceName := service.GetName()

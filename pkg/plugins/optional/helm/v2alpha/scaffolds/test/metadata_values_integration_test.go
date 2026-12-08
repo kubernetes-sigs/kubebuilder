@@ -2077,6 +2077,48 @@ spec:
 		Expect(selectorAt(deployment, "spec", "selector").Matches(labels.Set(pods))).To(BeTrue())
 	})
 
+	// The webhook configurations name the webhook Service, so the chart finds it whatever its name is.
+	It("applies the webhook values to a webhook Service with any name, and not to a Service of other pods",
+		func() {
+			hooksService := samplePrefix + "hooks"
+			manifests := strings.ReplaceAll(project(samplePrefix, withoutPrometheus, "", `apiVersion: v1
+kind: Service
+metadata:
+  name: sailor-webhook-service
+spec:
+  ports:
+  - port: 443
+    targetPort: 8080
+  selector:
+    app: sailor
+`), samplePrefix+"webhook-service", hooksService)
+			generate(manifests, true)
+
+			templates := filepath.Join(tmpDir, "dist", "chart", "templates")
+			serviceFile, err := os.ReadFile(filepath.Join(templates, "webhook", "hooks.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(serviceFile)).To(HavePrefix("{{- if .Values.webhook.enabled }}\n"))
+			otherFile, err := os.ReadFile(filepath.Join(templates, "extras", "sailor-webhook-service.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(otherFile)).NotTo(ContainSubstring(".Values.webhook"))
+
+			rendered := decodeStrict(template(setFlag, "webhook.port=9555"))
+			service := objectNamed(rendered, kindService, "hooks")
+			ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(9555))))
+			other := objectNamed(rendered, kindService, "sailor-webhook-service")
+			ports, _, _ = unstructured.NestedSlice(other.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(8080))))
+
+			// The serving certificate is for the name that the chart renders for the Service.
+			certificate := objectNamed(rendered, "Certificate", "serving-cert")
+			dnsNames, _, _ := unstructured.NestedStringSlice(certificate.Object, "spec", "dnsNames")
+			Expect(dnsNames).To(Equal([]string{
+				service.GetName() + ".captain-system.svc", service.GetName() + ".captain-system.svc.cluster.local",
+			}))
+			Expect(service.GetName()).To(HavePrefix(releaseName), "the Service name does not follow the release")
+		})
+
 	// The docs show the escaped key in single quotes, so the shell keeps the backslashes for Helm.
 	It("reads the quoted --set argument of the docs as one annotation key", func() {
 		generate(project(samplePrefix, withoutPrometheus, "", ""), true)

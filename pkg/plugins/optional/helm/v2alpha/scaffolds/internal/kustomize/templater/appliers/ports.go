@@ -19,6 +19,7 @@ package appliers
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,15 +34,75 @@ func IsScaffoldedPolicyName(name, detectedPrefix, policy string) bool {
 	return name == policy || (detectedPrefix != "" && name == detectedPrefix+"-"+policy)
 }
 
+// webhookTargetPortRegex matches a targetPort whose whole value is a number. A named port can start
+// with a digit, such as 9tls, and stays as config/ has it.
+var webhookTargetPortRegex = regexp.MustCompile(`(?m)^(\s*(?:- )?)targetPort:[ \t]*\d+[ \t]*$`)
+
+// TemplateWebhookServicePorts makes the targetPort of the webhook Service follow webhook.port.
+// calledPorts are the ports of the Service that the webhooks call: only those ports get the value,
+// so another port of the Service, such as one for an admin endpoint, stays as config/ has it. A
+// called port without a targetPort, which sends traffic to the port it exposes, gets one. A named
+// targetPort stays. Every numeric targetPort gets the value when no called port is known or the
+// Service has none of them. The port that the Service exposes stays as config/ has it.
+func TemplateWebhookServicePorts(yamlContent string, calledPorts []int) string {
+	const webhookTargetPort = "targetPort: {{ .Values.webhook.port }}"
+	calledLines := make([]string, 0, len(calledPorts))
+	for _, port := range calledPorts {
+		calledLines = append(calledLines, "port: "+strconv.Itoa(port))
+	}
+	lines := strings.Split(yamlContent, "\n")
+	result := make([]string, 0, len(lines)+len(calledPorts))
+	templated := false
+	// The ports are the items of spec.ports. Other text with the same words, such as the lines of an
+	// annotation, stays.
+	inPorts := false
+	for start := 0; start < len(lines); {
+		end := start + 1
+		isPort := inPorts && strings.HasPrefix(lines[start], servicePortItem)
+		for isPort && end < len(lines) && strings.HasPrefix(lines[end], servicePortKeys) {
+			end++
+		}
+		inPorts = isPort || lines[start] == servicePortsKey
+		called, hasTargetPort := false, false
+		for _, line := range lines[start:end] {
+			key := strings.TrimPrefix(strings.TrimSpace(line), "- ")
+			called = called || isPort && slices.Contains(calledLines, key)
+			hasTargetPort = hasTargetPort || strings.HasPrefix(key, "targetPort:")
+		}
+		for _, line := range lines[start:end] {
+			if called {
+				line = webhookTargetPortRegex.ReplaceAllString(line, "${1}"+webhookTargetPort)
+			}
+			result = append(result, line)
+		}
+		if called && !hasTargetPort {
+			result = append(result, servicePortKeys+webhookTargetPort)
+		}
+		templated = templated || called
+		start = end
+	}
+	if templated {
+		return strings.Join(result, "\n")
+	}
+	return webhookTargetPortRegex.ReplaceAllString(yamlContent, "${1}"+webhookTargetPort)
+}
+
+// The lines of the ports of a Service, as sigs.k8s.io/yaml writes them: the spec.ports key, the first
+// key of a port, and the indentation of its other keys.
+const (
+	servicePortsKey = "  ports:"
+	servicePortItem = "  - "
+	servicePortKeys = "    "
+)
+
 // TemplatePorts templates port numbers for Services, Deployments, and NetworkPolicies using values.yaml.
 func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, detectedPrefix string) string {
 	resourceName := resource.GetName()
 	resourceKind := resource.GetKind()
 
-	// Use suffix matching to avoid false positives when project name contains "webhook"
-	isWebhook := (resourceKind == common.KindService && strings.HasSuffix(resourceName, "-webhook-service")) ||
-		(resourceKind == common.KindNetworkPolicy &&
-			IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-webhook-traffic"))
+	// The webhook Service has its own step: see TemplateWebhookServicePorts.
+	isWebhook := resourceKind == common.KindNetworkPolicy &&
+		IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-webhook-traffic")
 
 	// Use suffix matching to avoid false positives when project name contains "metrics"
 	isMetrics := (resourceKind == common.KindService &&
@@ -73,9 +134,7 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 			yamlContent = makeWebhookContainerPortConditional(yamlContent)
 		}
 
-		// Replace targetPort with webhook.port template (matches any numeric port)
-		yamlContent = regexp.MustCompile(`(\s*)targetPort:\s*\d+`).
-			ReplaceAllString(yamlContent, "${1}targetPort: {{ .Values.webhook.port }}")
+		yamlContent = TemplateWebhookServicePorts(yamlContent, nil)
 	}
 
 	// Template metrics ports

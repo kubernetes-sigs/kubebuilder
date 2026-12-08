@@ -99,3 +99,43 @@ var _ = Describe("ResourceCategorizer", func() {
 		})
 	})
 })
+
+var _ = Describe("ResourceCategorizer with a webhook Service set", func() {
+	service := func(name string) *unstructured.Unstructured {
+		s := &unstructured.Unstructured{}
+		s.SetAPIVersion("v1")
+		s.SetKind("Service")
+		s.SetName(name)
+		return s
+	}
+
+	// One Service must go to one file: the chart would render it twice otherwise.
+	It("puts a webhook Service that is named as a metrics Service in the webhook group only", func() {
+		webhookService := service("test-project-metrics-service")
+		metricsService := service("test-project-controller-manager-metrics-service")
+		categorizer := NewResourceCategorizer(&ParsedResources{
+			Services: []*unstructured.Unstructured{webhookService, metricsService},
+		})
+		categorizer.SetWebhookService(webhookService)
+
+		groups := categorizer.CategorizeByFunction()
+
+		Expect(groups["webhook"]).To(ConsistOf(webhookService))
+		Expect(groups["metrics"]).To(ConsistOf(metricsService))
+		Expect(groups["extras"]).To(BeEmpty())
+	})
+
+	It("puts another Service whose name ends with -webhook-service in the extras group", func() {
+		webhookService := service("test-project-hooks")
+		otherService := service("sailor-webhook-service")
+		categorizer := NewResourceCategorizer(&ParsedResources{
+			Services: []*unstructured.Unstructured{otherService, webhookService},
+		})
+		categorizer.SetWebhookService(webhookService)
+
+		groups := categorizer.CategorizeByFunction()
+
+		Expect(groups["webhook"]).To(ConsistOf(webhookService))
+		Expect(groups["extras"]).To(ConsistOf(otherService))
+	})
+})

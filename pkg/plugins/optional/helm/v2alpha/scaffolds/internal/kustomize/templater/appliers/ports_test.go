@@ -17,6 +17,8 @@ limitations under the License.
 package appliers
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -154,4 +156,75 @@ var _ = Describe("TemplatePorts NetworkPolicy", func() {
 		Expect(result).NotTo(ContainSubstring("port: 8443"))
 		Expect(result).To(ContainSubstring("port: 53"), "egress port must not be rewritten")
 	})
+})
+
+var _ = Describe("TemplateWebhookServicePorts", func() {
+	const twoPorts = `spec:
+  ports:
+  - name: admin
+    port: 8080
+    targetPort: 8080
+  - name: webhook
+    port: 443
+    protocol: TCP
+    targetPort: 9443
+  selector:
+    control-plane: controller-manager
+`
+	const webhookPortValue = "targetPort: {{ .Values.webhook.port }}"
+
+	It("gives the value only to the port that the webhooks call", func() {
+		Expect(TemplateWebhookServicePorts(twoPorts, []int{443})).To(Equal(
+			strings.Replace(twoPorts, "targetPort: 9443", webhookPortValue, 1)))
+	})
+
+	It("gives the value to the called port when it is the first one", func() {
+		Expect(TemplateWebhookServicePorts(twoPorts, []int{8080})).To(Equal(
+			strings.Replace(twoPorts, "targetPort: 8080", webhookPortValue, 1)))
+	})
+
+	DescribeTable("gives the value to every port when the called port is not known or not there",
+		func(calledPorts []int) {
+			Expect(TemplateWebhookServicePorts(twoPorts, calledPorts)).To(Equal(strings.NewReplacer(
+				"targetPort: 8080", webhookPortValue, "targetPort: 9443", webhookPortValue).Replace(twoPorts)))
+		},
+		Entry("no webhook names the Service", nil),
+		Entry("the Service has no such port", []int{8443}),
+	)
+
+	It("gives the value to each port that the webhooks call", func() {
+		Expect(TemplateWebhookServicePorts(twoPorts, []int{443, 8080})).To(Equal(strings.NewReplacer(
+			"targetPort: 8080", webhookPortValue, "targetPort: 9443", webhookPortValue).Replace(twoPorts)))
+	})
+
+	// Kubernetes sends the traffic of a port without a targetPort to the port it exposes.
+	It("adds the value to a called port without a targetPort", func() {
+		withoutTarget := strings.Replace(twoPorts, "    targetPort: 9443\n", "", 1)
+		Expect(TemplateWebhookServicePorts(withoutTarget, []int{443})).To(Equal(
+			strings.Replace(twoPorts, "targetPort: 9443", webhookPortValue, 1)))
+	})
+
+	It("changes only the ports of the Service, not the same words in an annotation", func() {
+		annotation := `metadata:
+  annotations:
+    crew.testproject.org/note: |-
+      - port: 443
+      port: 443
+      targetPort: 9443
+`
+		Expect(TemplateWebhookServicePorts(annotation+twoPorts, []int{443})).To(Equal(
+			annotation + strings.Replace(twoPorts, "targetPort: 9443", webhookPortValue, 1)))
+	})
+
+	DescribeTable("keeps a named targetPort",
+		func(name string) {
+			named := strings.Replace(twoPorts, "targetPort: 9443", "targetPort: "+name, 1)
+			Expect(TemplateWebhookServicePorts(named, []int{443})).To(Equal(named))
+			// Also when every port gets the value.
+			Expect(TemplateWebhookServicePorts(named, nil)).To(Equal(
+				strings.Replace(named, "targetPort: 8080", webhookPortValue, 1)))
+		},
+		Entry("a name", "webhook-server"),
+		Entry("a name that starts with a digit", "9tls"),
+	)
 })

@@ -271,6 +271,12 @@ webhook NetworkPolicy. The Service `port` stays the same (`443` by default).
 helm install my-operator ./dist/chart --set webhook.port=9444
 ```
 
+The chart applies `webhook.enabled` and `webhook.port` to the webhook Service of your manager,
+whatever its name is in `config/`. The plugin finds it as the Service that a webhook configuration,
+or the conversion webhook of a CRD, names and that selects the manager pods. The serving certificate
+names that Service. When no Service does that, the plugin uses the Service that Kubebuilder
+scaffolds, or else one whose name ends with `-webhook-service`.
+
 ### Health probes
 
 `manager.healthProbeBindAddress` sets the address of the health probe server, which serves the
