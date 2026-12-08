@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -311,6 +312,89 @@ spec:
 			_, err = parser.Parse()
 			Expect(err).To(HaveOccurred())
 		})
+
+		// Kubernetes does not accept these, and the chart cannot merge the values into such a map, so
+		// the generation stops and says what to fix.
+		DescribeTable("returns an error that names the entry for a label or annotation Kubernetes does not accept",
+			func(manifest, wantError string) {
+				Expect(os.WriteFile(tempFile, []byte(manifest), 0o600)).To(Succeed())
+
+				_, err := NewParser(tempFile).Parse()
+				Expect(err).To(MatchError(ContainSubstring(wantError)))
+			},
+			Entry("a number without quotes in an annotation",
+				"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: crew\n  annotations:\n    note: 1.5\n",
+				`ConfigMap crew has the annotations entry "note" set to 1.5, which is not a string. Kubernetes accepts `+
+					`only strings as label and annotation values. Quote the value`),
+			Entry("a boolean without quotes in a label",
+				"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: crew\n  labels:\n    canary: true\n",
+				`ConfigMap crew has the labels entry "canary" set to true, which is not a string`),
+			Entry("a number without quotes in a pod template label",
+				"apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: sailor\nspec:\n  template:\n"+
+					"    metadata:\n      labels:\n        size: 3\n",
+				`Deployment sailor has the labels entry "size" set to 3, which is not a string`),
+			Entry("a number without quotes in a label of the job template of a CronJob",
+				"apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: watch\nspec:\n  jobTemplate:\n"+
+					"    metadata:\n      labels:\n        size: 3\n",
+				`CronJob watch has the labels entry "size" set to 3, which is not a string`),
+			Entry("a number without quotes in a pod annotation of a CronJob",
+				"apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: watch\nspec:\n  jobTemplate:\n    spec:\n"+
+					"      template:\n        metadata:\n          annotations:\n            turn: 2\n",
+				`CronJob watch has the annotations entry "turn" set to 2, which is not a string`),
+			Entry("a key with Helm template text",
+				"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: crew\n  annotations:\n"+
+					"    '{{ .Release.Name }}/team': deck\n",
+				`ConfigMap crew has the annotations entry "{{ .Release.Name }}/team", whose key has Helm template text. `+
+					`Kubernetes does not accept it as a label or annotation key. Remove the template text from the key`),
+		)
+
+		It("accepts labels and annotations that are strings or null", func() {
+			Expect(os.WriteFile(tempFile, []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: crew\n"+
+				"  labels:\n    size: \"3\"\n  annotations:\n    note: null\n    motto: '{{ .Values.motto }}'\n"),
+				0o600)).To(Succeed())
+
+			_, err := NewParser(tempFile).Parse()
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		// The serviceAccount values configure only the ServiceAccount that the manager runs as.
+		DescribeTable("finds the ServiceAccount of the manager among the ServiceAccounts of config/",
+			func(podSpec, accounts string, wantManager string, wantExtra []string) {
+				manifest := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: crew-controller-manager\n" +
+					"  namespace: crew-system\nspec:\n  template:\n    spec:\n" + podSpec +
+					"      containers:\n      - name: manager\n        image: controller:latest\n"
+				for name := range strings.SplitSeq(accounts, ",") {
+					manifest += "---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + name +
+						"\n  namespace: crew-system\n"
+				}
+				Expect(os.WriteFile(tempFile, []byte(manifest), 0o600)).To(Succeed())
+
+				resources, err := NewParser(tempFile).Parse()
+				Expect(err).NotTo(HaveOccurred())
+
+				if wantManager == "" {
+					Expect(resources.ServiceAccount).To(BeNil())
+				} else {
+					Expect(resources.ServiceAccount).NotTo(BeNil())
+					Expect(resources.ServiceAccount.GetName()).To(Equal(wantManager))
+				}
+				var extra []string
+				for _, account := range resources.ExtraServiceAccounts {
+					extra = append(extra, account.GetName())
+				}
+				Expect(extra).To(Equal(wantExtra))
+			},
+			Entry("the only one, whatever its name", "", "crew-operator", "crew-operator", nil),
+			Entry("the one the pod spec names", "      serviceAccountName: crew-operator\n",
+				"crew-sailor,crew-operator", "crew-operator", []string{"crew-sailor"}),
+			Entry("the one the deprecated serviceAccount field names", "      serviceAccount: crew-operator\n",
+				"crew-operator,crew-sailor", "crew-operator", []string{"crew-sailor"}),
+			Entry("the one Kubebuilder scaffolds, when the pod spec names none", "",
+				"crew-sailor,crew-controller-manager", "crew-controller-manager", []string{"crew-sailor"}),
+			Entry("none, when the pod spec names one that config/ does not have",
+				"      serviceAccountName: existing\n", "crew-sailor,crew-controller-manager", "",
+				[]string{"crew-sailor", "crew-controller-manager"}),
+		)
 
 		It("should return error for non-existent file", func() {
 			parser = NewParser("/non/existent/file.yaml")

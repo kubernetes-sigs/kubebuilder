@@ -18,6 +18,7 @@ package extractor
 
 import (
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 
@@ -273,22 +274,26 @@ func extractPodAffinity(specMap map[string]any, config map[string]any) {
 	config["podAffinity"] = result
 }
 
-// managerContainerName reads the default-container annotation; falls back to "manager".
+// managerContainerName returns the name of the manager container of deployment.
 func managerContainerName(deployment *unstructured.Unstructured) string {
 	if deployment == nil {
 		return common.DefaultManagerContainerName
 	}
-	annotations, found, err := unstructured.NestedStringMap(
-		deployment.Object, "spec", "template", "metadata", "annotations")
-	if found && err == nil {
-		if name, ok := annotations[common.DefaultContainerAnnotation]; ok && name != "" {
-			return name
-		}
+	podAnnotations, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "annotations")
+	if podAnnotations[common.DefaultContainerAnnotation] == "" &&
+		deployment.GetAnnotations()[common.DefaultContainerAnnotation] != "" {
+		slog.Warn("the manager Deployment sets the default-container annotation on its own metadata, which "+
+			"kubectl does not read. The chart applies the manager values to the container named by that annotation "+
+			"on the pod template, or else to the container named manager, or else to the first container. Move "+
+			"the annotation to the pod template",
+			"annotation", common.DefaultContainerAnnotation, "deployment", deployment.GetName())
 	}
-	return common.DefaultManagerContainerName
+	return common.ManagerContainerName(podAnnotations)
 }
 
-// findManagerContainer returns the named manager container; falls back to the first container.
+// findManagerContainer returns the container that managerContainerName names, or else the one named
+// manager, or else the first container, which is also the one kubectl uses when no annotation names
+// another.
 func findManagerContainer(deployment *unstructured.Unstructured, specMap map[string]any) map[string]any {
 	containers, found, err := unstructured.NestedFieldNoCopy(specMap, "containers")
 	if !found || err != nil {
@@ -300,21 +305,20 @@ func findManagerContainer(deployment *unstructured.Unstructured, specMap map[str
 		return nil
 	}
 
-	targetName := managerContainerName(deployment)
-	for _, c := range containersList {
-		container, containerOK := c.(map[string]any)
-		if !containerOK {
-			continue
-		}
-		if name, nameOK := container["name"].(string); nameOK && name == targetName {
-			return container
+	// An annotation may name a container that the pod does not have.
+	for _, targetName := range []string{managerContainerName(deployment), common.DefaultManagerContainerName} {
+		for _, c := range containersList {
+			container, containerOK := c.(map[string]any)
+			if !containerOK {
+				continue
+			}
+			if name, nameOK := container["name"].(string); nameOK && name == targetName {
+				return container
+			}
 		}
 	}
 
-	firstContainer, firstOK := containersList[0].(map[string]any)
-	if !firstOK {
-		return nil
-	}
+	firstContainer, _ := containersList[0].(map[string]any)
 	return firstContainer
 }
 

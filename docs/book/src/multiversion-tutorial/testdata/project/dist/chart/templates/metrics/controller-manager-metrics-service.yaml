@@ -2,12 +2,9 @@
 apiVersion: v1
 kind: Service
 metadata:
+  {{- $manifestLabels := dict "control-plane" "controller-manager" }}
   labels:
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "project.name" . }}
-    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    control-plane: controller-manager
+    {{- include "project.mergedLabels" (dict "context" $ "manifest" $manifestLabels) | nindent 4 }}
   name: {{ include "project.resourceName" (dict "suffix" "controller-manager-metrics-service" "context" $) }}
   namespace: {{ .Release.Namespace }}
 spec:
@@ -17,6 +14,6 @@ spec:
     protocol: TCP
     targetPort: {{ .Values.metrics.port }}
   selector:
-    app.kubernetes.io/name: {{ include "project.name" . }}
+    app.kubernetes.io/name: {{ include "project.name" . | quote }}
     control-plane: controller-manager
 {{- end }}

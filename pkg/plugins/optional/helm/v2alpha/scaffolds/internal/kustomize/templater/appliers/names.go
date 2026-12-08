@@ -130,7 +130,9 @@ func ResourceNameTemplate(chartName, suffix string) string {
 
 // SubstituteResourceNamesWithPrefix templates ALL resource names using the chart.resourceName helper.
 // Generic regex-based approach works for any resource type without hardcoding specific names.
-// Excludes container names and ServiceAccount metadata.name (handled separately).
+// Excludes container names, and the metadata.name of the ServiceAccount that Kubebuilder scaffolds
+// for the manager, which TemplateServiceAccountName renders with its own helper. Any other
+// ServiceAccount gets its name as every other resource does, so the references to it match.
 func SubstituteResourceNamesWithPrefix(
 	detectedPrefix, chartName string,
 	yamlContent string,
@@ -142,7 +144,8 @@ func SubstituteResourceNamesWithPrefix(
 	lines := strings.Split(yamlContent, "\n")
 	result := make([]string, 0, len(lines))
 
-	isServiceAccount := resource.GetKind() == common.KindServiceAccount
+	isServiceAccount := resource.GetKind() == common.KindServiceAccount &&
+		resource.GetName() == detectedPrefix+"-"+common.ControlPlaneManager
 
 	// Extract actual container names from the structured object so
 	// they can be skipped without backward text-scanning.

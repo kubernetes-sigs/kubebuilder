@@ -20,7 +20,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -38,11 +40,14 @@ type ParsedResources struct {
 	Services         []*unstructured.Unstructured
 
 	// RBAC resources
-	ServiceAccount      *unstructured.Unstructured
-	Roles               []*unstructured.Unstructured
-	ClusterRoles        []*unstructured.Unstructured
-	RoleBindings        []*unstructured.Unstructured
-	ClusterRoleBindings []*unstructured.Unstructured
+	ServiceAccount *unstructured.Unstructured
+	// ExtraServiceAccounts are the ServiceAccounts that the manager does not run as. The chart
+	// renders them as config/ has them.
+	ExtraServiceAccounts []*unstructured.Unstructured
+	Roles                []*unstructured.Unstructured
+	ClusterRoles         []*unstructured.Unstructured
+	RoleBindings         []*unstructured.Unstructured
+	ClusterRoleBindings  []*unstructured.Unstructured
 
 	// CRD and API resources
 	CustomResourceDefinitions []*unstructured.Unstructured
@@ -122,6 +127,9 @@ func (p *Parser) ParseFromReader(reader io.Reader) (*ParsedResources, error) {
 		}
 
 		obj := &unstructured.Unstructured{Object: doc}
+		if err := validateMetadata(obj); err != nil {
+			return nil, err
+		}
 		if obj.GetKind() == "Deployment" {
 			deployments = append(deployments, obj)
 		} else {
@@ -132,6 +140,9 @@ func (p *Parser) ParseFromReader(reader io.Reader) (*ParsedResources, error) {
 	p.identifyCustomResources(resources)
 
 	resources.Deployment = extractor.FindManagerDeployment(deployments)
+	resources.ServiceAccount = managerServiceAccount(resources.ExtraServiceAccounts, resources.Deployment)
+	resources.ExtraServiceAccounts = slices.DeleteFunc(resources.ExtraServiceAccounts,
+		func(account *unstructured.Unstructured) bool { return account == resources.ServiceAccount })
 	for _, d := range deployments {
 		if d != resources.Deployment {
 			resources.ExtraDeployments = append(resources.ExtraDeployments, d)
@@ -139,6 +150,83 @@ func (p *Parser) ParseFromReader(reader io.Reader) (*ParsedResources, error) {
 	}
 
 	return resources, nil
+}
+
+// managerServiceAccount returns the ServiceAccount in accounts that the manager runs as: the one
+// that the pod spec of deployment names, or else, when the pod spec names none, the only one or the
+// one that Kubebuilder scaffolds for the manager. It returns nil when none of them is.
+func managerServiceAccount(accounts []*unstructured.Unstructured, deployment *unstructured.Unstructured,
+) *unstructured.Unstructured {
+	var podSpecName, namespace string
+	if deployment != nil {
+		namespace = deployment.GetNamespace()
+		// serviceAccount is the deprecated name of the serviceAccountName field.
+		for _, field := range []string{"serviceAccountName", "serviceAccount"} {
+			if podSpecName == "" {
+				podSpecName, _, _ = unstructured.NestedString(deployment.Object, specField, "template", specField, field)
+			}
+		}
+	}
+	// With no name in the pod spec, the only ServiceAccount is the one the chart gives the manager.
+	if podSpecName == "" && len(accounts) == 1 {
+		return accounts[0]
+	}
+	isScaffoldedName := func(name string) bool {
+		return name == "controller-manager" || strings.HasSuffix(name, "-controller-manager")
+	}
+	for _, matches := range []func(string) bool{
+		func(name string) bool { return podSpecName != "" && name == podSpecName },
+		func(name string) bool { return podSpecName == "" && isScaffoldedName(name) },
+	} {
+		for _, account := range accounts {
+			sameNamespace := namespace == "" || account.GetNamespace() == "" || account.GetNamespace() == namespace
+			if matches(account.GetName()) && sameNamespace {
+				return account
+			}
+		}
+	}
+	return nil
+}
+
+// metadataPaths are the fields of a resource that hold labels and annotations the chart renders
+// through its helpers: its own metadata, its pod template, and the job and pod templates of a CronJob.
+var metadataPaths = [][]string{
+	{metadataField},
+	{specField, "template", metadataField},
+	{specField, "jobTemplate", metadataField},
+	{specField, "jobTemplate", specField, "template", metadataField},
+}
+
+// The fields that hold the metadata and the spec of a resource.
+const (
+	metadataField = "metadata"
+	specField     = "spec"
+)
+
+// validateMetadata returns an error when a label or annotation of obj, or of its pod template, is one
+// that Kubernetes does not accept: a value that is not a string, such as a number without quotes, or
+// a key with Helm template text. kustomize writes neither, but a manifests file written by hand may.
+// The chart cannot merge the values into such a map, so the generation stops and says what to fix.
+func validateMetadata(obj *unstructured.Unstructured) error {
+	for _, metadata := range metadataPaths {
+		for _, field := range []string{"labels", "annotations"} {
+			entries, _, _ := unstructured.NestedFieldNoCopy(obj.Object, append(slices.Clone(metadata), field)...)
+			entriesMap, _ := entries.(map[string]any)
+			for _, key := range slices.Sorted(maps.Keys(entriesMap)) {
+				where := fmt.Sprintf("%s %s has the %s entry %q", obj.GetKind(), obj.GetName(), field, key)
+				if strings.Contains(key, "{{") || strings.Contains(key, "}}") {
+					return fmt.Errorf("%s, whose key has Helm template text. Kubernetes does not accept it as a "+
+						"label or annotation key. Remove the template text from the key", where)
+				}
+				value := entriesMap[key]
+				if _, isString := value.(string); !isString && value != nil {
+					return fmt.Errorf("%s set to %v, which is not a string. Kubernetes accepts only strings as "+
+						"label and annotation values. Quote the value", where, value)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // categorizeResource sorts a Kubernetes resource into the appropriate category based on kind and API version.
@@ -152,7 +240,7 @@ func (p *Parser) categorizeResource(obj *unstructured.Unstructured, resources *P
 	case kind == "CustomResourceDefinition":
 		resources.CustomResourceDefinitions = append(resources.CustomResourceDefinitions, obj)
 	case kind == "ServiceAccount":
-		resources.ServiceAccount = obj
+		resources.ExtraServiceAccounts = append(resources.ExtraServiceAccounts, obj)
 	case kind == "Role":
 		resources.Roles = append(resources.Roles, obj)
 	case kind == "ClusterRole":

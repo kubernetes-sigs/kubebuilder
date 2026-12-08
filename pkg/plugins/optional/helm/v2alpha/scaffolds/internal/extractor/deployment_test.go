@@ -69,6 +69,9 @@ const (
 	annotationDefaultContainer = "kubectl.kubernetes.io/default-container"
 )
 
+// valCustomName is a name of the manager container that is not the default one.
+const valCustomName = "custom-name"
+
 type deploymentOpts struct {
 	containers  []map[string]any
 	volumes     []any
@@ -203,6 +206,21 @@ var _ = Describe("DeploymentExtractor", func() {
 			Expect(c[keyName]).To(Equal("custom-manager"))
 		})
 
+		// An annotation may name a container that the pod does not have.
+		It("should use the container named manager when the annotation names none of the containers", func() {
+			d := makeDeployment(deploymentOpts{
+				annotations: map[string]string{annotationDefaultContainer: "missing"},
+				containers: []map[string]any{
+					{keyName: valSidecar, keyImage: valSidecarImage},
+					{keyName: valManager, keyImage: valMgrImage},
+				},
+			})
+			c := findManagerContainer(d, podSpec(d))
+			Expect(c).NotTo(BeNil())
+			Expect(c[keyName]).To(Equal(valManager))
+		})
+
+		// kubectl uses the first container when no annotation names another, and so does the chart.
 		It("should fall back to the first container when no name matches", func() {
 			d := makeDeployment(deploymentOpts{
 				containers: []map[string]any{
@@ -628,10 +646,32 @@ var _ = Describe("DeploymentExtractor", func() {
 			Expect(config.Manager.Image.Repository).To(Equal("controller"))
 		})
 
-		It("should fall back to containers[0] when no name matches", func() {
+		DescribeTable("should use the first container when no container has the manager name",
+			func(deploymentAnnotations map[string]string) {
+				deployment := makeDeployment(deploymentOpts{
+					containers: []map[string]any{
+						{keyName: valCustomName, keyImage: valControllerImage},
+						{keyName: valSidecar, keyImage: valSidecarImage},
+					},
+				})
+				deployment.SetAnnotations(deploymentAnnotations)
+
+				config, err := (&DeploymentExtractor{}).ExtractDeploymentConfig(deployment)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(config.Manager.Image.Repository).To(Equal("controller"))
+			},
+			Entry("no annotation names it", nil),
+			// kubectl reads the annotation on the pods, so the chart does not read it on the Deployment.
+			Entry("only the annotation of the Deployment's own metadata names another container",
+				map[string]string{annotationDefaultContainer: valSidecar}),
+		)
+
+		It("should use the container that the pod template annotation names", func() {
 			deployment := makeDeployment(deploymentOpts{
+				annotations: map[string]string{annotationDefaultContainer: valCustomName},
 				containers: []map[string]any{
-					{keyName: "custom-name", keyImage: valControllerImage},
+					{keyName: valSidecar, keyImage: valSidecarImage},
+					{keyName: valCustomName, keyImage: valControllerImage},
 				},
 			})
 

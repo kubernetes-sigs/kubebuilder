@@ -357,12 +357,11 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				Expect(err).NotTo(HaveOccurred())
 				contentStr := string(content)
 
-				if strings.Contains(contentStr, "app.kubernetes.io/name:") {
-					Expect(contentStr).To(ContainSubstring(`app.kubernetes.io/name: {{ include "`+chartName+`.name" . }}`),
-						"app.kubernetes.io/name label should use "+chartName+".name template in "+file.Name())
-					Expect(contentStr).NotTo(ContainSubstring("app.kubernetes.io/name: e2e-test"),
-						"app.kubernetes.io/name label should not be hardcoded in "+file.Name())
-				}
+				// The mergedLabels helper sets the name label from the chart name.
+				Expect(contentStr).To(ContainSubstring(`include "`+chartName+`.mergedLabels"`),
+					"the labels of "+file.Name()+" should come from the mergedLabels helper")
+				Expect(contentStr).NotTo(ContainSubstring("app.kubernetes.io/name: e2e-test"),
+					"app.kubernetes.io/name label should not be hardcoded in "+file.Name())
 			}
 
 			By("linting the generated chart")
@@ -428,9 +427,10 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				Expect(crds).NotTo(BeEmpty(), "the CRDs must be installed whatever the toggle says")
 			},
 			Entry("the default value", nil, true),
-			Entry("true", []string{"--set", "manager.enabled=true"}, true),
-			Entry("false: only the manager is skipped", []string{"--set", "manager.enabled=false"}, false),
-			Entry("removed, as in a values.yaml from before the value existed",
+			Entry("manager.enabled set to true", []string{"--set", "manager.enabled=true"}, true),
+			Entry("manager.enabled set to false: only the manager is skipped",
+				[]string{"--set", "manager.enabled=false"}, false),
+			Entry("manager.enabled removed, as in a values.yaml from before the value existed",
 				[]string{"--set", "manager.enabled=null"}, true),
 			Entry("manager.enabled set to the string \"true\"", []string{"--set-string", "manager.enabled=true"}, true),
 		)
@@ -532,10 +532,13 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 					"serviceAccount.name is required when serviceAccount.enabled is false. Set it to an existing " +
 						`ServiceAccount, or to "default" to use the default ServiceAccount of the namespace`))
 			},
-			Entry("name unset", []string{"--set", "serviceAccount.enabled=false"}),
-			Entry("name empty", []string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name="}),
-			Entry("name null", []string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=null"}),
-			Entry("toggle null, no name: behaves as disabled", []string{"--set", "serviceAccount.enabled=null"}),
+			Entry("serviceAccount.name not set", []string{"--set", "serviceAccount.enabled=false"}),
+			Entry("serviceAccount.name set to an empty string",
+				[]string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name="}),
+			Entry("serviceAccount.name set to null",
+				[]string{"--set", "serviceAccount.enabled=false", "--set", "serviceAccount.name=null"}),
+			Entry("serviceAccount.enabled set to null and no name, which reads as disabled",
+				[]string{"--set", "serviceAccount.enabled=null"}),
 		)
 
 		DescribeTable("keeps every binding subject consistent with the Deployment across RBAC scope modes",
@@ -705,17 +708,15 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			sa := serviceAccountDoc(renderChart())
 
 			Expect(sa).NotTo(BeEmpty(), "expected a ServiceAccount manifest in the render")
-			Expect(strings.Count(sa, "annotations:")).To(Equal(1),
-				"ServiceAccount must keep a single annotations: block, got:\n%s", sa)
-			Expect(sa).To(ContainSubstring("example.com/existing-annotation: preserved-value"))
+			Expect(annotationsIn(sa)).To(Equal(map[string]string{existingAnnotation: preservedValue}))
 		})
 
 		It("renders user-supplied annotations alongside the scaffolded one", func() {
 			sa := serviceAccountDoc(renderChart("--set", "serviceAccount.annotations.team=platform"))
 
-			Expect(strings.Count(sa, "annotations:")).To(Equal(1))
-			Expect(sa).To(ContainSubstring("example.com/existing-annotation: preserved-value"))
-			Expect(sa).To(ContainSubstring("team: platform"))
+			Expect(annotationsIn(sa)).To(Equal(map[string]string{
+				existingAnnotation: preservedValue, "team": "platform",
+			}))
 		})
 
 		DescribeTable("keeps existing annotations whatever their shape",
@@ -759,10 +760,10 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				"    example.com/keep: |+\n      first\n      second\n\n",
 				[]string{"--set", "serviceAccount.annotations.team=platform"},
 				map[string]string{"example.com/keep": "first\nsecond\n\n", "team": "platform"}),
-			Entry("a keep-chomped annotation with a trailing blank line when every custom annotation is already set",
+			Entry("a keep-chomped annotation with a trailing blank line replaced by a value",
 				"    example.com/keep: |+\n      first\n      second\n\n",
 				[]string{"--set", "serviceAccount.annotations.example\\.com/keep=other"},
-				map[string]string{"example.com/keep": "first\nsecond\n\n"}),
+				map[string]string{"example.com/keep": "other"}),
 			Entry("a multi-line annotation with lines like labels: and app.kubernetes.io/name:",
 				"    example.com/description: |\n      labels:\n        app.kubernetes.io/name: other\n", nil,
 				map[string]string{"example.com/description": "labels:\n  app.kubernetes.io/name: other\n"}),
@@ -786,21 +787,35 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(sa).NotTo(BeEmpty(), "expected a ServiceAccount manifest in the render")
 			Expect(strings.Count(sa, "labels:")).To(Equal(1),
 				"ServiceAccount must keep a single labels: block, got:\n%s", sa)
-			Expect(sa).To(ContainSubstring("env: prod"))
+			Expect(sa).To(ContainSubstring(`"env": "prod"`))
 		})
 
-		It("does not duplicate a scaffolded label a user tries to override", func() {
-			sa := serviceAccountDoc(renderChart(
-				"--set", "serviceAccount.labels.app\\.kubernetes\\.io/name=override"))
+		// Kubernetes reads {{ }} as plain text, so the chart renders it as kustomize deploys it.
+		It("renders template text in an annotation from config/ as written, unless the values set the key", func() {
+			const templateText = "{{ .Values.crew.team }}"
+			kustomizeYAML := strings.Replace(createKustomizeForServiceAccountRender("test-project"),
+				"kind: ServiceAccount\nmetadata:\n  labels:",
+				"kind: ServiceAccount\nmetadata:\n  annotations:\n"+
+					"    crew.testproject.org/team: '"+templateText+"'\n  labels:", 1)
+			Expect(kustomizeYAML).To(ContainSubstring("crew.testproject.org/team"))
+			annotations := func(setArgs ...string) map[string]string {
+				out, err := helmTemplate(kustomizeYAML, setArgs...)
+				Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+				accounts, err := renderedResourcesByKind(out, "ServiceAccount")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(accounts).To(HaveLen(1))
+				return accounts[0].GetAnnotations()
+			}
 
-			Expect(strings.Count(sa, "app.kubernetes.io/name:")).To(Equal(1),
-				"a user override must not add a second app.kubernetes.io/name label, got:\n%s", sa)
+			Expect(annotations()).To(HaveKeyWithValue("crew.testproject.org/team", templateText))
+			Expect(annotations("--set", "crew.team=deck")).To(HaveKeyWithValue("crew.testproject.org/team", templateText))
+			Expect(annotations("--set", "serviceAccount.annotations.crew\\.testproject\\.org/team=engine")).
+				To(HaveKeyWithValue("crew.testproject.org/team", "engine"))
 		})
 	})
 
 	// The manager Deployment merges manager.labels, manager.annotations, manager.pod.labels and
-	// manager.pod.annotations into the blocks Kustomize emitted, and each key renders once. These specs
-	// do not check which value is used when a key is in both config/ and the values.
+	// manager.pod.annotations into the blocks Kustomize emitted. Values replace keys from config/.
 	Context("Manager Deployment labels and annotations (rendered)", func() {
 		type renderedMetadata struct {
 			Labels      map[string]string `yaml:"labels"`
@@ -839,7 +854,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			podAnnotation      = "        kubectl.kubernetes.io/default-container: manager\n"
 		)
 
-		DescribeTable("keeps existing keys that are quoted or have multi-line values",
+		DescribeTable("renders existing keys that are quoted or have multi-line values once",
 			func(existing, replacement string, setArgs []string, check func(deployment, pod renderedMetadata)) {
 				kustomize := createKustomizeForServiceAccountRender("test-project")
 				Expect(kustomize).To(ContainSubstring(existing))
@@ -871,13 +886,13 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				func(deployment, _ renderedMetadata) {
 					Expect(deployment.Annotations).To(Equal(map[string]string{"example.com/keep": "first\nsecond\n\n"}))
 				}),
-			Entry("a keep-chomped pod annotation with a trailing blank line when every custom annotation is already set",
+			Entry("a keep-chomped pod annotation with a trailing blank line replaced by a value",
 				podAnnotation, podAnnotation+"        note: |+\n          first\n          second\n\n",
 				[]string{"--set", "manager.pod.annotations.note=other"},
 				func(_, pod renderedMetadata) {
 					Expect(pod.Annotations).To(Equal(map[string]string{
 						"kubectl.kubernetes.io/default-container": "manager",
-						"note": "first\nsecond\n\n",
+						"note": "other",
 					}))
 				}),
 			Entry("a Deployment annotation whose text ends with a line like labels:",
@@ -895,7 +910,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 					"    example.com/description: |\n      spec:\n      text\n    example.com/z-last: keep\n",
 				[]string{"--set", "manager.annotations.example\\.com/a-first=override"},
 				func(deployment, _ renderedMetadata) {
-					Expect(deployment.Annotations).To(HaveKey("example.com/a-first"))
+					Expect(deployment.Annotations).To(HaveKeyWithValue("example.com/a-first", "override"))
 					Expect(deployment.Annotations).To(HaveKeyWithValue("example.com/description", "spec:\ntext\n"))
 					Expect(deployment.Annotations).To(HaveKeyWithValue("example.com/z-last", "keep"))
 				}),
@@ -913,8 +928,13 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				podAnnotation, podAnnotation+"        note: |\n          Runs the manager.\n          labels:\n",
 				[]string{"--set", "manager.pod.labels.team=platform", "--set", "manager.pod.annotations.team=platform"},
 				func(_, pod renderedMetadata) {
+					// The pod template gets the Helm labels too.
 					Expect(pod.Labels).To(Equal(map[string]string{
-						"control-plane": "controller-manager", "team": "platform",
+						"app.kubernetes.io/managed-by": "Helm",
+						"app.kubernetes.io/name":       "test-project",
+						"helm.sh/chart":                "test-project-0.1.0",
+						"app.kubernetes.io/instance":   "my-release",
+						"control-plane":                "controller-manager", "team": "platform",
 					}))
 					Expect(pod.Annotations).To(Equal(map[string]string{
 						"kubectl.kubernetes.io/default-container": "manager",
@@ -926,20 +946,20 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				deploymentLabel, "    \"on\": original\n"+deploymentLabel,
 				[]string{"--set", "manager.labels.on=override"},
 				func(deployment, _ renderedMetadata) {
-					Expect(deployment.Labels).To(HaveKey("on"))
+					Expect(deployment.Labels).To(HaveKeyWithValue("on", "override"))
 				}),
 			Entry("a pod label with a quoted key",
 				podLabel, "        \"on\": original\n"+podLabel,
 				[]string{"--set", "manager.pod.labels.on=override"},
 				func(_, pod renderedMetadata) {
-					Expect(pod.Labels).To(HaveKey("on"))
+					Expect(pod.Labels).To(HaveKeyWithValue("on", "override"))
 					Expect(pod.Labels).To(HaveKeyWithValue("control-plane", "controller-manager"))
 				}),
 			Entry("a pod annotation with a quoted key",
 				podAnnotation, podAnnotation+"        \"on\": original\n",
 				[]string{"--set", "manager.pod.annotations.on=override"},
 				func(_, pod renderedMetadata) {
-					Expect(pod.Annotations).To(HaveKey("on"))
+					Expect(pod.Annotations).To(HaveKeyWithValue("on", "override"))
 					Expect(pod.Annotations).To(HaveKeyWithValue("kubectl.kubernetes.io/default-container", "manager"))
 				}),
 			Entry("a Deployment annotation with a quoted key",
@@ -951,7 +971,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				deploymentMetadata, deploymentMetadata+"  annotations:\n    \"on\": original\n",
 				[]string{"--set", "manager.annotations.on=override", "--set", "manager.annotations.team=platform"},
 				func(deployment, _ renderedMetadata) {
-					Expect(deployment.Annotations).To(HaveKey("on"))
+					Expect(deployment.Annotations).To(HaveKeyWithValue("on", "override"))
 					Expect(deployment.Annotations).To(HaveKeyWithValue("team", "platform"))
 				}),
 			Entry("a Deployment annotation with lines like labels: and app.kubernetes.io/name:",
@@ -1065,7 +1085,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(sm).NotTo(BeEmpty(), "expected a ServiceMonitor manifest in the render")
 			Expect(strings.Count(sm, "labels:")).To(Equal(1),
 				"ServiceMonitor must keep a single labels: block, got:\n%s", sm)
-			Expect(sm).To(ContainSubstring("team: platform"))
+			Expect(sm).To(ContainSubstring(`"team": "platform"`))
 		})
 
 		It("renders user-supplied annotations on the kustomize-derived ServiceMonitor", func() {
@@ -1077,20 +1097,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(sm).NotTo(BeEmpty(), "expected a ServiceMonitor manifest in the render")
 			Expect(strings.Count(sm, "annotations:")).To(Equal(1),
 				"ServiceMonitor must keep a single annotations: block, got:\n%s", sm)
-			Expect(sm).To(ContainSubstring("example.com/env: staging"))
-		})
-
-		It("does not duplicate a scaffolded label a user tries to override", func() {
-			sm := serviceMonitorDoc(renderChart(
-				"--set", "prometheus.enabled=true",
-				"--set", "prometheus.labels.control-plane=myvalue",
-			))
-
-			Expect(sm).NotTo(BeEmpty(), "expected a ServiceMonitor manifest in the render")
-			// omit strips keys already defined by the scaffolded labels block, so
-			// the user value must not appear; only the scaffolded value remains.
-			Expect(sm).NotTo(ContainSubstring("control-plane: myvalue"),
-				"the omit guard must prevent duplicating a scaffolded label, got:\n%s", sm)
+			Expect(sm).To(ContainSubstring(`"example.com/env": "staging"`))
 		})
 
 		It("merges into an existing annotations block instead of duplicating it", func() {
@@ -1103,10 +1110,9 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			sm := serviceMonitorDoc(out)
 
 			Expect(sm).NotTo(BeEmpty(), "expected a ServiceMonitor manifest in the render")
-			Expect(strings.Count(sm, "annotations:")).To(Equal(1),
-				"ServiceMonitor must keep a single annotations: block, got:\n%s", sm)
-			Expect(sm).To(ContainSubstring("example.com/existing-annotation: preserved-value"))
-			Expect(sm).To(ContainSubstring("team: platform"))
+			Expect(annotationsIn(sm)).To(Equal(map[string]string{
+				existingAnnotation: preservedValue, "team": "platform",
+			}))
 		})
 
 		It("does not render the ServiceMonitor when metrics are disabled", func() {
@@ -1139,7 +1145,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(sm).NotTo(BeEmpty(), "expected a ServiceMonitor manifest in the render")
 			Expect(strings.Count(sm, "labels:")).To(Equal(1),
 				"ServiceMonitor must keep a single labels: block, got:\n%s", sm)
-			Expect(sm).To(ContainSubstring("team: platform"))
+			Expect(sm).To(ContainSubstring(`"team": "platform"`))
 		})
 
 		It("renders user-supplied annotations on the static fallback ServiceMonitor", func() {
@@ -1151,20 +1157,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(sm).NotTo(BeEmpty(), "expected a ServiceMonitor manifest in the render")
 			Expect(strings.Count(sm, "annotations:")).To(Equal(1),
 				"ServiceMonitor must keep a single annotations: block, got:\n%s", sm)
-			Expect(sm).To(ContainSubstring("example.com/env: staging"))
-		})
-
-		It("does not duplicate a scaffolded label a user tries to override", func() {
-			sm := serviceMonitorDoc(renderChart(
-				"--set", "prometheus.enabled=true",
-				"--set", "prometheus.labels.control-plane=myvalue",
-			))
-
-			Expect(sm).NotTo(BeEmpty(), "expected a ServiceMonitor manifest in the render")
-			// omit strips keys already defined by the scaffolded labels block, so
-			// the user value must not appear; only the scaffolded value remains.
-			Expect(sm).NotTo(ContainSubstring("control-plane: myvalue"),
-				"the omit guard must prevent duplicating a scaffolded label, got:\n%s", sm)
+			Expect(sm).To(ContainSubstring(`"example.com/env": "staging"`))
 		})
 
 		It("does not render the ServiceMonitor when metrics are disabled", func() {
@@ -1215,40 +1208,81 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				"the CRD spec, including its nested metadata schema, must stay untouched")
 		}
 
-		It("renders the CRD metadata unchanged when no labels or annotations are set", func() {
+		// expectHelmLabels checks that labels are the Helm labels plus extra.
+		expectHelmLabels := func(labels map[string]string, extra map[string]string) {
+			Expect(labels).To(HaveLen(4 + len(extra)))
+			Expect(labels).To(HaveKeyWithValue("app.kubernetes.io/managed-by", "Helm"))
+			Expect(labels).To(HaveKeyWithValue("app.kubernetes.io/name", "test-project"))
+			Expect(labels).To(HaveKeyWithValue("app.kubernetes.io/instance", "my-release"))
+			Expect(labels).To(HaveKeyWithValue("helm.sh/chart", MatchRegexp(`^test-project-\d`)))
+			for key, value := range extra {
+				Expect(labels).To(HaveKeyWithValue(key, value))
+			}
+		}
+
+		It("renders the CRD annotations from config/ and the Helm labels when no values are set", func() {
 			crd, _ := renderCRD(createKustomizeWithControllerGenCRD())
 
 			Expect(crd.GetAnnotations()).To(Equal(map[string]string{
 				"helm.sh/resource-policy":               "keep",
 				"controller-gen.kubebuilder.io/version": "v0.23.0",
 			}))
-			Expect(crd.GetLabels()).To(BeEmpty())
+			expectHelmLabels(crd.GetLabels(), nil)
 		})
 
-		It("renders user-supplied labels and annotations without duplicating the CRD's own keys", func() {
+		It("renders the values in place of the CRD's own keys, each key once", func() {
 			kustomizeYAML := createKustomizeWithControllerGenCRD()
 			crd, doc := renderCRD(kustomizeYAML,
 				"--set", "crd.labels.team=platform",
-				"--set-string", "crd.annotations.argocd\\.argoproj\\.io/sync-options=ServerSideApply=true",
+				"--set-string", "crd.annotations.example\\.com/owner=platform",
 				"--set-string", "crd.annotations.helm\\.sh/resource-policy=delete",
 				"--set-string", "crd.annotations.controller-gen\\.kubebuilder\\.io/version=v0.0.0",
 			)
 
-			Expect(crd.GetLabels()).To(Equal(map[string]string{"team": "platform"}))
+			expectHelmLabels(crd.GetLabels(), map[string]string{"team": "platform"})
 			Expect(crd.GetAnnotations()).To(Equal(map[string]string{
-				"helm.sh/resource-policy":               "keep",
-				"controller-gen.kubebuilder.io/version": "v0.23.0",
-				"argocd.argoproj.io/sync-options":       "ServerSideApply=true",
+				"helm.sh/resource-policy":               "delete",
+				"controller-gen.kubebuilder.io/version": "v0.0.0",
+				"example.com/owner":                     "platform",
 			}))
 			Expect(strings.Count(doc, "helm.sh/resource-policy")).To(Equal(1))
 			Expect(strings.Count(doc, "controller-gen.kubebuilder.io/version")).To(Equal(1))
 			expectSpecUnchanged(crd, kustomizeYAML)
 		})
 
-		// Each entry replaces the CRD's own annotations with a different metadata shape. In every
-		// shape crd.keep alone controls helm.sh/resource-policy, and crd.labels and crd.annotations
-		// render exactly once.
-		DescribeTable("keeps helm.sh/resource-policy under crd.keep",
+		It("lets crd.labels replace the Helm labels, each key once", func() {
+			kustomizeYAML := createKustomizeWithControllerGenCRD()
+			crd, doc := renderCRD(kustomizeYAML,
+				"--set", "crd.labels.app\\.kubernetes\\.io/managed-by=from-values",
+				"--set", "crd.labels.app\\.kubernetes\\.io/instance=first-mate",
+			)
+
+			Expect(crd.GetLabels()).To(HaveKeyWithValue("app.kubernetes.io/managed-by", "from-values"))
+			Expect(crd.GetLabels()).To(HaveKeyWithValue(instanceLabelKey, "first-mate"))
+			Expect(crd.GetLabels()).To(HaveKeyWithValue(nameLabelKey, "test-project"))
+			Expect(strings.Count(doc, "app.kubernetes.io/managed-by")).To(Equal(1))
+			Expect(strings.Count(doc, instanceLabelKey)).To(Equal(1))
+			expectSpecUnchanged(crd, kustomizeYAML)
+		})
+
+		It("lets crd.labels replace a Helm label that config/ sets on the CRD, each key once", func() {
+			kustomizeYAML := strings.Replace(createKustomizeWithControllerGenCRD(),
+				"  name: cronjobs",
+				"  labels:\n    "+instanceLabelKey+": from-config\n  name: cronjobs", 1)
+			Expect(kustomizeYAML).To(ContainSubstring(instanceLabelKey + ": from-config"))
+
+			crd, doc := renderCRD(kustomizeYAML)
+			Expect(crd.GetLabels()).To(HaveKeyWithValue(instanceLabelKey, "from-config"))
+			Expect(strings.Count(doc, instanceLabelKey)).To(Equal(1))
+
+			crd, doc = renderCRD(kustomizeYAML, setStringFlag, "crd.labels.app\\.kubernetes\\.io/instance=mine")
+			Expect(crd.GetLabels()).To(HaveKeyWithValue(instanceLabelKey, "mine"))
+			Expect(strings.Count(doc, instanceLabelKey)).To(Equal(1))
+			expectSpecUnchanged(crd, kustomizeYAML)
+		})
+
+		// Each entry replaces the CRD's own annotations with a different metadata shape.
+		DescribeTable("renders helm.sh/resource-policy when crd.keep is true or crd.annotations sets it",
 			func(crdMetadata string) {
 				kustomizeYAML := strings.Replace(createKustomizeWithControllerGenCRD(),
 					"metadata:\n  annotations:\n    controller-gen.kubebuilder.io/version: v0.23.0\n  name: cronjobs",
@@ -1260,15 +1294,28 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				Expect(strings.Count(doc, "helm.sh/resource-policy")).To(Equal(1))
 				expectSpecUnchanged(crd, kustomizeYAML)
 
+				crd, _ = renderCRD(kustomizeYAML, "--set", "crd.keep=false")
+				Expect(crd.GetAnnotations()).NotTo(HaveKey("helm.sh/resource-policy"))
+
+				// A null in crd.annotations is no value, so crd.keep decides the policy, also over config/.
+				nullPolicy := filepath.Join(tmpDir, "null-policy.yaml")
+				Expect(os.WriteFile(nullPolicy,
+					[]byte("crd:\n  annotations:\n    helm.sh/resource-policy: null\n"), 0o644)).To(Succeed())
+				crd, _ = renderCRD(kustomizeYAML, "-f", nullPolicy, "--set", "crd.keep=false")
+				Expect(crd.GetAnnotations()).NotTo(HaveKey("helm.sh/resource-policy"))
+				crd, _ = renderCRD(kustomizeYAML, "-f", nullPolicy, "--set", "crd.keep=true")
+				Expect(crd.GetAnnotations()).To(HaveKeyWithValue("helm.sh/resource-policy", "keep"))
+
 				crd, doc = renderCRD(kustomizeYAML,
 					"--set", "crd.keep=false",
 					"--set", "crd.labels.team=platform",
 					"--set-string", "crd.annotations.helm\\.sh/resource-policy=keep",
-					"--set-string", "crd.annotations.argocd\\.argoproj\\.io/sync-options=ServerSideApply=true",
+					"--set-string", "crd.annotations.example\\.com/owner=platform",
 				)
-				Expect(crd.GetLabels()).To(Equal(map[string]string{"team": "platform"}))
+				expectHelmLabels(crd.GetLabels(), map[string]string{"team": "platform"})
 				Expect(crd.GetAnnotations()).To(Equal(map[string]string{
-					"argocd.argoproj.io/sync-options": "ServerSideApply=true",
+					"helm.sh/resource-policy": "keep",
+					"example.com/owner":       "platform",
 				}))
 				Expect(doc).NotTo(ContainSubstring(": null"))
 				expectSpecUnchanged(crd, kustomizeYAML)
@@ -1276,6 +1323,51 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Entry("when the CRD has no annotations of its own", ""),
 			Entry("when the CRD has null labels and annotations", "  annotations: null\n  labels: null\n"),
 			Entry("when the CRD already sets the policy", "  annotations:\n    helm.sh/resource-policy: keep\n"),
+		)
+	})
+
+	// yaml.v3 fails on a key rendered twice.
+	Context("Values that replace existing labels and annotations (rendered)", func() {
+		type metadata struct {
+			Labels      map[string]string `yaml:"labels,omitempty"`
+			Annotations map[string]string `yaml:"annotations,omitempty"`
+		}
+		decode := func(doc string) metadata {
+			var resource struct {
+				Metadata metadata `yaml:"metadata"`
+			}
+			Expect(doc).NotTo(BeEmpty())
+			Expect(yaml.Unmarshal([]byte(doc), &resource)).To(Succeed(), "got:\n%s", doc)
+			return resource.Metadata
+		}
+
+		DescribeTable("uses every label set in the values, the Helm labels included",
+			func(kustomize, valuesKey string, doc func(string) string) {
+				labels := map[string]string{
+					"app.kubernetes.io/managed-by": "argocd",
+					"app.kubernetes.io/name":       "fleet",
+					"app.kubernetes.io/instance":   "first-mate",
+					"helm.sh/chart":                "test-project-0.2.0",
+					"control-plane":                "controller",
+					"crew.testproject.org/team":    "deck",
+				}
+				args := make([]string, 0, 4+2*len(labels))
+				args = append(args, "--set", "metrics.enabled=true", "--set", "prometheus.enabled=true")
+				for key, value := range labels {
+					args = append(args, "--set", valuesKey+"."+strings.ReplaceAll(key, ".", "\\.")+"="+value)
+				}
+
+				out, err := helmTemplate(kustomize, args...)
+				Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+				got := decode(doc(out)).Labels
+				Expect(got).To(Equal(labels))
+			},
+			Entry("the ServiceAccount labels set in serviceAccount.labels",
+				createKustomizeForServiceAccountRender("test-project"), "serviceAccount.labels", serviceAccountDoc),
+			Entry("on the ServiceMonitor from config/",
+				createKustomizeWithServiceMonitor("test-project"), "prometheus.labels", serviceMonitorDoc),
+			Entry("on the ServiceMonitor the chart adds when config/ has none",
+				createBasicKustomizeOutput("test-project"), "prometheus.labels", serviceMonitorDoc),
 		)
 	})
 
@@ -1917,8 +2009,13 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(crd).To(ContainSubstring("strategy: Webhook"))
 			Expect(crd).To(ContainSubstring("name: my-release-test-project-webhook-service"))
 			Expect(crd).To(ContainSubstring("namespace: my-namespace"))
-			Expect(crd).To(ContainSubstring("keep\n    team: platform\n  labels:\n    team: platform\n"),
-				"crd.annotations and crd.labels must render on the conversion CRD")
+			crds, err := renderedResourcesByKind(out, "CustomResourceDefinition")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(crds).To(HaveLen(1))
+			Expect(crds[0].GetLabels()).To(HaveKeyWithValue("team", "platform"),
+				"crd.labels must render on the conversion CRD")
+			Expect(crds[0].GetAnnotations()).To(HaveKeyWithValue("team", "platform"),
+				"crd.annotations must render on the conversion CRD")
 			Expect(networkPolicyDoc(out, "-allow-webhook-traffic")).To(ContainSubstring("port: 9443"),
 				"the webhook NetworkPolicy must render with webhook.enabled defaulting to true")
 
@@ -3431,6 +3528,8 @@ subjects:
 `
 }
 
+// createKustomizeWithServiceAccountNameLabel labels the manager pods and selector with a
+// serviceAccountName key that must stay as written.
 func createKustomizeWithServiceAccountNameLabel(projectName string) string {
 	return strings.NewReplacer(
 		"    matchLabels:\n      control-plane: controller-manager\n",
@@ -4199,5 +4298,20 @@ data:
 `
 }
 
-// createKustomizeWithServiceAccountNameLabel labels the manager pods and selector with a
-// serviceAccountName key that must stay as written.
+// existingAnnotation is the annotation the ServiceAccount and the ServiceMonitor have in config/.
+const (
+	existingAnnotation = "example.com/existing-annotation"
+	preservedValue     = "preserved-value"
+)
+
+// annotationsIn decodes the annotations of the rendered resource doc. yaml.v3 fails on a key
+// rendered twice, such as a second annotations block.
+func annotationsIn(doc string) map[string]string {
+	var rendered struct {
+		Metadata struct {
+			Annotations map[string]string `yaml:"annotations"`
+		} `yaml:"metadata"`
+	}
+	ExpectWithOffset(1, yaml.Unmarshal([]byte(doc), &rendered)).To(Succeed(), "got:\n%s", doc)
+	return rendered.Metadata.Annotations
+}

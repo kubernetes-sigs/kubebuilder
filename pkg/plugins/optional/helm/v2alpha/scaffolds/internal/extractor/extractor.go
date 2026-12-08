@@ -89,6 +89,18 @@ func (e *Extractor) Extract(resources *ResourceSet, projectName string) (*Extrac
 		e.deploymentExtractor.RemoveExtractedVolumes(resources.Deployment)
 	}
 
+	// The chart renders these two values with tpl, so their pod selectors follow nameOverride and
+	// the release namespace.
+	selectors := selectorTemplates{
+		detectedPrefix: metadata.DetectedPrefix, chartName: projectName, managerNamespace: metadata.ManagerNamespace,
+	}
+	if values.Manager.Affinity != nil {
+		values.Manager.Affinity, _ = selectors.apply(values.Manager.Affinity).(map[string]any)
+	}
+	if values.Manager.TopologySpreadConstraints != nil {
+		values.Manager.TopologySpreadConstraints, _ = selectors.apply(values.Manager.TopologySpreadConstraints).([]any)
+	}
+
 	return &Extraction{
 		Metadata: metadata,
 		Features: features,

@@ -2,23 +2,15 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with include "project-v4-with-plugins.mergedAnnotations" (dict "values" .Values.manager.annotations) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+  {{- $manifestLabels := dict "control-plane" "controller-manager" }}
   labels:
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
-    app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . }}
-    helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    control-plane: controller-manager
-    {{- with .Values.manager.labels }}
-    {{- with omit . "app.kubernetes.io/managed-by" "app.kubernetes.io/name" "helm.sh/chart" "app.kubernetes.io/instance" "control-plane" }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
-    {{- end }}
+    {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $ "manifest" $manifestLabels "values" .Values.manager.labels) | nindent 4 }}
   name: {{ include "project-v4-with-plugins.resourceName" (dict "suffix" "controller-manager" "context" $) }}
   namespace: {{ .Release.Namespace }}
-  {{- if .Values.manager.annotations }}
-  annotations:
-    {{- toYaml .Values.manager.annotations | nindent 4 }}
-  {{- end }}
 spec:
   {{- with .Values.manager.strategy }}
   strategy: {{ toYaml . | nindent 6 }}
@@ -26,35 +18,23 @@ spec:
   replicas: {{ .Values.manager.replicas }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . }}
+      app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . | quote }}
       control-plane: controller-manager
   template:
     metadata:
+      {{- $managerPodValues := .Values.manager.pod | default dict }}
+      {{- include "project-v4-with-plugins.failOnSelectorLabels" (dict "values" $managerPodValues.labels "selectorKeys" (list "app.kubernetes.io/name" "control-plane")) }}
+      {{- $podManifestAnnotations := dict "kubectl.kubernetes.io/default-container" "manager" }}
+      {{- with include "project-v4-with-plugins.mergedAnnotations" (dict "manifest" $podManifestAnnotations "values" $managerPodValues.annotations) }}
       annotations:
-        kubectl.kubernetes.io/default-container: manager
-        {{- with .Values.manager.pod }}
-        {{- with .annotations }}
-        {{- with omit . "kubectl.kubernetes.io/default-container" }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
-        {{- end }}
-        {{- end }}
+        {{- . | nindent 8 }}
+      {{- end }}
+      {{- $podManifestLabels := dict "control-plane" "controller-manager" }}
       labels:
-        app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . }}
-        helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
-        app.kubernetes.io/instance: {{ .Release.Name }}
-        app.kubernetes.io/managed-by: {{ .Release.Service }}
-        control-plane: controller-manager
-        {{- with .Values.manager.pod }}
-        {{- with .labels }}
-        {{- with omit . "app.kubernetes.io/name" "helm.sh/chart" "app.kubernetes.io/instance" "app.kubernetes.io/managed-by" "control-plane" }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
-        {{- end }}
-        {{- end }}
+        {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $ "manifest" $podManifestLabels "values" $managerPodValues.labels) | nindent 8 }}
     spec:
       {{- with .Values.manager.topologySpreadConstraints }}
-      topologySpreadConstraints: {{ toYaml . | nindent 10 }}
+      topologySpreadConstraints: {{ tpl (toYaml .) $ | nindent 10 }}
       {{- end }}
       {{- with .Values.manager.priorityClassName }}
       priorityClassName: {{ . | quote }}
@@ -63,7 +43,7 @@ spec:
       tolerations: {{ toYaml . | nindent 10 }}
       {{- end }}
       {{- with .Values.manager.affinity }}
-      affinity: {{ toYaml . | nindent 10 }}
+      affinity: {{ tpl (toYaml .) $ | nindent 10 }}
       {{- end }}
       {{- with .Values.manager.nodeSelector }}
       nodeSelector: {{ toYaml . | nindent 10 }}
@@ -106,9 +86,9 @@ spec:
           {{- toYaml .Values.manager.env | nindent 10 }}
           {{- end }}
           {{- if kindIs "map" .Values.manager.envOverrides }}
-          {{- range $k, $v := .Values.manager.envOverrides }}
-          - name: {{ $k }}
-            value: {{ $v | quote }}
+          {{- range $name, $value := .Values.manager.envOverrides }}
+          - name: {{ $name }}
+            value: {{ $value | quote }}
           {{ end }}
           {{- end }}
           {{- else }}

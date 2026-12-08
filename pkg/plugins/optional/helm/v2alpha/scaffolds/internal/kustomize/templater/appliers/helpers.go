@@ -22,24 +22,56 @@ import (
 	"strconv"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
-var defaultContainerPattern = regexp.MustCompile(
-	`(?m)^\s*` + regexp.QuoteMeta(common.DefaultContainerAnnotation) + `:\s+(\S+)`,
-)
-
-// GetDefaultContainerName extracts the container name from kubectl.kubernetes.io/default-container annotation.
-// This allows the Helm plugin to work with any container name, not just "manager".
-// If the annotation is not found, it falls back to "manager" for backward compatibility.
-func GetDefaultContainerName(yamlContent string) string {
-	matches := defaultContainerPattern.FindStringSubmatch(yamlContent)
-	if len(matches) > 1 {
-		return matches[1]
+// ManagerContainerNameOf returns the name of the manager container of deployment, as
+// common.ManagerContainerName reads it from the annotations of its pod template.
+func ManagerContainerNameOf(deployment *unstructured.Unstructured) string {
+	if deployment == nil {
+		return common.DefaultManagerContainerName
 	}
-	return common.DefaultManagerContainerName
+	annotations, _, _ := unstructured.NestedStringMap(deployment.Object, "spec", "template", "metadata", "annotations")
+	return common.ManagerContainerName(annotations)
+}
+
+// podTemplateMetadataLine returns the index of the direct "metadata:" child of the first
+// "template:" key, or -1. It returns false when there is no pod template.
+func podTemplateMetadataLine(lines []string) (int, bool) {
+	inBlockScalar := blockScalarLines(lines)
+	templateIndent, childIndent := -1, -1
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if inBlockScalar[i] || trimmed == "" {
+			continue
+		}
+		indent := leadingIndent(line)
+		switch {
+		case templateIndent < 0:
+			if trimmed == common.YamlKeyTemplate {
+				templateIndent = indent
+			}
+		case indent <= templateIndent:
+			return -1, true
+		default:
+			if childIndent < 0 {
+				childIndent = indent
+			}
+			if trimmed == common.YamlKeyMetadata && indent == childIndent {
+				return i, true
+			}
+		}
+	}
+	return -1, templateIndent >= 0
+}
+
+// leadingIndent returns the indentation width of line.
+func leadingIndent(line string) int {
+	_, indent := LeadingWhitespace(line)
+	return indent
 }
 
 // LeadingWhitespace extracts the leading whitespace from a line.
@@ -49,9 +81,6 @@ func LeadingWhitespace(line string) (string, int) {
 	indentLen := len(line) - len(trimmed)
 	return line[:indentLen], indentLen
 }
-
-// controllerManagerName is the name suffix and control-plane label value of the manager.
-const controllerManagerName = "controller-manager"
 
 // blockScalarRegex matches a line whose value starts a multi-line block scalar, such as "key: |",
 // "key: >-" or "- |2". The first group is set when the scalar is a list item.
@@ -63,7 +92,7 @@ func blockScalarLines(lines []string) []bool {
 	inside := make([]bool, len(lines))
 	parentIndent := -1
 	for i, line := range lines {
-		_, indent := LeadingWhitespace(line)
+		indent := leadingIndent(line)
 		if parentIndent >= 0 && (strings.TrimSpace(line) == "" || indent > parentIndent) {
 			inside[i] = true
 			continue
@@ -110,13 +139,13 @@ var hiddenLineRegex = regexp.MustCompile(`(?m)^[ \t]*__kubebuilder_hidden_line_(
 // IsManagerDeployment reports whether resource is the controller-manager Deployment.
 // Annotation is not checked — any extra Deployment may carry it, causing false positives.
 func IsManagerDeployment(resource *unstructured.Unstructured) bool {
-	if resource.GetLabels()["control-plane"] == controllerManagerName {
+	if resource.GetLabels()[common.LabelControlPlane] == common.ControlPlaneManager {
 		return true
 	}
 	if names := ExtractContainerNames(resource); names["manager"] {
 		return true
 	}
-	return strings.Contains(resource.GetName(), controllerManagerName)
+	return strings.Contains(resource.GetName(), common.ControlPlaneManager)
 }
 
 // wrapWebhookCertificateBlock wraps a webhook certificate block with its feature conditions.
@@ -145,6 +174,7 @@ const (
 	k8sObjectSpecField     = "spec"
 	k8sObjectTemplateField = "template"
 	k8sContainersFieldName = "containers"
+	k8sObjectMetadataField = "metadata"
 )
 
 var (
@@ -156,19 +186,31 @@ var (
 	}
 )
 
-// FindManagerContainerRange returns the 0-based inclusive line range [start, end]
-// of the manager container in yamlContent.
-// Returns (-1, -1) when not found; callers use this to restrict substitutions to the manager only.
-func FindManagerContainerRange(yamlContent string) (int, int) {
-	name := GetDefaultContainerName(yamlContent)
+// FindManagerContainerRange returns the 0-based inclusive line range [start, end] of the manager
+// container in yamlContent: the container named name, which ManagerContainerNameOf returns, or else
+// the one named manager, or else the first container, which is also the one kubectl uses when no
+// annotation names another.
+// Returns (-1, -1) when there is no container; callers use this to restrict substitutions to the
+// manager only.
+func FindManagerContainerRange(yamlContent, name string) (int, int) {
 	lines := strings.Split(yamlContent, "\n")
-
 	listLine, listIndent := findListField(lines, k8sContainersFieldName+":")
 	if listLine < 0 {
 		return -1, -1
 	}
+	// An annotation may name a container that the pod does not have.
+	for _, candidate := range []string{name, common.DefaultManagerContainerName} {
+		if start, end := containerRange(lines, listLine, listIndent, candidate); start >= 0 {
+			return start, end
+		}
+	}
+	return containerRange(lines, listLine, listIndent, "")
+}
 
-	nameField := "name: " + name
+// containerRange returns the line range of the item named name in the list whose key is at
+// listLine, or of its first item when name is empty. Returns (-1, -1) when there is none.
+func containerRange(lines []string, listLine, listIndent int, name string) (int, int) {
+	matches := func(field string) bool { return name == "" || isNameField(field, name) }
 	itemStart := -1
 	itemChildIndent := -1
 	found := false
@@ -178,10 +220,10 @@ func FindManagerContainerRange(yamlContent string) (int, int) {
 		if trimmed == "" {
 			continue
 		}
-		_, indent := LeadingWhitespace(lines[i])
+		indent := leadingIndent(lines[i])
 
 		if indent > listIndent {
-			if itemStart >= 0 && indent == itemChildIndent && trimmed == nameField {
+			if itemStart >= 0 && indent == itemChildIndent && matches(trimmed) {
 				found = true
 			}
 			continue
@@ -195,7 +237,7 @@ func FindManagerContainerRange(yamlContent string) (int, int) {
 		}
 		itemStart = i
 		itemChildIndent = indent + 2
-		if trimmed == "- "+nameField {
+		if matches(strings.TrimPrefix(trimmed, "- ")) {
 			found = true
 		}
 	}
@@ -205,10 +247,22 @@ func FindManagerContainerRange(yamlContent string) (int, int) {
 	return -1, -1
 }
 
+// isNameField reports whether field, a "key: value" line, is the name key with the value name.
+// It decodes the value, so name: "123" matches 123: kustomize quotes a name that YAML would read
+// as a number or a boolean.
+func isNameField(field, name string) bool {
+	value, isName := strings.CutPrefix(field, "name:")
+	if !isName {
+		return false
+	}
+	var decoded string
+	return yaml.Unmarshal([]byte(value), &decoded) == nil && decoded == name
+}
+
 func findListField(lines []string, field string) (int, int) {
 	for i, line := range lines {
 		if strings.TrimSpace(line) == field {
-			_, indent := LeadingWhitespace(line)
+			indent := leadingIndent(line)
 			return i, indent
 		}
 	}

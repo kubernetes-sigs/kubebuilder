@@ -39,7 +39,8 @@ uses the latest `dist/install.yaml`. On the first run, the command also adds Hel
 ### Regenerate the chart
 
 Run the same command after you change your project. The plugin always regenerates the templates
-that come from the kustomize output.
+that come from the kustomize output, and `templates/_labels.tpl`, which holds the helpers for labels
+and annotations. Do not edit `_labels.tpl`; put your own helpers in another file.
 
 The plugin never overwrites `Chart.yaml`. It also keeps these files, which you may have edited:
 
@@ -52,7 +53,11 @@ The plugin never overwrites `Chart.yaml`. It also keeps these files, which you m
 - `templates/network-policy/allow-webhook-traffic.yaml`
 - `.github/workflows/test-chart.yml`
 
-To regenerate these files, use `--force`:
+The plugin keeps the ServiceMonitor and NetworkPolicy files only when it adds them as defaults. When
+your kustomize output has a ServiceMonitor or a NetworkPolicy, the plugin converts it and regenerates
+its file on every run.
+
+To regenerate the kept files, use `--force`:
 
 ```bash
 kubebuilder edit --plugins=helm/v2-alpha --force
@@ -89,6 +94,7 @@ The chart layout mirrors your `config/` directory:
 └── templates/
     ├── NOTES.txt
     ├── _helpers.tpl
+    ├── _labels.tpl              # Helpers for labels and annotations (always regenerated)
     ├── rbac/
     │   ├── controller-manager.yaml
     │   ├── leader-election-role.yaml
@@ -159,6 +165,17 @@ manifests do not use, such as `imagePullSecrets`, `priorityClassName`, `topology
 `nameOverride`, and custom labels, stay commented out. The templates render these fields only when
 you set them.
 
+The plugin copies the affinity and topology spread constraints of the manager pods from `config/` to
+`manager.affinity` and `manager.topologySpreadConstraints`. The chart renders these two values as
+templates, so:
+
+- A pod selector on `app.kubernetes.io/name` follows `nameOverride`, and the manager namespace in a
+  term follows the release namespace. The plugin writes both as template text, such as
+  `'{{ include "<chart>.name" . }}'`.
+- You can use template text in your own values for these two options.
+- A `namespaceSelector` and a node affinity keep the values of `config/`, because they select
+  namespaces and nodes, which the chart does not create.
+
 Example:
 
 ```yaml
@@ -186,7 +203,8 @@ helm install my-release ./dist/chart --namespace my-project-system --create-name
 Each component has an `enabled` toggle. `manager.enabled` (default `true`) installs the manager
 Deployment. A `values.yaml` without this key still installs the manager.
 
-To install only the CRDs and RBAC, turn off the manager and the optional components:
+To install only the CRDs and RBAC, turn off the manager and the optional components. This does not
+work when your CRDs use a conversion webhook (see below):
 
 ```bash
 helm install my-release ./dist/chart \
@@ -205,7 +223,7 @@ the webhook server off. Similarly, `metrics.enabled=false` passes `--metrics-bin
 Charts with CRD conversion webhooks fail to render with `webhook.enabled=false`, because the API
 server needs the webhook Service to convert custom resources.
 
-<aside class="note warning" role="note">
+<aside class="warning" role="note">
 <p class="note-title">Requires controller-runtime v0.25.0 or later</p>
 
 Older controller-runtime releases treat `--webhook-port=-1` as the default `9443`. The manager then
@@ -272,9 +290,30 @@ helm install my-operator ./dist/chart --set manager.healthProbeBindAddress=:8082
   makes the manager exit with `flag provided but not defined`.
 - `0`: the chart passes `--health-probe-bind-address=0` to turn the server off, and renders no
   `health` port and no probes. Kubernetes then cannot restart a manager that stops responding, and
-  sends traffic to the Pod before the manager is ready.
-- Host: the kubelet sends probes to the Pod IP. Leave the host empty or use one that covers the Pod
+  sends traffic to the pod before the manager is ready.
+- Host: the kubelet sends probes to the pod IP. Leave the host empty or use one that covers the pod
   IP, such as `0.0.0.0`. The probes cannot reach a loopback host, such as `localhost` or `127.0.0.1`.
+
+### Manager container
+
+When it generates the chart, the plugin applies the `manager` values, such as `manager.image` and
+`manager.args`, to one container of the manager Deployment. It finds that container in this order:
+
+1. The container named by the `kubectl.kubernetes.io/default-container` annotation on the pod
+   template, where kubectl reads it, if the pod has that container. Kubebuilder scaffolds this
+   annotation.
+2. The container named `manager`.
+3. The first container, which is also the one kubectl uses when no annotation names another.
+
+The plugin does not read the annotation on the Deployment's own metadata, because kubectl does not
+read it there. It logs a warning when only the Deployment has it.
+
+When your manifests have more than one Deployment, only the manager Deployment gets the `manager`
+values. The plugin finds it by the `control-plane: controller-manager` label, then by the
+`default-container` annotation, a container named `manager`, or `controller-manager` in its name.
+
+A value for that annotation in `manager.annotations` or `manager.pod.annotations` changes only the
+rendered annotation. It does not change which container the plugin applies the values to.
 
 ### Manager arguments
 
@@ -298,7 +337,7 @@ the wrong port.
 
 ### NetworkPolicy
 
-Set `networkPolicy.enabled: true` to install NetworkPolicy resources for the manager Pod:
+Set `networkPolicy.enabled: true` to install NetworkPolicy resources for the manager pod:
 
 ```bash
 helm install my-release ./dist/chart --set networkPolicy.enabled=true
@@ -310,7 +349,7 @@ regenerates them. Otherwise, the plugin adds a default metrics policy and, if th
 webhooks, a default webhook policy.
 
 The metrics policy renders only when `metrics.enabled` is also `true`. It allows ingress only from
-Pods in namespaces with the label `metrics: enabled`. Label each namespace that scrapes metrics:
+pods in namespaces with the label `metrics: enabled`. Label each namespace that scrapes metrics:
 
 ```bash
 kubectl label namespace <namespace> metrics=enabled
@@ -328,8 +367,8 @@ Set custom labels and annotations for each resource:
 | Resource | Labels | Annotations |
 |---|---|---|
 | Deployment | `manager.labels` | `manager.annotations` |
-| Pods | `manager.pod.labels` | `manager.pod.annotations` |
-| ServiceAccount | `serviceAccount.labels` | `serviceAccount.annotations` |
+| Manager pods | `manager.pod.labels` | `manager.pod.annotations` |
+| The ServiceAccount the manager runs as | `serviceAccount.labels` | `serviceAccount.annotations` |
 | ServiceMonitor | `prometheus.labels` | `prometheus.annotations` |
 | Every CRD in the chart | `crd.labels` | `crd.annotations` |
 
@@ -352,9 +391,151 @@ crd:
     example.com/team: platform
 ```
 
-A key that the resource already sets in your manifests, such as `control-plane` on the manager Pods
-or `controller-gen.kubebuilder.io/version` on a CRD, keeps its value. `crd.keep` controls the
-`helm.sh/resource-policy` annotation, which `crd.annotations` cannot set.
+#### How the chart merges labels and annotations
+
+The chart builds each labels map in three steps. A later step replaces the same key from an earlier
+one:
+
+1. The labels that Helm recommends: `app.kubernetes.io/managed-by`, `app.kubernetes.io/name`,
+   `app.kubernetes.io/instance`, and `helm.sh/chart`.
+2. The labels from your manifests in `config/`. The plugin does not keep the
+   `app.kubernetes.io/managed-by: kustomize` and `app.kubernetes.io/name: <project>` labels that
+   kustomize adds, so the Helm values of these labels stay.
+3. The labels from the values.
+
+Annotations use steps 2 and 3. A key set to `null` in the values changes nothing: the value from
+`config/` or from the chart stays.
+
+For example, when `config/` sets `example.com/team: platform` on the Deployment:
+
+```yaml
+manager:
+  labels:
+    example.com/team: payments  # Replaces platform
+    example.com/tier: backend   # Adds a label
+```
+
+#### Keys the chart controls
+
+| Key | Option | What happens when you set it |
+|---|---|---|
+| A label that a selector uses to find the manager pods, by default `app.kubernetes.io/name` and `control-plane` | `manager.pod.labels` | The render fails with an error that names the label. Remove the label from the values. |
+| `helm.sh/resource-policy` | `crd.annotations` | The value replaces it. Without a value, the chart sets it only when `crd.keep` is `true`. |
+| `cert-manager.io/inject-ca-from` | `crd.annotations` | The value replaces it. Without a value, the chart keeps the annotation from `config/`, which a CRD with a conversion webhook has, only when `certManager.enabled` is `true`. |
+| `kubectl.kubernetes.io/default-container` | `manager.annotations`, `manager.pod.annotations` | The value replaces the annotation only. See [Manager container](#manager-container). |
+
+The chart protects the selector labels because Kubernetes does not allow changing the selector of a
+Deployment, and the other selectors would stop matching the pods:
+
+- The selectors are the Deployment's own selector, and the selector of each resource in your
+  manifests that matches the manager pods, such as a Service, a NetworkPolicy, or a
+  PodDisruptionBudget.
+- The chart does not read the peers of a NetworkPolicy (`ingress.from`, `egress.to`), pod affinity
+  terms, or topology spread constraints. If you set another label that one of them uses in
+  `manager.pod.labels`, update it there too.
+- When one of these selectors, or the selector of another workload, excludes a Helm label with
+  `DoesNotExist` or `NotIn`, the pods it selects do not get that label, so the selector still
+  matches them.
+
+#### Value formats
+
+- Every label and annotation value must be a string, and renders as a quoted string.
+- A value that is not a string fails the render. The error names the key and the value, and says how to fix it.
+  This covers a number, a boolean, a map, and a list.
+- A labels or annotations option, such as `manager.labels`, must be a map. Any other value fails the
+  render. With `--set`, name the key: `--set manager.labels.team=deck`.
+- A label or annotation in your manifests that Kubernetes does not accept stops the chart generation
+  with an error that names the resource and the entry: a value that is not a string, such as a number
+  without quotes in a file you pass with `--manifests`, or a key with `{{ }}` text.
+- With `--set`, quote the argument and escape the dots in the key:
+  `--set 'serviceAccount.annotations.eks\.amazonaws\.com/role-arn=VALUE'`. Without the escapes, Helm
+  reads the key as a map, which fails the render.
+
+<aside class="note" role="note">
+<p class="note-title">Quote values that look like numbers or booleans</p>
+
+Kubernetes accepts only strings as label and annotation values. The API server rejects
+`example.com/version: 1.10` in a plain manifest, because `1.10` without quotes is a number.
+
+A chart could turn the number into text, but the text would be wrong. YAML reads `1.10`, `007`, and
+`no` without quotes as a number or a boolean. Helm reads the values before the chart renders, so the
+chart receives `1.1`, `7`, and `false`. The text you typed is gone, and the chart cannot restore it.
+
+So the chart fails the render instead of changing your text:
+
+```text
+the label or annotation "example.com/version" must be a string, but got 1.1. Quote the value, or
+use --set-string. With --set, escape the dots in the key, such as example\.com/team
+```
+
+Quote the value in a values file:
+
+```yaml
+manager:
+  labels:
+    example.com/version: "1.10"
+    example.com/build: "007"
+    example.com/canary: "no"
+```
+
+On the command line, use `--set-string` instead of `--set`:
+
+```bash
+helm install my-operator ./dist/chart --set-string 'manager.labels.example\.com/build=7'
+```
+
+</aside>
+
+#### StatefulSet volume claim templates
+
+The `volumeClaimTemplates` of a StatefulSet stay as `config/` has them and do not get the Helm labels,
+because Kubernetes does not allow changing a claim template.
+
+#### Selectors and `nameOverride`
+
+With `nameOverride`, the `app.kubernetes.io/name` value follows the chart name in every label and in
+every selector of the objects that the chart creates, in both the `matchLabels` and the
+`matchExpressions` form, whatever namespaces the selector reaches. This includes NetworkPolicy peers,
+pod affinity terms, topology spread constraints, and the aggregation rule of a ClusterRole.
+
+The name keeps the value of `config/` only where the chart cannot or must not change it:
+
+| Where | Why |
+|---|---|
+| `namespaceSelector`, `nodeSelector`, and node affinity | They select namespaces and nodes, which the chart does not create. |
+| The `selector` of a PersistentVolumeClaim or of a claim template | It selects volumes, which the chart does not create. |
+| The labels of StatefulSet `volumeClaimTemplates` | Kubernetes does not allow changing them. |
+| The selector of a workload whose pods have another name label | The selector must keep matching its pods. |
+
+Keep `nameOverride` short. A label value has at most 63 characters, so the chart cuts the name to
+fit, and keeps a suffix such as `-webhook` whole.
+
+Set `nameOverride` before you install a release. If you change it later:
+
+- If the resource names change, Helm creates the new resources and removes the old ones. This is
+  the case without `fullnameOverride`, unless the release name contains both the old and the new
+  name.
+- If the resource names stay the same, as with `fullnameOverride`, only the Deployment selector
+  changes. Kubernetes does not allow changing the selector of a Deployment, so the upgrade fails.
+  Uninstall the release and install it again.
+
+To see what a change does, compare the output of `helm template` before and after it.
+
+If the selector of the manager Deployment excludes a name with `NotIn`, a `nameOverride` that gives
+the manager pods that name fails the render with an error. Kubernetes rejects a Deployment whose
+selector does not match its pods.
+
+<aside class="warning" role="note">
+<p class="note-title">Overriding the Helm labels</p>
+
+Helm and other tools read the Helm labels, so change them only when you know which tools use them:
+
+- Helm sets `app.kubernetes.io/managed-by: Helm` on each resource it installs, upgrades, or rolls
+  back. A value for this label shows in `helm template`, but not on those resources in the cluster.
+  It does reach the pods, which Helm does not label.
+- Argo CD can track resources by the `app.kubernetes.io/instance` label.
+
+</aside>
 
 ### ServiceAccount
 
@@ -370,6 +551,11 @@ serviceAccount:
 The Deployment and the RBAC bindings use this name. Binding subjects in another namespace keep
 their own name.
 
+These options apply to the ServiceAccount the manager runs as: the one its pod spec names, or the
+`controller-manager` ServiceAccount that Kubebuilder scaffolds. The chart names any other
+ServiceAccount in your manifests like every other resource, with the release prefix, so the
+bindings and workloads that use it still match. The `serviceAccount` values do not apply to it.
+
 | `serviceAccount.enabled` | `serviceAccount.name` | ServiceAccount created | Name used |
 |---|---|---|---|
 | `true` (default) | Ignored | Yes | `<fullname>-controller-manager` |
@@ -380,7 +566,7 @@ their own name.
 The full name is usually `<release>-<chart>`, and follows `nameOverride` and `fullnameOverride`.
 The generated name is truncated to 63 characters. A name that you set is used as is.
 
-<aside class="note warning" role="note">
+<aside class="warning" role="note">
 <p class="note-title">Why the chart requires a name</p>
 
 A silent fallback to the namespace default ServiceAccount would bind the operator RBAC permissions
@@ -418,7 +604,6 @@ controller:
 
 ```go
 // +kubebuilder:rbac:groups=apps,namespace=infrastructure,resources=deployments,verbs=get;list;watch
-// +kubebuilder:rbac:groups="",namespace=users,resources=secrets,verbs=get;list;watch
 ```
 
 Run `make manifests`, then generate the chart. Each key is a resource name without the project
@@ -432,22 +617,18 @@ rbac:
   ## Maps role suffixes to target namespaces for multi-namespace deployments
   ##
   roleNamespaces:
-    "manager-role-infrastructure": "infrastructure"
-    "manager-role-users": "users"
-    "manager-rolebinding-infrastructure": "infrastructure"
-    "manager-rolebinding-users": "users"
+    "manager-role": "infrastructure"
+    "manager-rolebinding": "infrastructure"
 ```
 
-To deploy to other namespaces, override the entries in a values file:
+To deploy to another namespace, override the entries in a values file:
 
 ```yaml
 # custom-values.yaml
 rbac:
   roleNamespaces:
-    "manager-role-infrastructure": "prod-infra"
-    "manager-rolebinding-infrastructure": "prod-infra"
-    "manager-role-users": "prod-users"
-    "manager-rolebinding-users": "prod-users"
+    "manager-role": "prod-infra"
+    "manager-rolebinding": "prod-infra"
 ```
 
 ```bash
@@ -458,9 +639,18 @@ Or with `--set`:
 
 ```bash
 helm install my-operator ./dist/chart \
-  --set rbac.roleNamespaces.manager-role-infrastructure=prod-infra \
-  --set rbac.roleNamespaces.manager-rolebinding-infrastructure=prod-infra
+  --set rbac.roleNamespaces.manager-role=prod-infra \
+  --set rbac.roleNamespaces.manager-rolebinding=prod-infra
 ```
+
+<aside class="note" role="note">
+<p class="note-title">One namespace for each Role name</p>
+
+The key does not include the namespace. When your markers name more than one namespace,
+controller-gen writes a Role with the same name in each, and only one of them gets a key. The others
+keep the namespace from `config/`.
+
+</aside>
 
 #### `rbac.helpers.enabled`
 

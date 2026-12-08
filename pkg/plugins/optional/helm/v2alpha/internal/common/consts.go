@@ -63,8 +63,21 @@ const (
 
 // Standard Kubernetes/Helm label keys
 const (
-	LabelKeyAppName      = "app.kubernetes.io/name:"
-	LabelKeyAppInstance  = "app.kubernetes.io/instance:"
-	LabelKeyAppManagedBy = "app.kubernetes.io/managed-by:"
-	LabelKeyHelmChart    = "helm.sh/chart:"
+	LabelAppName      = "app.kubernetes.io/name"
+	LabelAppManagedBy = "app.kubernetes.io/managed-by"
+	LabelAppInstance  = "app.kubernetes.io/instance"
+	LabelHelmChart    = "helm.sh/chart"
+	// LabelControlPlane selects the manager pods and its metrics Service in a scaffolded project.
+	LabelControlPlane = "control-plane"
+	// ControlPlaneManager is the LabelControlPlane value and the name suffix of the manager.
+	ControlPlaneManager = "controller-manager"
 )
+
+// ManagerContainerName returns the container that the kubectl.kubernetes.io/default-container
+// annotation of the pod template names, else "manager". kubectl reads the annotation on pods only.
+func ManagerContainerName(podAnnotations map[string]string) string {
+	if name := podAnnotations[DefaultContainerAnnotation]; name != "" {
+		return name
+	}
+	return DefaultManagerContainerName
+}

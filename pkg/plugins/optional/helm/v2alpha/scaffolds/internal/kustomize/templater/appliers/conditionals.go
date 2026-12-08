@@ -28,9 +28,10 @@ import (
 )
 
 // AddConditionalWrappers wraps resources with appropriate {{- if .Values.* }} conditionals.
-// Each resource type gets wrapped based on its purpose and dependencies.
+// Each resource type gets wrapped based on its purpose and dependencies. isManager tells whether
+// resource is the manager Deployment, which manager.enabled turns off.
 func AddConditionalWrappers(
-	yamlContent string, resource *unstructured.Unstructured, detectedPrefix string,
+	yamlContent string, resource *unstructured.Unstructured, detectedPrefix string, isManager bool,
 ) string {
 	kind := resource.GetKind()
 	apiVersion := resource.GetAPIVersion()
@@ -42,6 +43,7 @@ func AddConditionalWrappers(
 	case kind == common.KindCRD:
 		// Add resource-policy annotation to prevent deletion on helm uninstall
 		yamlContent = InjectCRDResourcePolicyAnnotation(yamlContent)
+		yamlContent = MakeWebhookAnnotationsConditional(yamlContent)
 		yamlContent = fmt.Sprintf("{{- if .Values.crd.enabled }}\n%s{{- end }}\n", yamlContent)
 		if !hasWebhookConversion(resource) {
 			return yamlContent
@@ -87,7 +89,7 @@ func AddConditionalWrappers(
 	case kind == common.KindDeployment:
 		// Manager deployment conditional allows backward compatibility:
 		// enabled when manager.enabled key is absent OR when explicitly true
-		if IsManagerDeployment(resource) {
+		if isManager {
 			return fmt.Sprintf(
 				"{{- if or (not (hasKey .Values.manager \"enabled\")) (.Values.manager.enabled) }}\n%s\n{{- end }}\n",
 				yamlContent,
@@ -253,7 +255,7 @@ func InjectCRDResourcePolicyAnnotation(yamlContent string) string {
 		insertAfter = metadataLine
 		resourcePolicyBlock = fieldIndent + common.YamlKeyAnnotations + "\n" + resourcePolicyBlock
 	} else {
-		// crd.keep is the only source of the policy: drop a copy the source CRD already sets, which
+		// crd.keep and crd.annotations set the policy: drop a copy the source CRD already sets, which
 		// would otherwise render a duplicate key and keep the policy even when crd.keep is false.
 		lines = removeAnnotationEntry(lines, insertAfter, len(valueIndent), crdResourcePolicyKey)
 	}
@@ -302,25 +304,16 @@ func removeAnnotationEntry(lines []string, headerIndex, entryIndent int, key str
 	return append(result, lines[i:]...)
 }
 
-// MakeWebhookAnnotationsConditional makes cert-manager annotations conditional on .Values.certManager.enabled.
+// MakeWebhookAnnotationsConditional renders the cert-manager.io/inject-ca-from annotation only when
+// .Values.certManager.enabled is true, as the Certificate it names exists only then.
 func MakeWebhookAnnotationsConditional(yamlContent string) string {
-	// Find cert-manager.io/inject-ca-from annotation and make it conditional
-	if !strings.Contains(yamlContent, "cert-manager.io/inject-ca-from") {
-		return yamlContent
-	}
-	certManagerPattern := regexp.MustCompile(`(\s+)cert-manager\.io/inject-ca-from:\s*[^\n]+`)
-	// Replace the cert-manager annotation with conditional wrapper
-	yamlContent = certManagerPattern.ReplaceAllStringFunc(yamlContent, func(match string) string {
-		// Extract the indentation
-		indentMatch := regexp.MustCompile(`^(\s+)`).FindStringSubmatch(match)
-		indent := ""
-		if len(indentMatch) > 1 {
-			indent = indentMatch[1]
-		}
-		// Extract the annotation line with proper indentation
-		annotationLine := strings.TrimSpace(match)
-		return fmt.Sprintf("%s{{- if .Values.certManager.enabled }}\n%s%s\n%s{{- end }}",
-			indent, indent, annotationLine, indent)
+	// A line of a multi-line value, such as a CRD description, is text, not the annotation.
+	return withBlockScalarsHidden(yamlContent, func(yamlContent string) string {
+		return injectCAFromRegex.ReplaceAllString(yamlContent,
+			"${1}{{- if .Values.certManager.enabled }}\n${1}${2}\n${1}{{- end }}")
 	})
-	return yamlContent
 }
+
+// injectCAFromRegex matches a cert-manager.io/inject-ca-from line, and captures its indentation and
+// its text.
+var injectCAFromRegex = regexp.MustCompile(`(?m)^( +)(cert-manager\.io/inject-ca-from:[^\n]*)$`)

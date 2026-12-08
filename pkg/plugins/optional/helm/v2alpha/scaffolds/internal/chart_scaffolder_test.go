@@ -17,6 +17,8 @@ limitations under the License.
 package internal
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -299,8 +301,52 @@ var _ = Describe("ChartScaffolder", func() {
 			Expect(err.Error()).To(ContainSubstring("could not identify the controller-manager"))
 			Expect(err.Error()).To(ContainSubstring("control-plane: controller-manager"))
 		})
+
+		// The metrics Service of manifestsWithoutNetworkPolicy has no labels, so the ServiceMonitor
+		// keeps the scaffolded selector and the generation says how to fix it.
+		It("should warn and keep the scaffolded selector when the metrics Service has no labels", func() {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			DeferCleanup(slog.SetDefault, previous)
+			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
+			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithoutNetworkPolicy), 0o600)).To(Succeed())
+
+			fs := executeChartScaffolder(manifestsPath)
+
+			Expect(logs.String()).To(SatisfyAll(
+				ContainSubstring("metrics Service has no labels, so the ServiceMonitor cannot select it"),
+				ContainSubstring("service=test-project-controller-manager-metrics-service")))
+			content, err := afero.ReadFile(fs, serviceMonitorPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(HaveSuffix(managerMetricsSelector))
+		})
+
+		It("should select the metrics Service by its name and control-plane labels only", func() {
+			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
+			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithLabeledMetricsService), 0o600)).To(Succeed())
+
+			fs := executeChartScaffolder(manifestsPath)
+
+			content, err := afero.ReadFile(fs, serviceMonitorPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(HaveSuffix(managerMetricsSelector))
+			Expect(string(content)).NotTo(ContainSubstring("crew.testproject.org/team"))
+			Expect(string(content)).NotTo(ContainSubstring("managed-by: kustomize"))
+		})
 	})
 })
+
+// managerMetricsSelector is the end of the ServiceMonitor, which selects by the name and
+// control-plane labels only.
+const managerMetricsSelector = `  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "test-project.name" . | quote }}
+      control-plane: controller-manager
+{{- end }}
+`
+
+const serviceMonitorPath = "dist/chart/templates/prometheus/controller-manager-metrics-monitor.yaml"
 
 func executeChartScaffolder(manifestsPath string) afero.Fs {
 	return executeChartScaffolderWithFS(manifestsPath, afero.NewMemMapFs())
@@ -364,6 +410,56 @@ spec:
         - name: manager
           image: controller:latest
 `
+
+// namespaceAndManagerDeployment is manifestsWithoutNetworkPolicy without its metrics Service.
+const namespaceAndManagerDeployment = `apiVersion: v1
+kind: Namespace
+metadata:
+  name: test-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: test-project-controller-manager
+  namespace: test-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      control-plane: controller-manager
+      app.kubernetes.io/name: test-project
+  template:
+    metadata:
+      labels:
+        control-plane: controller-manager
+        app.kubernetes.io/name: test-project
+    spec:
+      containers:
+        - name: manager
+          image: controller:latest
+`
+
+// manifestsWithLabeledMetricsService has a metrics Service with an extra label from config/.
+const manifestsWithLabeledMetricsService = `apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: test-project
+    control-plane: controller-manager
+    crew.testproject.org/team: deck
+  name: test-project-controller-manager-metrics-service
+  namespace: test-system
+spec:
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443
+  selector:
+    control-plane: controller-manager
+    app.kubernetes.io/name: test-project
+---
+` + namespaceAndManagerDeployment
 
 const manifestsWithWebhooksWithoutNetworkPolicy = manifestsWithoutNetworkPolicy + `---
 apiVersion: admissionregistration.k8s.io/v1

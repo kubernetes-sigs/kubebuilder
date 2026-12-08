@@ -45,6 +45,16 @@ spec:
 `
 	}
 
+	// serviceAccount is the deprecated name of the serviceAccountName field. Kubernetes still accepts it.
+	It("templates the deprecated pod serviceAccount field when it names the manager", func() {
+		input := "spec:\n  template:\n    spec:\n      containers: []\n" +
+			"      serviceAccount: test-project-controller-manager\n"
+
+		Expect(TemplateServiceAccountNameInDeployment("test-project", "test-project", input)).To(Equal(
+			"spec:\n  template:\n    spec:\n      containers: []\n" +
+				"      serviceAccount: {{ include \"test-project.serviceAccountName\" . }}\n"))
+	})
+
 	DescribeTable("templates the pod serviceAccountName only when it names the manager",
 		func(input, expected string) {
 			Expect(TemplateServiceAccountNameInDeployment("test-project", "test-project", input)).To(Equal(expected))

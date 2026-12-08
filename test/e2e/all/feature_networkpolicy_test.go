@@ -131,8 +131,8 @@ var _ = Describe("kubebuilder", func() {
 			Expect(args).To(ContainSubstring("--webhook-port=" + webhookPort))
 		})
 
-		It("should protect namespace-gated webhooks on custom metrics, health probe, and webhook ports "+
-			"when installed with the Helm chart", func() {
+		It("should protect namespace-gated webhooks on custom metrics, health probe, and webhook ports, "+
+			"and select only the manager with nameOverride, when installed with the Helm chart", func() {
 			useInstallMethod(helpers.InstallMethodHelm)
 
 			By("generating a full-featured project with webhooks, metrics and conversion webhooks")
@@ -163,6 +163,15 @@ var _ = Describe("kubebuilder", func() {
 				"port: 9443", fmt.Sprintf("port: %d", customWebhookPort))).To(Succeed())
 			Expect(pluginutil.ReplaceInFile(valuesPath,
 				"networkPolicy:\n  enabled: false", "networkPolicy:\n  enabled: true")).To(Succeed())
+
+			// nameOverride changes the name label of the Pods and the selectors of the NetworkPolicies.
+			// fullnameOverride keeps the resource names e2e-<suffix>-..., which the checks below use.
+			const nameOverride = "fleet"
+			By("setting nameOverride, and fullnameOverride to keep the resource names")
+			Expect(pluginutil.ReplaceInFile(valuesPath,
+				`# nameOverride: ""`, fmt.Sprintf("nameOverride: %q", nameOverride))).To(Succeed())
+			Expect(pluginutil.ReplaceInFile(valuesPath,
+				`# fullnameOverride: ""`, fmt.Sprintf("fullnameOverride: %q", "e2e-"+kbc.TestSuffix))).To(Succeed())
 
 			By("deploying with the customized ports and validating the manager runs correctly")
 			// The pod only turns Ready if the probe answers on customHealthProbePort, and the
@@ -205,6 +214,9 @@ var _ = Describe("kubebuilder", func() {
 			By("verifying the metrics Service exposes the custom port")
 			namePrefix := fmt.Sprintf("e2e-%s", kbc.TestSuffix)
 			Expect(helpers.GetMetricsServicePort(namePrefix, kbc)).To(Equal(customMetricsPort))
+
+			By("verifying each NetworkPolicy selects exactly the manager Pod, which has the name from nameOverride")
+			helpers.ValidateNetworkPoliciesSelectManagerPods(kbc, nameOverride)
 		})
 
 		DescribeTable("should keep the manager isolated with metrics disabled",
