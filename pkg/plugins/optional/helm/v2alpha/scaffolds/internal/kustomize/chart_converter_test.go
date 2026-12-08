@@ -1134,16 +1134,16 @@ var _ = Describe("ChartConverter", func() {
 		})
 
 		It("should not place webhook or metrics services in extras", func() {
-			// Create webhook service
+			// Create the webhook Service, which is one that selects the pods of the manager
+			podLabels := map[string]string{labelControlPlaneKey: labelControlPlaneValue}
+			Expect(unstructured.SetNestedStringMap(
+				resources.Deployment.Object, podLabels, "spec", "template", "metadata", "labels")).To(Succeed())
 			webhookService := &unstructured.Unstructured{}
 			webhookService.SetAPIVersion("v1")
 			webhookService.SetKind("Service")
 			webhookService.SetName("test-project-webhook-service")
-			webhookService.SetNamespace(testNamespaceTestProjectSystem)
-			webhookService.Object["metadata"] = map[string]any{
-				testYAMLFieldName:      "test-project-webhook-service",
-				testYAMLFieldNamespace: testNamespaceTestProjectSystem,
-			}
+			webhookService.SetNamespace(testNamespaceTestSystem)
+			Expect(unstructured.SetNestedStringMap(webhookService.Object, podLabels, "spec", "selector")).To(Succeed())
 
 			// Create metrics service
 			metricsService := &unstructured.Unstructured{}
@@ -1157,6 +1157,9 @@ var _ = Describe("ChartConverter", func() {
 			}
 
 			resources.Services = []*unstructured.Unstructured{webhookService, metricsService}
+			converter = NewChartConverter(
+				resources, testProjectName, testProjectName, testNamespaceTestSystem, "dist", make(map[string]string),
+			)
 
 			builders := converter.GetChartBuilders()
 			scaffold := machinery.NewScaffold(fs)

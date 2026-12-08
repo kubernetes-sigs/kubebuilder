@@ -29,9 +29,10 @@ import (
 
 // AddConditionalWrappers wraps resources with appropriate {{- if .Values.* }} conditionals.
 // Each resource type gets wrapped based on its purpose and dependencies. isManager tells whether
-// resource is the manager Deployment, which manager.enabled turns off.
+// resource is the manager Deployment, which manager.enabled turns off. isWebhookService tells
+// whether it is the webhook Service of the manager, which webhook.enabled turns off.
 func AddConditionalWrappers(
-	yamlContent string, resource *unstructured.Unstructured, detectedPrefix string, isManager bool,
+	yamlContent string, resource *unstructured.Unstructured, detectedPrefix string, isManager, isWebhookService bool,
 ) string {
 	kind := resource.GetKind()
 	apiVersion := resource.GetAPIVersion()
@@ -85,7 +86,7 @@ func AddConditionalWrappers(
 		yamlContent = MakeWebhookAnnotationsConditional(yamlContent)
 		return fmt.Sprintf("{{- if .Values.webhook.enabled }}\n%s{{- end }}\n", yamlContent)
 	case kind == common.KindService:
-		return HandleServiceConditionalWrappers(yamlContent, name)
+		return HandleServiceConditionalWrappers(yamlContent, name, isWebhookService)
 	case kind == common.KindDeployment:
 		// Manager deployment conditional allows backward compatibility:
 		// enabled when manager.enabled key is absent OR when explicitly true
@@ -126,12 +127,15 @@ func HandleCertificateConditionalWrappers(yamlContent, name, detectedPrefix stri
 
 // HandleServiceConditionalWrappers handles conditional logic for Service resources.
 // Uses suffix matching to avoid false positives when project name contains service types.
-func HandleServiceConditionalWrappers(yamlContent, name string) string {
+// isWebhookService tells whether the Service is the webhook Service of the manager, whatever its
+// name is.
+func HandleServiceConditionalWrappers(yamlContent, name string, isWebhookService bool) string {
+	// First, as the webhook Service can have any name, also one that ends as a metrics Service does.
+	if isWebhookService {
+		return fmt.Sprintf("{{- if .Values.webhook.enabled }}\n%s{{- end }}\n", yamlContent)
+	}
 	if strings.HasSuffix(name, "-metrics-service") || strings.HasSuffix(name, "-controller-manager-metrics-service") {
 		return fmt.Sprintf("{{- if .Values.metrics.enabled }}\n%s{{- end }}\n", yamlContent)
-	}
-	if strings.HasSuffix(name, "-webhook-service") {
-		return fmt.Sprintf("{{- if .Values.webhook.enabled }}\n%s{{- end }}\n", yamlContent)
 	}
 	return yamlContent
 }
