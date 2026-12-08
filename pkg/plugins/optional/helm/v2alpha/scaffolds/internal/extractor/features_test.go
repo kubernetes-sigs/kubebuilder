@@ -292,28 +292,27 @@ var _ = Describe("FeaturesExtractor", func() {
 	})
 
 	Describe("the webhook port of the manager", func() {
+		webhookManager := func(args ...string) *unstructured.Unstructured {
+			deployment := deploymentWithManagerArgs(args...)
+			Expect(unstructured.SetNestedStringMap(deployment.Object, map[string]string{"app": valManager},
+				keySpec, keyTemplate, keyMetadata, "labels")).To(Succeed())
+			return deployment
+		}
+
 		It("uses the webhook Service targetPort, not the exposed port, when the deployment omits it", func() {
-			deployment := makeDeployment(deploymentOpts{
-				containers: []map[string]any{{keyName: valManager, keyImage: valControllerImage}},
-			})
+			deployment := webhookManager()
 
 			features := featuresExtractor.DetectFeatures(&ResourceSet{
 				Deployment:            deployment,
-				Services:              []*unstructured.Unstructured{newWebhookService(9443)},
+				Services:              []*unstructured.Unstructured{newWebhookService(9555)},
 				WebhookConfigurations: []*unstructured.Unstructured{newValidatingWebhookConfig()},
 			}, "test-project", "test-system")
 
-			Expect(features.WebhookPort).To(Equal(9443))
+			Expect(features.WebhookPort).To(Equal(9555))
 		})
 
 		It("prefers the webhook port declared on the manager container args", func() {
-			deployment := makeDeployment(deploymentOpts{
-				containers: []map[string]any{{
-					keyName:  valManager,
-					keyImage: valControllerImage,
-					keyArgs:  []any{"--webhook-port=9444"},
-				}},
-			})
+			deployment := webhookManager("--webhook-port=9444")
 
 			features := featuresExtractor.DetectFeatures(&ResourceSet{
 				Deployment:            deployment,
@@ -332,7 +331,7 @@ var _ = Describe("FeaturesExtractor", func() {
 		DescribeTable("uses the last webhook port and keeps a usable port when disabled",
 			func(args []string, disabled bool, port int) {
 				features := featuresExtractor.DetectFeatures(&ResourceSet{
-					Deployment:            deploymentWithManagerArgs(args...),
+					Deployment:            webhookManager(args...),
 					Services:              []*unstructured.Unstructured{newWebhookService(9555)},
 					WebhookConfigurations: []*unstructured.Unstructured{newValidatingWebhookConfig()},
 				}, "test-project", "test-system")
@@ -353,9 +352,7 @@ var _ = Describe("FeaturesExtractor", func() {
 		)
 
 		It("detects a conversion webhook when no admission webhook configurations exist", func() {
-			deployment := makeDeployment(deploymentOpts{
-				containers: []map[string]any{{keyName: valManager, keyImage: valControllerImage}},
-			})
+			deployment := webhookManager()
 
 			features := featuresExtractor.DetectFeatures(&ResourceSet{
 				Deployment:                deployment,
@@ -376,9 +373,7 @@ var _ = Describe("FeaturesExtractor", func() {
 		})
 
 		It("keeps the default webhook port when the targetPort is a named port", func() {
-			deployment := makeDeployment(deploymentOpts{
-				containers: []map[string]any{{keyName: valManager, keyImage: valControllerImage}},
-			})
+			deployment := webhookManager()
 
 			// A named targetPort can't be resolved to a number, so the default (9443) is kept
 			// rather than the exposed Service port (443), which is not the pod's webhook port.
@@ -410,6 +405,7 @@ func newWebhookService(targetPort any) *unstructured.Unstructured {
 		keyKind:       "Service",
 		keyMetadata:   map[string]any{keyName: "test-project-webhook-service"},
 		keySpec: map[string]any{
+			"selector": map[string]any{"app": valManager},
 			"ports": []any{map[string]any{
 				"port":       int64(443),
 				"targetPort": targetPort,

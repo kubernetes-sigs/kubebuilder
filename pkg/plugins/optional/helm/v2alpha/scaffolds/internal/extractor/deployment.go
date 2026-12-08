@@ -103,6 +103,7 @@ func (d *DeploymentExtractor) ExtractDeploymentConfig(deployment *unstructured.U
 		extractContainerImage(container, extracted)
 		extractContainerArgs(container, extracted)
 		config.WebhookPort, _ = extractWebhookPortFromDeployment(deployment)
+		config.MetricsPort, _ = metricsListener(container)
 		extractContainerResources(container, extracted)
 		extractContainerSecurityContext(container, extracted)
 
@@ -111,10 +112,6 @@ func (d *DeploymentExtractor) ExtractDeploymentConfig(deployment *unstructured.U
 	}
 
 	config.Manager = convertToManagerConfig(extracted)
-
-	if metricsPort, ok := extracted["metricsPort"].(int); ok {
-		config.MetricsPort = metricsPort
-	}
 
 	return config, nil
 }
@@ -421,24 +418,15 @@ func extractContainerArgs(container map[string]any, config map[string]any) {
 			continue
 		}
 
-		// Extract port from metrics-bind-address. The arg itself is filtered out.
-		if strings.Contains(strArg, "--metrics-bind-address") {
-			if port := ExtractPortFromArg(strArg); port > 0 {
-				if _, exists := config["metricsPort"]; !exists {
-					config["metricsPort"] = port
-				}
-			}
-			continue
-		}
 		if strings.Contains(strArg, "--health-probe-bind-address") {
 			continue
 		}
 		// Helm supplies the port. Consume the value in both --flag=value and --flag value forms.
-		if strArg == "--webhook-port" {
+		if strArg == "--webhook-port" || strArg == metricsBindAddressFlag {
 			i++
 			continue
 		}
-		if strings.HasPrefix(strArg, "--webhook-port=") {
+		if strings.HasPrefix(strArg, "--webhook-port=") || strings.HasPrefix(strArg, metricsBindAddressFlag+"=") {
 			continue
 		}
 		if strings.Contains(strArg, "--webhook-cert-path") ||

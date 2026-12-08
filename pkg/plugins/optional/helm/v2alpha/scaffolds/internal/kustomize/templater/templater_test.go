@@ -25,6 +25,8 @@ import (
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/extractor"
 )
 
 const (
@@ -964,11 +966,49 @@ kind: Service
 metadata:
   name: test-project-webhook-service`
 
+			templater.AddWebhookService(extractor.WebhookService{Service: serviceResource})
 			webhookResult := templater.ApplyHelmSubstitutions(webhookContent, serviceResource)
 
 			// Should wrap webhook service with webhook.enabled conditional
 			Expect(webhookResult).To(ContainSubstring("{{- if .Values.webhook.enabled }}"))
 			Expect(webhookResult).To(ContainSubstring("{{- end }}"))
+		})
+
+		// A DNS name that is the Service name alone is a name in the namespace of the Certificate.
+		It("renders the short DNS name of the webhook Service in a Certificate of its namespace only", func() {
+			service := &unstructured.Unstructured{}
+			service.SetKind("Service")
+			service.SetName("test-project-webhook-service")
+			service.SetNamespace(testProjectSystemNamespace)
+			templater.AddWebhookService(extractor.WebhookService{Service: service})
+
+			certificate := func(namespace string) string {
+				resource := &unstructured.Unstructured{}
+				resource.SetAPIVersion("cert-manager.io/v1")
+				resource.SetKind("Certificate")
+				resource.SetName("test-project-serving-cert")
+				resource.SetNamespace(namespace)
+				return templater.ApplyHelmSubstitutions(`apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: test-project-serving-cert
+  namespace: `+namespace+`
+spec:
+  dnsNames:
+  - test-project-webhook-service
+  - test-project-webhook-service.test-project-system.svc
+`, resource)
+			}
+			const rendered = `{{ include "test-project.resourceName" (dict "suffix" "webhook-service" "context" $) }}`
+
+			Expect(certificate(testProjectSystemNamespace)).To(SatisfyAll(
+				ContainSubstring("  - "+rendered+"\n"),
+				ContainSubstring("  - "+rendered+".{{ .Release.Namespace }}.svc"),
+			))
+			Expect(certificate("shared")).To(SatisfyAll(
+				ContainSubstring("  - test-project-webhook-service\n"),
+				ContainSubstring("  - "+rendered+".{{ .Release.Namespace }}.svc"),
+			))
 		})
 
 		It("should add webhook conditional for webhook configurations", func() {
@@ -2146,11 +2186,47 @@ spec:
   selector:
     control-plane: controller-manager`
 
+			templater.AddWebhookService(extractor.WebhookService{Service: webhookService})
 			result := templater.templatePorts(content, webhookService)
 
 			// Should template webhook port
 			Expect(result).To(ContainSubstring("targetPort: {{ .Values.webhook.port }}"))
 			Expect(result).NotTo(ContainSubstring("targetPort: 9443"))
+		})
+
+		// The values are for the manager: a Deployment of other pods keeps its own ports.
+		It("templates the ports of the manager Deployment only", func() {
+			deployment := func(name string) (string, *unstructured.Unstructured) {
+				content := `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ` + name + `
+  namespace: test-project-system
+spec:
+  template:
+    spec:
+      containers:
+      - args:
+        - --metrics-bind-address=:7000
+        - --webhook-port=7443
+        name: main
+        ports:
+        - containerPort: 7443
+          name: webhook-server
+`
+				resource := &unstructured.Unstructured{}
+				Expect(yaml.Unmarshal([]byte(content), &resource.Object)).To(Succeed())
+				return content, resource
+			}
+			managerContent, manager := deployment("test-project-controller-manager")
+			workerContent, worker := deployment("test-project-worker")
+			templater.SetManagerDeployment(manager)
+
+			Expect(templater.templatePorts(workerContent, worker)).To(Equal(workerContent))
+			Expect(templater.templatePorts(managerContent, manager)).To(And(
+				ContainSubstring("--metrics-bind-address=:{{ .Values.metrics.port }}"),
+				ContainSubstring("--webhook-port={{ .Values.webhook.port }}"),
+				ContainSubstring("containerPort: {{ .Values.webhook.port }}")))
 		})
 
 		It("should template metrics service ports", func() {

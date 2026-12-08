@@ -2076,6 +2076,367 @@ spec:
 		Expect(selectorAt(deployment, "spec", "selector").Matches(labels.Set(pods))).To(BeTrue())
 	})
 
+	// Add a DNS name to the sample project's serving certificate before generating the chart.
+	withWebhookDNSName := func(manifests, name string) string {
+		const suffix = "." + samplePrefix + "system.svc"
+		const host = "  - " + samplePrefix + "webhook-service" + suffix + "\n"
+		Expect(manifests).To(ContainSubstring(host))
+		return strings.Replace(manifests, host, host+"  - '"+name+suffix+"'\n", 1)
+	}
+
+	// The webhook configurations name the webhook Service, so the chart finds it whatever its name is.
+	It("applies the webhook values to a webhook Service with any name, and not to a Service of other pods",
+		func() {
+			hooksService := samplePrefix + "hooks"
+			manifests := project(samplePrefix, withoutPrometheus, "", `apiVersion: v1
+kind: Service
+metadata:
+  name: sailor-webhook-service
+spec:
+  ports:
+  - port: 443
+    targetPort: 8080
+  selector:
+    app: sailor
+`)
+			manifests = withWebhookDNSName(manifests, "*."+hooksService)
+			manifests = strings.ReplaceAll(manifests, samplePrefix+"webhook-service", hooksService)
+			host := hooksService + "." + samplePrefix + "system"
+			alias := host + ".example.org"
+			manifests = strings.Replace(manifests, "  - "+host+".svc\n",
+				"  - "+host+".svc\n  - "+alias+"\n  - '*."+alias+"'\n", 1)
+			generate(manifests, true)
+
+			templates := filepath.Join(tmpDir, "dist", "chart", "templates")
+			serviceFile, err := os.ReadFile(filepath.Join(templates, "webhook", "hooks.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(serviceFile)).To(HavePrefix("{{- if .Values.webhook.enabled }}\n"))
+			otherFile, err := os.ReadFile(filepath.Join(templates, "extras", "sailor-webhook-service.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(otherFile)).NotTo(ContainSubstring(".Values.webhook"))
+
+			rendered := decodeStrict(template(setFlag, "webhook.port=9555"))
+			service := objectNamed(rendered, kindService, "hooks")
+			ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(9555))))
+			other := objectNamed(rendered, kindService, "sailor-webhook-service")
+			ports, _, _ = unstructured.NestedSlice(other.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(8080))))
+
+			// The serving certificate is for the name that the chart renders for the Service.
+			certificate := objectNamed(rendered, "Certificate", "serving-cert")
+			dnsNames, _, _ := unstructured.NestedStringSlice(certificate.Object, "spec", "dnsNames")
+			Expect(dnsNames).To(Equal([]string{
+				service.GetName() + ".captain-system.svc",
+				alias,
+				"*." + alias,
+				"*." + service.GetName() + ".captain-system.svc",
+				service.GetName() + ".captain-system.svc.cluster.local",
+			}))
+			Expect(service.GetName()).To(HavePrefix(releaseName), "the Service name does not follow the release")
+		})
+
+	// The webhook server, the port of the Service that the webhooks call and the NetworkPolicy use
+	// one port. Another port of the Service is not a port of the webhook server.
+	DescribeTable("gives one webhook port to the manager, the webhook Service and the NetworkPolicy",
+		func(args []string, want int) {
+			const webhookPort = "  - port: 443\n    protocol: TCP\n    targetPort: 9443\n"
+			manifests := strings.ReplaceAll(project(samplePrefix, withoutPrometheus, "", ""),
+				samplePrefix+"webhook-service", samplePrefix+"hooks")
+			Expect(manifests).To(ContainSubstring(webhookPort))
+			manifests = strings.Replace(manifests, webhookPort,
+				"  - name: admin\n    port: 8080\n    targetPort: 8080\n"+
+					"  - name: webhook\n    port: 443\n    protocol: TCP\n    targetPort: 9443\n", 1)
+			rendered := render(manifests, append([]string{setFlag, enableNetworkPolicy}, args...)...)
+
+			manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+			service, hasService := findRendered(rendered, kindService, "hooks")
+			policy, hasPolicy := findRendered(rendered, "NetworkPolicy", "allow-webhook-traffic")
+			if want == 0 {
+				Expect(manager["args"]).To(ContainElement("--webhook-port=-1"))
+				Expect(manager["ports"]).NotTo(ContainElement(HaveKeyWithValue("name", "webhook-server")))
+				Expect(hasService).To(BeFalse(), "the webhook Service renders without webhooks")
+				Expect(hasPolicy).To(BeFalse(), "the webhook NetworkPolicy renders without webhooks")
+				Expect(objectsOfKind(rendered, "ValidatingWebhookConfiguration")).To(BeEmpty())
+				return
+			}
+			Expect(manager["args"]).To(ContainElement("--webhook-port=" + strconv.Itoa(want)))
+			Expect(manager["ports"]).To(ContainElement(And(
+				HaveKeyWithValue("name", "webhook-server"), HaveKeyWithValue("containerPort", BeEquivalentTo(want)))))
+			Expect(hasService).To(BeTrue(), "no webhook Service in the render")
+			ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(
+				And(HaveKeyWithValue("name", "admin"), HaveKeyWithValue("port", BeEquivalentTo(8080)),
+					HaveKeyWithValue("targetPort", BeEquivalentTo(8080))),
+				And(HaveKeyWithValue("name", "webhook"), HaveKeyWithValue("port", BeEquivalentTo(443)),
+					HaveKeyWithValue("targetPort", BeEquivalentTo(want))),
+			))
+			Expect(hasPolicy).To(BeTrue(), "no webhook NetworkPolicy in the render")
+			ingress, _, _ := unstructured.NestedSlice(policy.Object, "spec", "ingress")
+			Expect(ingress).To(ConsistOf(HaveKeyWithValue("ports",
+				ConsistOf(HaveKeyWithValue("port", BeEquivalentTo(want))))))
+		},
+		Entry("the port of config/, which is the default of webhook.port", nil, 9443),
+		Entry("the port that webhook.port sets", []string{setFlag, "webhook.port=9444"}, 9444),
+		// The chart refuses to install the CRD with a conversion webhook without the webhooks.
+		Entry("no port when webhook.enabled is false",
+			[]string{setFlag, "webhook.enabled=false", setFlag, "crd.enabled=false"}, 0),
+	)
+
+	DescribeTable("keeps a custom named webhook target aligned with the manager", func(serviceName string, external bool) {
+		manifests := project(samplePrefix, withoutPrometheus, "", "")
+		if external {
+			docs := strings.Split(manifests, "\n---\n")
+			docs = slices.DeleteFunc(docs, func(doc string) bool {
+				return strings.Contains(doc, "kind: ValidatingWebhookConfiguration\n") ||
+					strings.Contains(doc, "kind: CustomResourceDefinition\n")
+			})
+			manifests = strings.Join(docs, "\n---\n")
+		}
+		manifests = strings.NewReplacer(
+			samplePrefix+"webhook-service", samplePrefix+serviceName,
+			"targetPort: 9443", "targetPort: admission",
+			"name: webhook-server", "name: admission",
+			"containerPort: 9443", "containerPort: 9555",
+			"--webhook-port=9443", "--webhook-port=9555",
+		).Replace(manifests)
+		rendered := render(manifests, setFlag, "webhook.enabled=true,webhook.port=9444")
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElement("--webhook-port=9444"))
+		Expect(manager["ports"]).To(ContainElement(And(
+			HaveKeyWithValue("name", "admission"), HaveKeyWithValue("containerPort", BeEquivalentTo(9444)))))
+		service := objectNamed(rendered, kindService, serviceName)
+		ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+		Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", "admission")))
+	},
+		Entry("with local webhook references", "hooks", false),
+		Entry("with an externally managed webhook", "webhook-service", true),
+	)
+
+	It("templates a bare metrics-service with the manager's metrics settings", func() {
+		manifests := project(samplePrefix, withoutPrometheus, "", "")
+		manifests = strings.ReplaceAll(manifests, samplePrefix+metricsServiceName, "metrics-service")
+		rendered := render(manifests, setFlag, "metrics.port=9556")
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElement("--metrics-bind-address=:9556"))
+		service := objectNamed(rendered, kindService, "metrics-service")
+		ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+		Expect(ports).To(ContainElement(HaveKeyWithValue("targetPort", BeEquivalentTo(9556))))
+		_, found := findRendered(decodeStrict(template(setFlag, "metrics.enabled=false")), kindService, "metrics-service")
+		Expect(found).To(BeFalse())
+	})
+
+	It("honors a final disabled metrics address and lets Helm enable the listener", func() {
+		manifests := project(samplePrefix, withoutPrometheus, patchDeployment(`    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --metrics-bind-address=0
+`), "")
+		rendered := render(manifests)
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElement("--metrics-bind-address=0"))
+		_, found := findRendered(rendered, kindService, metricsServiceName)
+		Expect(found).To(BeFalse())
+
+		enabled := decodeStrict(template(setFlag, "metrics.enabled=true,metrics.port=9556"))
+		manager = containerNamed(objectNamed(enabled, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElement("--metrics-bind-address=:9556"))
+		Expect(manager["args"]).NotTo(ContainElement("--metrics-bind-address=0"))
+	})
+
+	sharedService := func(metricsTarget, extraPatches string) string {
+		manifests := project(samplePrefix, withoutPrometheus, `patches:
+- target:
+    kind: Service
+    name: controller-manager-metrics-service
+  patch: |-
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: controller-manager-metrics-service
+    $patch: delete
+- target:
+    kind: Service
+    name: webhook-service
+  patch: |-
+    - op: add
+      path: /spec/ports/0/name
+      value: webhook
+    - op: add
+      path: /spec/ports/-
+      value: {name: https, port: 7443, targetPort: `+metricsTarget+`}
+    - op: add
+      path: /spec/ports/-
+      value: {name: admin, port: 8080, targetPort: 8080}
+`+extraPatches, "")
+		return strings.ReplaceAll(manifests, samplePrefix+"webhook-service", samplePrefix+metricsServiceName)
+	}
+
+	It("keeps the metrics and webhook ports independent on a shared Service", func() {
+		generate(sharedService("8443", ""), true)
+		rendered := decodeStrict(template(setFlag, "metrics.port=9556", setFlag, "webhook.port=9666"))
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElements("--metrics-bind-address=:9556", "--webhook-port=9666"))
+		ports := func(objects []*unstructured.Unstructured) []any {
+			service := objectNamed(objects, kindService, metricsServiceName)
+			items, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+			return items
+		}
+		Expect(ports(rendered)).To(ConsistOf(
+			And(HaveKeyWithValue("port", BeEquivalentTo(443)), HaveKeyWithValue("targetPort", BeEquivalentTo(9666))),
+			And(HaveKeyWithValue("port", BeEquivalentTo(9556)), HaveKeyWithValue("targetPort", BeEquivalentTo(9556))),
+			And(HaveKeyWithValue("port", BeEquivalentTo(8080)), HaveKeyWithValue("targetPort", BeEquivalentTo(8080))),
+		))
+		metricsOnly := decodeStrict(template(setFlag, "webhook.enabled=false,crd.enabled=false"))
+		Expect(ports(metricsOnly)).To(ConsistOf(
+			HaveKeyWithValue("targetPort", BeEquivalentTo(7443)), HaveKeyWithValue("targetPort", BeEquivalentTo(8080))))
+		webhooksOnly := decodeStrict(template(setFlag, "metrics.enabled=false"))
+		Expect(ports(webhooksOnly)).To(ConsistOf(
+			HaveKeyWithValue("targetPort", BeEquivalentTo(9443)), HaveKeyWithValue("targetPort", BeEquivalentTo(8080))))
+		disabled := decodeStrict(template(setFlag, "metrics.enabled=false,webhook.enabled=false,crd.enabled=false"))
+		_, found := findRendered(disabled, kindService, metricsServiceName)
+		Expect(found).To(BeFalse())
+	})
+
+	DescribeTable("recognizes default targets on a shared Service", func(target string) {
+		manifests := strings.Replace(sharedService(target, ""), "port: 7443", "port: 8443", 1)
+		rendered := render(manifests, setFlag, "metrics.port=9556")
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElement("--metrics-bind-address=:9556"))
+		service := objectNamed(rendered, kindService, metricsServiceName)
+		ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+		Expect(ports).To(ContainElement(And(
+			HaveKeyWithValue("port", BeEquivalentTo(9556)), HaveKeyWithValue("targetPort", BeEquivalentTo(9556)))))
+	},
+		Entry("numeric zero", "0"),
+		Entry("an empty string", `""`),
+	)
+
+	It("can enable only metrics on a shared Service when the manager disabled metrics", func() {
+		manifests := sharedService("8443", `- target:
+    kind: Deployment
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --metrics-bind-address=0
+`)
+		defaults := render(manifests)
+		service := objectNamed(defaults, kindService, metricsServiceName)
+		ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+		Expect(ports).NotTo(ContainElement(HaveKeyWithValue("name", "https")))
+
+		rendered := decodeStrict(template(setFlag,
+			"metrics.enabled=true,metrics.port=8444,webhook.enabled=false,crd.enabled=false"))
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElements("--metrics-bind-address=:8444", "--webhook-port=-1"))
+		service = objectNamed(rendered, kindService, metricsServiceName)
+		ports, _, _ = unstructured.NestedSlice(service.Object, "spec", "ports")
+		Expect(ports).To(ConsistOf(
+			And(HaveKeyWithValue("port", BeEquivalentTo(8444)), HaveKeyWithValue("targetPort", BeEquivalentTo(8444))),
+			And(HaveKeyWithValue("name", "admin"), HaveKeyWithValue("targetPort", BeEquivalentTo(8080))),
+		))
+	})
+
+	It("uses the last metrics address on a shared Service when the value is a separate argument", func() {
+		manifests := sharedService("8443", `- target:
+    kind: Deployment
+  patch: |-
+    - op: replace
+      path: /spec/template/spec/containers/0/args
+      value: ["--metrics-bind-address=:9000", "--metrics-bind-address", "127.0.0.1:8443", "--webhook-port=9443"]
+`)
+		rendered := render(manifests, setFlag, "metrics.port=9556")
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElement("--metrics-bind-address=127.0.0.1:9556"))
+		Expect(manager["args"]).NotTo(ContainElement("127.0.0.1:8443"))
+	})
+
+	It("keeps the named metrics target on a shared Service aligned with the manager", func() {
+		manifests := sharedService("9tls", `- target:
+    kind: Deployment
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/ports/-
+      value: {name: 9tls, containerPort: 8443, protocol: TCP}
+`)
+		rendered := render(manifests, setFlag, "metrics.port=9556")
+		manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ContainElement("--metrics-bind-address=:9556"))
+		Expect(manager["ports"]).To(ContainElement(And(
+			HaveKeyWithValue("name", "9tls"), HaveKeyWithValue("containerPort", BeEquivalentTo(9556)))))
+		service := objectNamed(rendered, kindService, metricsServiceName)
+		ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+		Expect(ports).To(ContainElement(And(
+			HaveKeyWithValue("port", BeEquivalentTo(9556)), HaveKeyWithValue("targetPort", "9tls"))))
+		disabled := decodeStrict(template(setFlag, "metrics.enabled=false"))
+		manager = containerNamed(objectNamed(disabled, kindDeployment, controllerManager), "manager")
+		Expect(manager["ports"]).NotTo(ContainElement(HaveKeyWithValue("name", "9tls")))
+	})
+
+	// Each Service of the manager that a webhook calls is a webhook Service. The second one is called
+	// on its own port, and its webhook sets a timeout: the manifests have numbers in the webhooks.
+	It("applies the webhook values to every Service of the manager that a webhook calls", func() {
+		secondService := samplePrefix + "second-hooks"
+		manifests := withWebhookDNSName(project(samplePrefix, withoutPrometheus, "", ""), secondService)
+		generate(manifests+`---
+apiVersion: v1
+kind: Service
+metadata:
+  name: `+secondService+`
+  namespace: `+samplePrefix+`system
+spec:
+  ports:
+  - port: 8443
+    targetPort: 9443
+  selector:
+    control-plane: controller-manager
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: `+samplePrefix+`second
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: `+secondService+`
+      namespace: `+samplePrefix+`system
+      path: /validate-second
+      port: 8443
+  name: vsecond.kb.io
+  sideEffects: None
+  timeoutSeconds: 10
+`, true)
+
+		templates := filepath.Join(tmpDir, "dist", "chart", "templates", "webhook")
+		for _, file := range []string{"webhook-service.yaml", "second-hooks.yaml"} {
+			content, err := os.ReadFile(filepath.Join(templates, file))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(HavePrefix("{{- if .Values.webhook.enabled }}\n"))
+		}
+
+		rendered := decodeStrict(template(setFlag, "webhook.port=9444"))
+		certificate := objectNamed(rendered, "Certificate", "serving-cert")
+		dnsNames, _, _ := unstructured.NestedStringSlice(certificate.Object, "spec", "dnsNames")
+		for _, name := range []string{"webhook-service", "second-hooks"} {
+			service := objectNamed(rendered, kindService, name)
+			Expect(dnsNames).To(ContainElement(service.GetName() + "." + service.GetNamespace() + ".svc"))
+			ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(9444))), name)
+		}
+		second := objectNamed(rendered, "ValidatingWebhookConfiguration", "second")
+		webhooks, _, _ := unstructured.NestedSlice(second.Object, "webhooks")
+		Expect(webhooks).To(ConsistOf(HaveKeyWithValue("clientConfig", HaveKeyWithValue("service", And(
+			HaveKeyWithValue("name", objectNamed(rendered, kindService, "second-hooks").GetName()),
+			HaveKeyWithValue("port", BeEquivalentTo(8443)))))))
+
+		rendered = decodeStrict(template(setFlag, "webhook.enabled=false", setFlag, "crd.enabled=false"))
+		for _, name := range []string{"webhook-service", "second-hooks"} {
+			_, found := findRendered(rendered, kindService, name)
+			Expect(found).To(BeFalse(), "the Service %s renders without webhooks", name)
+		}
+	})
+
 	// The docs show the escaped key in single quotes, so the shell keeps the backslashes for Helm.
 	It("reads the quoted --set argument of the docs as one annotation key", func() {
 		generate(project(samplePrefix, withoutPrometheus, "", ""), true)

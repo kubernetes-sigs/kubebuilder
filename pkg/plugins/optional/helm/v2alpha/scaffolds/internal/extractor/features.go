@@ -17,10 +17,13 @@ limitations under the License.
 package extractor
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
 // FeaturesExtractor detects features from resources.
@@ -78,14 +81,17 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 		}
 	}
 
-	for _, svc := range resources.Services {
-		name := svc.GetName()
-		if strings.HasSuffix(name, "-metrics-service") || strings.HasSuffix(name, "-controller-manager-metrics-service") {
-			features.HasMetrics = true
-			if port := extractPortFromService(svc); port > 0 {
-				features.MetricsPort = port
-			}
-			break
+	webhookServices := FindWebhookServices(resources.Services, resources.WebhookConfigurations,
+		resources.CustomResourceDefinitions, resources.Deployment, namePrefix, managerNamespace)
+	if svc, port := FindMetricsService(resources.Services, webhookServices); svc != nil {
+		features.HasMetrics = true
+		if deployment := resources.Deployment; deployment != nil {
+			container := findManagerContainer(deployment, extractDeploymentSpec(deployment))
+			_, disabled := metricsListener(container)
+			features.HasMetrics = !disabled
+		}
+		if port > 0 {
+			features.MetricsPort = port
 		}
 	}
 
@@ -94,16 +100,9 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 	features.WebhookDisabled = disabled
 	if port > 0 {
 		features.WebhookPort = port
-	} else {
+	} else if len(webhookServices) > 0 && webhookServices[0].TargetPort > 0 {
 		// The server listens on the Service targetPort, not the exposed port.
-		for _, svc := range resources.Services {
-			if strings.HasSuffix(svc.GetName(), "-webhook-service") {
-				if port := extractTargetPortFromService(svc); port > 0 {
-					features.WebhookPort = port
-				}
-				break
-			}
-		}
+		features.WebhookPort = webhookServices[0].TargetPort
 	}
 
 	// The health probe address is the manager container's --health-probe-bind-address arg.
@@ -154,6 +153,26 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 	return features
 }
 
+// FindMetricsService returns the Service and port for the metrics values and ServiceMonitor.
+// A webhook Service qualifies only if it also exposes the manager's metrics listener.
+func FindMetricsService(
+	services []*unstructured.Unstructured, webhooks []WebhookService,
+) (*unstructured.Unstructured, int) {
+	for _, svc := range services {
+		if !common.IsMetricsServiceName(svc.GetName()) {
+			continue
+		}
+		i := slices.IndexFunc(webhooks, func(w WebhookService) bool { return w.Service == svc })
+		if i < 0 {
+			return svc, extractPortFromService(svc)
+		}
+		if webhooks[i].MetricsPort > 0 {
+			return svc, webhooks[i].MetricsPort
+		}
+	}
+	return nil, 0
+}
+
 // firstServicePort returns the first entry of a service's spec.ports, or false when absent.
 func firstServicePort(svc *unstructured.Unstructured) (map[string]any, bool) {
 	ports, found, err := unstructured.NestedFieldNoCopy(svc.Object, "spec", "ports")
@@ -189,15 +208,21 @@ func extractTargetPortFromService(svc *unstructured.Unstructured) int {
 		return 0
 	}
 
-	if targetPort, ok := toInt(firstPort["targetPort"]); ok && targetPort > 0 {
+	return numericServiceTarget(firstPort)
+}
+
+// Kubernetes defaults absent, zero and empty target ports to the Service port.
+// A nonempty name needs a lookup on the selected pod.
+func numericServiceTarget(entry map[string]any) int {
+	if targetPort, ok := toInt(entry["targetPort"]); ok && targetPort > 0 {
 		return targetPort
 	}
 
-	if _, named := firstPort["targetPort"].(string); named {
+	if name, _ := entry["targetPort"].(string); name != "" {
 		return 0
 	}
 
-	port, _ := toInt(firstPort["port"])
+	port, _ := toInt(entry["port"])
 	return port
 }
 
@@ -211,6 +236,28 @@ func hasConversionWebhooks(crds []*unstructured.Unstructured) bool {
 	return false
 }
 
+// managerFlagValue follows Go's flag parsing for --flag=value and --flag value.
+func managerFlagValue(container map[string]any, flag string) string {
+	args, _, _ := unstructured.NestedStringSlice(container, "args")
+	var value string
+	for i, arg := range args {
+		if v, ok := strings.CutPrefix(arg, flag+"="); ok {
+			value = v
+		} else if arg == flag && i+1 < len(args) {
+			value = args[i+1]
+		}
+	}
+	return value
+}
+
+const metricsBindAddressFlag = "--metrics-bind-address"
+
+// Only the literal address "0" disables controller-runtime's metrics server.
+func metricsListener(container map[string]any) (port int, disabled bool) {
+	address := managerFlagValue(container, metricsBindAddressFlag)
+	return ExtractPortFromArg(metricsBindAddressFlag + "=" + address), address == "0"
+}
+
 const defaultWebhookPort = 9443
 
 // A disabled webhook still needs a usable port if Helm enables it later.
@@ -219,16 +266,7 @@ func extractWebhookPortFromDeployment(deployment *unstructured.Unstructured) (po
 		return 0, false
 	}
 	container := findManagerContainer(deployment, extractDeploymentSpec(deployment))
-	args, _, _ := unstructured.NestedStringSlice(container, "args")
-	// Like flag.IntVar, use the last occurrence and accept Go integer literals.
-	var value string
-	for i, arg := range args {
-		if v, ok := strings.CutPrefix(arg, "--webhook-port="); ok {
-			value = v
-		} else if arg == "--webhook-port" && i+1 < len(args) {
-			value = args[i+1]
-		}
-	}
+	value := managerFlagValue(container, "--webhook-port")
 	// controller-runtime uses its default for zero and disables the server for any negative port.
 	if parsed, err := strconv.ParseInt(value, 0, strconv.IntSize); err == nil {
 		port = int(parsed)

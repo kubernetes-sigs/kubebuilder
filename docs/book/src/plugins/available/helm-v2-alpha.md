@@ -239,7 +239,8 @@ mounts them when `certManager.enabled` is `true` and the webhook or the secure m
 `metrics.port` (default: the port in your manifests, `8443` for a scaffolded project) sets the port
 of the metrics endpoint. The chart uses it for the manager `--metrics-bind-address` argument, the
 metrics Service `port` and `targetPort`, and the metrics NetworkPolicy. If your manager does not pass
-`--metrics-bind-address`, the chart adds it.
+`--metrics-bind-address`, the chart adds it. If the manager sets the address to `0`, the chart
+defaults `metrics.enabled` to `false`. Set it to `true` to listen on `metrics.port`.
 
 ```bash
 helm install my-operator ./dist/chart --set metrics.port=8444
@@ -284,6 +285,29 @@ Earlier releases also use port `9443` for negative values. With `webhook.enabled
 the manager can fail to start because the chart omits the webhook certificate.
 
 </aside>
+
+The chart applies `webhook.enabled` and `webhook.port` to each Service that selects the manager
+pods and appears in an admission or CRD conversion webhook's `clientConfig.service`. If no Service
+matches, the plugin looks for the scaffolded webhook Service, then for the first manager Service
+named `webhook-service` or ending in `-webhook-service`.
+
+`webhook.port` sets the numeric `targetPort` of each TCP port the webhooks call. If the Service
+omits that `targetPort`, the chart adds it. If the plugin cannot identify a called port, it updates
+all numeric `targetPort` values on the selected Service. For a named target, the chart keeps the
+Service's `targetPort` name and updates the matching TCP `containerPort` on the manager. Without
+a local webhook reference, it updates a named target only if it is the Service's sole port or
+it matches the manager's webhook listener.
+
+If a Service named `metrics-service` or ending in `-metrics-service` also handles webhooks, the
+plugin identifies the separate TCP port that targets the manager's `--metrics-bind-address`.
+When the address is `0`, the plugin looks for a separate TCP port named `https`, `http`, or
+`metrics`. That port follows `metrics.port`. The chart keeps the shared Service while either
+endpoint is enabled.
+
+If several Services route webhook requests to the same manager, include
+`<service>.<namespace>.svc` for each one in the serving Certificate's `spec.dnsNames` in
+`config/`. The chart updates these names and any matching wildcard entries to use the rendered
+Service names and release namespace.
 
 ### Health probes
 
