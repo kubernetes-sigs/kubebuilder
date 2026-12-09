@@ -6,20 +6,11 @@ metadata:
   namespace: project-v4-with-plugins-system
 rules:
 - apiGroups:
-  - ""
-  resources:
-  - pods
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
   - apps
   resources:
   - deployments
   verbs:
   - create
-  - delete
   - get
   - list
   - patch
@@ -37,10 +28,7 @@ rules:
   resources:
   - busyboxes
   - memcacheds
-  - wordpresses
   verbs:
-  - create
-  - delete
   - get
   - list
   - patch
@@ -64,3 +52,15 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - example.com.testproject.org
+  resources:
+  - wordpresses
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch

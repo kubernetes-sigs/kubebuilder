@@ -70,7 +70,7 @@ var _ = Describe("deploy-image options", func() {
 		controller := readFile("internal", "controller", "captain_controller.go")
 		Expect(controller).To(ContainSubstring(
 			`Command: []string{"memcached", "--memory-limit=64", "-o", "modern", "-v"},`))
-		Expect(controller).To(ContainSubstring("ContainerPort: captain.Spec.ContainerPort,"))
+		Expect(controller).To(ContainSubstring("ContainerPort: crCaptain.Spec.ContainerPort,"))
 		Expect(controller).To(ContainSubstring("RunAsUser:                new(int64(1001)),"))
 
 		By("checking that the custom resource has the port, and that its sample and the tests set it")
