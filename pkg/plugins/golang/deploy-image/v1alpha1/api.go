@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
@@ -213,6 +214,11 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 		return fmt.Errorf("you MUST inform the image that will be used in the reconciliation")
 	}
 
+	if _, ok := versionLabelForImage(p.image); !ok {
+		log.Warn("the image has no tag that is a valid label value. "+
+			"The controller will not set the app.kubernetes.io/version label", "image", p.image)
+	}
+
 	// Validate imageContainerPort is a valid integer if provided
 	if len(p.imageContainerPort) > 0 {
 		port, err := strconv.Atoi(p.imageContainerPort)
@@ -338,4 +344,24 @@ func (p *createAPISubcommand) PostScaffold() error {
 		"If you do changes in the API run the manifests with:\n$ make manifests\n")
 
 	return nil
+}
+
+// versionLabelForImage returns the tag of the image, as the scaffolded controller reads it
+// for the app.kubernetes.io/version label. It returns false when the image has no tag,
+// such as busybox or busybox@sha256:<digest>, or when the tag is not a valid label value.
+// Keep it the same as versionLabelFor<Kind> in the controller template.
+func versionLabelForImage(image string) (string, bool) {
+	if i := strings.LastIndex(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	name := image[strings.LastIndex(image, "/")+1:]
+	i := strings.LastIndex(name, ":")
+	if i < 0 {
+		return "", false
+	}
+	tag := name[i+1:]
+	if tag == "" || len(validation.IsValidLabelValue(tag)) > 0 {
+		return "", false
+	}
+	return tag, true
 }

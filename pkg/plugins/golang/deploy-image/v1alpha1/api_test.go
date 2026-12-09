@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -72,6 +73,23 @@ var _ = Describe("createAPISubcommand", func() {
 			Expect(flagSet.Lookup("ssa")).To(BeNil())
 		})
 	})
+
+	DescribeTable("versionLabelForImage should read the tag only when it is a valid label value",
+		func(image, expectedVersion string, expectedOK bool) {
+			version, ok := versionLabelForImage(image)
+			Expect(ok).To(Equal(expectedOK))
+			Expect(version).To(Equal(expectedVersion))
+		},
+		Entry("image with a tag", "memcached:1.6.15-alpine", "1.6.15-alpine", true),
+		Entry("registry with a port and a tag", "localhost:5000/busybox:1.36", "1.36", true),
+		Entry("image with a tag and a digest", "busybox:1.36@sha256:"+strings.Repeat("a", 64), "1.36", true),
+		Entry("image without a tag", "busybox", "", false),
+		Entry("registry with a port and no tag", "localhost:5000/busybox", "", false),
+		Entry("image with only a digest", "busybox@sha256:"+strings.Repeat("a", 64), "", false),
+		Entry("image with an empty tag", "busybox:", "", false),
+		Entry("tag that is not a valid label value", "busybox:_dev", "", false),
+		Entry("tag longer than 63 characters", "busybox:"+strings.Repeat("a", 64), "", false),
+	)
 
 	Context("PreScaffold validation", func() {
 		It("should require image flag to be set", func() {
