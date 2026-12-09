@@ -271,6 +271,38 @@ webhook NetworkPolicy. The Service `port` stays the same (`443` by default).
 helm install my-operator ./dist/chart --set webhook.port=9444
 ```
 
+### Webhook admission settings
+
+`ValidatingWebhookConfiguration` and `MutatingWebhookConfiguration` templates expose optional
+admission settings through `values.yaml`:
+
+- `webhook.namespaceSelector`: label selector restricting which namespaces the webhook applies to
+- `webhook.objectSelector`: label selector restricting which objects the webhook applies to
+- `webhook.matchConditions`: list of CEL expressions to filter admission requests
+- `webhook.timeoutSeconds`: webhook call timeout in seconds (integer from `1` to `30`; `null` or `""` omits the field, and any other value fails chart rendering)
+
+Fields already defined on a webhook in `config/` (for example, via Kustomize patches or
+`controller-tools` webhook markers) are preserved as written. Each webhook entry is evaluated
+independently, so setting a field on one webhook does not prevent Helm values from configuring
+other webhooks in the same configuration.
+
+```yaml
+webhook:
+  namespaceSelector:
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: NotIn
+        values:
+          - kube-system
+  objectSelector:
+    matchLabels:
+      app.kubernetes.io/managed-by: my-operator
+  matchConditions:
+    - name: exclude-leases
+      expression: "!(request.resource.group == 'coordination.k8s.io')"
+  timeoutSeconds: 15
+```
+
 ### Health probes
 
 `manager.healthProbeBindAddress` sets the address of the health probe server, which serves the

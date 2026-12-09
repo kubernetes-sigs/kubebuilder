@@ -648,7 +648,34 @@ webhook:
 `)
 	fmt.Fprintf(buf, "  enabled: %t\n", enabled)
 	buf.WriteString("  # Webhook server port\n")
-	fmt.Fprintf(buf, "  port: %d\n\n", port)
+	fmt.Fprintf(buf, "  port: %d\n", port)
+	buf.WriteString(`
+  ## Limit admission webhooks to namespaces matching a label selector (applied when not already set in config/)
+  ##
+  # namespaceSelector:
+  #   matchExpressions:
+  #     - key: kubernetes.io/metadata.name
+  #       operator: NotIn
+  #       values:
+  #         - kube-system
+
+  ## Limit admission webhooks to objects matching a label selector
+  ##
+  # objectSelector:
+  #   matchLabels:
+  #     app.kubernetes.io/managed-by: my-operator
+
+  ## Filter admission requests with CEL expressions
+  ##
+  # matchConditions:
+  #   - name: exclude-leases
+  #     expression: "!(request.resource.group == 'coordination.k8s.io')"
+
+  ## Webhook call timeout in seconds (1 to 30)
+  ##
+  # timeoutSeconds: 10
+
+`)
 }
 
 // indentYAML indents YAML content by 4 spaces

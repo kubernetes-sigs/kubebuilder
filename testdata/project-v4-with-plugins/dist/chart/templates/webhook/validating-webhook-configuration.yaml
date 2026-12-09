@@ -13,6 +13,18 @@ metadata:
   labels:
     {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project-v4-with-plugins.resourceName" (dict "suffix" "validating-webhook-configuration" "context" $) }}
+{{- $webhookTimeout := "" }}
+{{- if and (hasKey .Values.webhook "timeoutSeconds") (not (kindIs "invalid" .Values.webhook.timeoutSeconds)) (ne (toString .Values.webhook.timeoutSeconds) "") }}
+{{- $timeout := .Values.webhook.timeoutSeconds }}
+{{- if not (or (kindIs "int" $timeout) (kindIs "int64" $timeout) (kindIs "float64" $timeout)) }}
+{{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %v (%s)" $timeout (kindOf $timeout)) }}
+{{- end }}
+{{- $timeoutFloat := float64 $timeout }}
+{{- if or (lt $timeoutFloat 1.0) (gt $timeoutFloat 30.0) (ne (float64 (int64 $timeoutFloat)) $timeoutFloat) }}
+{{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %v" $timeout) }}
+{{- end }}
+{{- $webhookTimeout = printf "%d" (int64 $timeoutFloat) }}
+{{- end }}
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -34,4 +46,19 @@ webhooks:
     resources:
     - memcacheds
   sideEffects: None
+  {{- with .Values.webhook.namespaceSelector }}
+  namespaceSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.webhook.objectSelector }}
+  objectSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.webhook.matchConditions }}
+  matchConditions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if $webhookTimeout }}
+  timeoutSeconds: {{ $webhookTimeout }}
+  {{- end }}
 {{- end }}
