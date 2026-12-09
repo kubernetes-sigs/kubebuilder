@@ -119,6 +119,7 @@ func (s *apiScaffolder) Scaffold() error {
 
 	controller := &controllers.Controller{
 		ControllerRuntimeVersion: golangv4scaffolds.ControllerRuntimeVersion,
+		Port:                     s.port,
 	}
 
 	if err := scaffold.Execute(
@@ -279,10 +280,7 @@ func (s *apiScaffolder) updateControllerCode(controller controllers.Controller) 
 								},
 							},
 						},`,
-			fmt.Sprintf(
-				portTemplate,
-				strings.ToLower(s.resource.Kind),
-				containerName),
+			fmt.Sprintf(portTemplate, s.resource.Kind, containerName),
 		); err != nil {
 			return fmt.Errorf("error scaffolding container port in the controller path %q: %w",
 				controller.Path,
@@ -335,6 +333,10 @@ const containerTemplate = `Containers: []corev1.Container{{
 						Image:           image,
 						Name:            %s,
 						ImagePullPolicy: corev1.PullIfNotPresent,
+						// The API server sets these fields when they are empty. Set them, so that a reconcile with
+						// nothing to change does not update the Deployment.
+						TerminationMessagePath:   corev1.TerminationMessagePathDefault,
+						TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 						// Ensure restrictive context for the container
 						// More info: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
 						SecurityContext: &corev1.SecurityContext{
@@ -356,8 +358,9 @@ const commandTemplate = `
 
 const portTemplate = `
 						Ports: []corev1.ContainerPort{{
-							ContainerPort: %s.Spec.ContainerPort,
+							ContainerPort: cr%s.Spec.ContainerPort,
 							Name:          %s,
+							Protocol:      corev1.ProtocolTCP,
 						}},`
 
 const recorderTemplate = `
