@@ -667,7 +667,7 @@ Set `rbac.helpers.enabled: true` to create admin, editor, and viewer roles for y
 <aside class="note" role="note">
 <p class="note-title">Examples</p>
 
-See the example project in [testdata/project-v4-with-plugins](https://github.com/kubernetes-sigs/kubebuilder/tree/master/testdata/project-v4-with-plugins).
+See the example project in [testdata/project-v4-with-plugins](https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/testdata/project-v4-with-plugins).
 
 </aside>
 

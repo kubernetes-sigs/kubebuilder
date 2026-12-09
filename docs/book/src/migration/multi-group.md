@@ -384,4 +384,4 @@ Steps to execute:
 
 [gvks]: /cronjob-tutorial/gvks.md "Groups and Versions and Kinds, oh my!"
 [cronjob-tutorial]: /cronjob-tutorial/cronjob-tutorial.md "Tutorial: Building CronJob"
-[multigroup-design]: https://github.com/kubernetes-sigs/kubebuilder/blob/master/designs/simplified-scaffolding.md
+[multigroup-design]: https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/designs/simplified-scaffolding.md
