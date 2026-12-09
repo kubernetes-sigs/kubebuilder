@@ -230,6 +230,28 @@ webhooks:
 		Expect(got).To(ContainSubstring("      true\n{{ \"\" }}\n  {{- with .Values.webhook.namespaceSelector }}"))
 	})
 
+	It("should still emit timeoutSeconds validation when annotations contain $webhookTimeout text", func() {
+		input := `{{- if .Values.webhook.enabled }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  annotations:
+    example.com/note: '$webhookTimeout :='
+    example.com/block: |
+      {{- $webhookTimeout := "" }}
+  name: validating-webhook-configuration
+webhooks:
+- name: v1.kb.io
+  sideEffects: None
+{{- end }}
+`
+		got := TemplateWebhookConfiguration(input)
+
+		Expect(got).To(ContainSubstring("\n{{- $webhookTimeout := \"\" }}\n{{- if and (hasKey .Values.webhook"))
+		Expect(got).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
+		Expect(TemplateWebhookConfiguration(got)).To(Equal(got))
+	})
+
 	It("should return input unchanged when webhooks list is empty or absent", func() {
 		emptyInput := `{{- if .Values.webhook.enabled }}
 apiVersion: admissionregistration.k8s.io/v1

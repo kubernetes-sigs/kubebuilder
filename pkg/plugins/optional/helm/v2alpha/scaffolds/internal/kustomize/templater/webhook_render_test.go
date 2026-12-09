@@ -351,4 +351,42 @@ webhook:
 			webhookMatchLabelsKey: map[string]any{"env": "prod"},
 		}))
 	})
+
+	It("renders cleanly when metadata annotations contain $webhookTimeout declaration text", func() {
+		rawYAML := fmt.Sprintf(`apiVersion: admissionregistration.k8s.io/v1
+kind: %s
+metadata:
+  annotations:
+    example.com/note: '$webhookTimeout :='
+  name: %s-validating-webhook-configuration
+webhooks:
+- admissionReviewVersions:
+  - v1
+  failurePolicy: Fail
+  name: v1.kb.io
+  sideEffects: None
+`, common.KindValidatingWebhook, testProjectName)
+
+		resource := parseUnstructuredYAML(rawYAML)
+		templated := t.ApplyHelmSubstitutions(rawYAML, resource)
+
+		// Enabled: renders timeoutSeconds cleanly without undefined variable errors.
+		_, decoded := renderWebhookChart(templated, `
+certManager:
+  enabled: true
+webhook:
+  enabled: true
+  timeoutSeconds: 15
+`)
+		webhooks := decoded["webhooks"].([]any)
+		Expect(webhooks[0].(map[string]any)[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 15))
+
+		// Disabled: chart still parses cleanly without undefined variable errors.
+		disabledRendered, err := tryRenderWebhookChart(templated, `
+webhook:
+  enabled: false
+`)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(disabledRendered)).To(BeEmpty())
+	})
 })

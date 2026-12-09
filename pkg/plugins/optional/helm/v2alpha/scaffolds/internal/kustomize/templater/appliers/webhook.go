@@ -31,8 +31,9 @@ const (
 	// WebhookFieldTimeoutSeconds is the YAML key for webhook timeoutSeconds.
 	WebhookFieldTimeoutSeconds = "timeoutSeconds"
 
-	webhookTimeoutVar = "$webhookTimeout"
-	helmEndDirective  = "{{- end }}"
+	webhookTimeoutVar  = "$webhookTimeout"
+	webhookTimeoutDecl = "{{- " + webhookTimeoutVar + ` := "" }}`
+	helmEndDirective   = "{{- end }}"
 )
 
 type webhookAdmissionField struct {
@@ -75,7 +76,7 @@ func TemplateWebhookConfiguration(yamlContent string) string {
 
 	var result []string
 	cursor := 0
-	if !hasWebhookTimeoutValidation(lines, webhooksIdx) {
+	if !hasWebhookTimeoutValidation(lines, inBlockScalar, webhooksIdx) {
 		result = append(result, lines[:webhooksIdx]...)
 		result = append(result, renderWebhookTimeoutValidation()...)
 		cursor = webhooksIdx
@@ -124,9 +125,9 @@ type webhookEntry struct {
 }
 
 // hasWebhookTimeoutValidation reports whether the hoisted $webhookTimeout validation block is already present.
-func hasWebhookTimeoutValidation(lines []string, webhooksIdx int) bool {
+func hasWebhookTimeoutValidation(lines []string, inBlockScalar []bool, webhooksIdx int) bool {
 	for i := range webhooksIdx {
-		if strings.Contains(lines[i], webhookTimeoutVar+" :=") {
+		if !inBlockScalar[i] && strings.TrimSpace(lines[i]) == webhookTimeoutDecl {
 			return true
 		}
 	}
@@ -137,7 +138,7 @@ func hasWebhookTimeoutValidation(lines []string, webhooksIdx int) bool {
 func renderWebhookTimeoutValidation() []string {
 	valuesPath := ".Values.webhook." + WebhookFieldTimeoutSeconds
 	return []string{
-		fmt.Sprintf("{{- %s := \"\" }}", webhookTimeoutVar),
+		webhookTimeoutDecl,
 		fmt.Sprintf(
 			"{{- if and (hasKey .Values.webhook %q) (not (kindIs \"invalid\" %s)) (ne (toString %s) \"\") }}",
 			WebhookFieldTimeoutSeconds, valuesPath, valuesPath,
