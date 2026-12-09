@@ -35,6 +35,13 @@ func IsScaffoldedPolicyName(name, detectedPrefix, policy string) bool {
 
 // TemplatePorts templates port numbers for Services, Deployments, and NetworkPolicies using values.yaml.
 func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, detectedPrefix string) string {
+	if resource.GetKind() == common.KindDeployment {
+		return withBlockScalarsHidden(yamlContent, func(content string) string {
+			content = applyToManagerContainer(content, ManagerContainerNameOf(resource), templateManagerContainerPorts)
+			return templateHealthProbePort(content, resource)
+		})
+	}
+
 	resourceName := resource.GetName()
 	resourceKind := resource.GetKind()
 
@@ -50,27 +57,10 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 		(resourceKind == common.KindNetworkPolicy &&
 			IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-metrics-traffic"))
 
-	// For Deployments, detect webhook ports from content
-	if resourceKind == common.KindDeployment {
-		if strings.Contains(yamlContent, "webhook-server") || strings.Contains(yamlContent, "name: webhook") {
-			isWebhook = true
-		}
-	}
-
 	// Template webhook ports
 	if isWebhook {
 		if resourceKind == common.KindNetworkPolicy {
 			return templateNetworkPolicyIngressPort(yamlContent, "{{ .Values.webhook.port }}")
-		}
-
-		// Replace containerPort for webhook-server with template (matches any numeric port).
-		// kustomize sorts the keys of a port, so a hostIP or hostPort comes between containerPort
-		// and name, and is kept as it is.
-		if strings.Contains(yamlContent, "webhook-server") {
-			yamlContent = regexp.MustCompile(
-				`(?m)(\s*- )?containerPort:\s*\d+((?:\s*\n\s*host(?:IP|Port):[^\n]*)*\s*\n\s*name:\s*webhook-server)`).
-				ReplaceAllString(yamlContent, "${1}containerPort: {{ .Values.webhook.port }}${2}")
-			yamlContent = makeWebhookContainerPortConditional(yamlContent)
 		}
 
 		// Replace targetPort with webhook.port template (matches any numeric port)
@@ -99,19 +89,30 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 		}
 	}
 
-	// Template port-related arguments in Deployment
-	if resource.GetKind() == common.KindDeployment {
-		// Replace --metrics-bind-address with templated port
-		// Supports :PORT, HOST:PORT, and IPv6 [::1]:PORT formats
-		yamlContent = regexp.MustCompile(`--metrics-bind-address=(\[[^\]]*\]|[^\s:]*):([0-9]+)`).
-			ReplaceAllString(yamlContent, "--metrics-bind-address=$1:{{ .Values.metrics.port }}")
+	return yamlContent
+}
 
-		// Replace --webhook-port with templated version. Port -1 is the disabled branch and stays as is.
-		yamlContent = regexp.MustCompile(`--webhook-port=[1-9][0-9]*`).
-			ReplaceAllString(yamlContent, "--webhook-port={{ .Values.webhook.port }}")
-
-		yamlContent = templateHealthProbePort(yamlContent, resource)
+// templateManagerContainerPorts receives only the selected container, so identical
+// flags and port names in sidecars remain literal.
+func templateManagerContainerPorts(yamlContent string) string {
+	// Replace containerPort for webhook-server with template (matches any numeric port).
+	// kustomize sorts the keys of a port, so a hostIP or hostPort comes between containerPort
+	// and name, and is kept as it is.
+	if strings.Contains(yamlContent, "webhook-server") {
+		yamlContent = regexp.MustCompile(
+			`(?m)(\s*- )?containerPort:\s*\d+((?:\s*\n\s*host(?:IP|Port):[^\n]*)*\s*\n\s*name:\s*webhook-server)`).
+			ReplaceAllString(yamlContent, "${1}containerPort: {{ .Values.webhook.port }}${2}")
+		yamlContent = makeWebhookContainerPortConditional(yamlContent)
 	}
+
+	// Replace --metrics-bind-address with templated port
+	// Supports :PORT, HOST:PORT, and IPv6 [::1]:PORT formats
+	yamlContent = regexp.MustCompile(`--metrics-bind-address=(\[[^\]]*\]|[^\s:]*):([0-9]+)`).
+		ReplaceAllString(yamlContent, "--metrics-bind-address=$1:{{ .Values.metrics.port }}")
+
+	// Replace --webhook-port with templated version. Port -1 is the disabled branch and stays as is.
+	yamlContent = regexp.MustCompile(`--webhook-port=[1-9][0-9]*`).
+		ReplaceAllString(yamlContent, "--webhook-port={{ .Values.webhook.port }}")
 
 	return yamlContent
 }

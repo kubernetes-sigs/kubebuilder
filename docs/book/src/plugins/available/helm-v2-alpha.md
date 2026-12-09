@@ -335,6 +335,12 @@ Do not add `--metrics-bind-address`, `--metrics-secure`, `--webhook-port`, or
 values, so adding one can pass it twice, and the Service, NetworkPolicy, and probes can then target
 the wrong port.
 
+### Sidecar ports
+
+Manager port settings apply only to the selected [manager container](#manager-container).
+Sidecars keep their own ports, probes, and bind-address arguments, even when they use
+the same flag or port names as the manager.
+
 ### NetworkPolicy
 
 Set `networkPolicy.enabled: true` to install NetworkPolicy resources for the manager pod:

@@ -259,6 +259,19 @@ func isNameField(field, name string) bool {
 	return yaml.Unmarshal([]byte(value), &decoded) == nil && decoded == name
 }
 
+// applyToManagerContainer skips substitutions when there are no containers.
+func applyToManagerContainer(yamlContent, name string, transform func(string) string) string {
+	start, end := FindManagerContainerRange(yamlContent, name)
+	if start < 0 {
+		return yamlContent
+	}
+	lines := strings.Split(yamlContent, "\n")
+	result := append([]string{}, lines[:start]...)
+	result = append(result, transform(strings.Join(lines[start:end+1], "\n")))
+	result = append(result, lines[end+1:]...)
+	return strings.Join(result, "\n")
+}
+
 func findListField(lines []string, field string) (int, int) {
 	for i, line := range lines {
 		if strings.TrimSpace(line) == field {
