@@ -205,6 +205,34 @@ webhook:
   # Webhook server port
   port: 9443
 
+  ## For all four admission settings below, existing webhook fields in config/ are preserved.
+  ## Setting a Helm value for a field already defined on any matching webhook fails rendering.
+
+  ## Limit admission webhooks to namespaces matching a label selector
+  ##
+  # namespaceSelector:
+  #   matchExpressions:
+  #     - key: kubernetes.io/metadata.name
+  #       operator: NotIn
+  #       values:
+  #         - kube-system
+
+  ## Limit admission webhooks to objects matching a label selector
+  ##
+  # objectSelector:
+  #   matchLabels:
+  #     app.kubernetes.io/managed-by: my-operator
+
+  ## Filter admission requests with CEL expressions
+  ##
+  # matchConditions:
+  #   - name: exclude-leases
+  #     expression: "!(request.resource.group == 'coordination.k8s.io')"
+
+  ## Webhook call timeout in seconds (1 to 30)
+  ##
+  # timeoutSeconds: 10
+
 ## Prometheus ServiceMonitor for metrics scraping.
 ## Requires prometheus-operator to be installed in the cluster and metrics.enabled set to true.
 ##

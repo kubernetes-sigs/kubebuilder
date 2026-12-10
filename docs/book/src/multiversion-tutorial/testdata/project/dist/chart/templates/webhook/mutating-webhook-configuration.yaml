@@ -13,6 +13,27 @@ metadata:
   labels:
     {{- include "project.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project.resourceName" (dict "suffix" "mutating-webhook-configuration" "context" $) }}
+{{- $webhookTimeout := "" }}
+{{- if and (hasKey .Values.webhook "timeoutSeconds") (not (kindIs "invalid" .Values.webhook.timeoutSeconds)) (ne (toString .Values.webhook.timeoutSeconds) "") }}
+{{- $timeout := .Values.webhook.timeoutSeconds }}
+{{- if not (or (kindIs "int" $timeout) (kindIs "int64" $timeout) (kindIs "float64" $timeout)) }}
+{{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %v (%s)" $timeout (kindOf $timeout)) }}
+{{- end }}
+{{- $timeoutFloat := float64 $timeout }}
+{{- if or (lt $timeoutFloat 1.0) (gt $timeoutFloat 30.0) (ne (float64 (int64 $timeoutFloat)) $timeoutFloat) }}
+{{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %v" $timeout) }}
+{{- end }}
+{{- $webhookTimeout = printf "%d" (int64 $timeoutFloat) }}
+{{- end }}
+{{- if and (hasKey .Values.webhook "namespaceSelector") (not (kindIs "invalid" .Values.webhook.namespaceSelector)) (not (kindIs "map" .Values.webhook.namespaceSelector)) }}
+{{- fail "webhook.namespaceSelector must be a map" }}
+{{- end }}
+{{- if and (hasKey .Values.webhook "objectSelector") (not (kindIs "invalid" .Values.webhook.objectSelector)) (not (kindIs "map" .Values.webhook.objectSelector)) }}
+{{- fail "webhook.objectSelector must be a map" }}
+{{- end }}
+{{- if and (hasKey .Values.webhook "matchConditions") (not (kindIs "invalid" .Values.webhook.matchConditions)) (not (kindIs "slice" .Values.webhook.matchConditions)) }}
+{{- fail "webhook.matchConditions must be a slice" }}
+{{- end }}
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -34,6 +55,21 @@ webhooks:
     resources:
     - cronjobs
   sideEffects: None
+  {{- with .Values.webhook.namespaceSelector }}
+  namespaceSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.webhook.objectSelector }}
+  objectSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.webhook.matchConditions }}
+  matchConditions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if $webhookTimeout }}
+  timeoutSeconds: {{ $webhookTimeout }}
+  {{- end }}
 - admissionReviewVersions:
   - v1
   clientConfig:
@@ -54,4 +90,19 @@ webhooks:
     resources:
     - cronjobs
   sideEffects: None
+  {{- with .Values.webhook.namespaceSelector }}
+  namespaceSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.webhook.objectSelector }}
+  objectSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.webhook.matchConditions }}
+  matchConditions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if $webhookTimeout }}
+  timeoutSeconds: {{ $webhookTimeout }}
+  {{- end }}
 {{- end }}

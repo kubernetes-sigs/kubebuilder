@@ -418,6 +418,32 @@ var _ = Describe("HelmValues", func() {
 				webhookSection := extractSection(result, "webhook:")
 				Expect(webhookSection).To(ContainSubstring("enabled: false"))
 				Expect(webhookSection).To(ContainSubstring("port: 9443"))
+				Expect(webhookSection).To(ContainSubstring("# namespaceSelector:"))
+				Expect(webhookSection).To(ContainSubstring("# objectSelector:"))
+				Expect(webhookSection).To(ContainSubstring("# matchConditions:"))
+				Expect(webhookSection).To(ContainSubstring("# timeoutSeconds: 10"))
+			})
+
+			It("should emit commented admission webhook settings when webhooks are enabled", func() {
+				values := &HelmValues{
+					Extraction: &extractor.Extraction{
+						Features: extractor.FeatureSet{
+							HasWebhooks: true,
+							WebhookPort: 9443,
+						},
+					},
+				}
+				values.ProjectName = testProjectName
+
+				result := values.generateValues()
+
+				webhookSection := extractSection(result, "webhook:")
+				Expect(webhookSection).To(ContainSubstring("enabled: true"))
+				Expect(webhookSection).To(ContainSubstring("port: 9443"))
+				Expect(webhookSection).To(ContainSubstring("# namespaceSelector:"))
+				Expect(webhookSection).To(ContainSubstring("# objectSelector:"))
+				Expect(webhookSection).To(ContainSubstring("# matchConditions:"))
+				Expect(webhookSection).To(ContainSubstring("# timeoutSeconds: 10"))
 			})
 		})
 
@@ -452,7 +478,7 @@ func extractSection(content, sectionName string) string {
 			if len(section) > 1 && len(line) > 0 && line[0] != ' ' && line[0] != '#' {
 				break
 			}
-			if len(section) > 20 {
+			if len(section) > 50 {
 				break
 			}
 		}
