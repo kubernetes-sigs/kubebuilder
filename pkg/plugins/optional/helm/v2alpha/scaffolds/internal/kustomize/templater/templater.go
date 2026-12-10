@@ -57,6 +57,49 @@ type Templater struct {
 	managerDeployment *unstructured.Unstructured
 	// extraServiceAccounts are the ServiceAccounts that the manager does not run as.
 	extraServiceAccounts []*unstructured.Unstructured
+	// webhookService is the webhook Service of the manager in config/, when SetWebhookService gave one.
+	// webhookServicePorts are the ports of that Service that the webhooks call, when known.
+	webhookService      *unstructured.Unstructured
+	webhookServicePorts []int
+}
+
+// SetWebhookService sets the webhook Service of the manager in config/, and the ports of it that the
+// webhooks call, which are none when no webhook names it. That Service, whatever its name is, gets
+// the webhook condition and port, and the serving certificate names it.
+func (t *Templater) SetWebhookService(service *unstructured.Unstructured, calledPorts []int) {
+	t.webhookService = service
+	t.webhookServicePorts = calledPorts
+}
+
+// webhookServiceNamespace returns the namespace of the webhook Service of the manager in config/,
+// which is the namespace of the manager until SetWebhookService gives a Service with another.
+func (t *Templater) webhookServiceNamespace() string {
+	if t.webhookService != nil && t.webhookService.GetNamespace() != "" {
+		return t.webhookService.GetNamespace()
+	}
+	return t.managerNamespace
+}
+
+// webhookServiceName returns the name of the webhook Service of the manager in config/. It is the
+// one Kubebuilder scaffolds until SetWebhookService gives another.
+func (t *Templater) webhookServiceName() string {
+	if t.webhookService != nil {
+		return t.webhookService.GetName()
+	}
+	return common.ScaffoldedWebhookServiceName(t.detectedPrefix)
+}
+
+// isWebhookService reports whether resource is the webhook Service of the manager: the one set with
+// SetWebhookService, or else a Service whose name ends with "-webhook-service".
+func (t *Templater) isWebhookService(resource *unstructured.Unstructured) bool {
+	if resource.GetKind() != common.KindService {
+		return false
+	}
+	if t.webhookService != nil {
+		return resource.GetName() == t.webhookService.GetName() &&
+			resource.GetNamespace() == t.webhookService.GetNamespace()
+	}
+	return strings.HasSuffix(resource.GetName(), "-webhook-service")
 }
 
 // SetExtraServiceAccounts sets the ServiceAccounts that the manager does not run as. The chart
@@ -134,8 +177,11 @@ func (t *Templater) applyCommonSubstitutions(yamlContent string, resource *unstr
 	// First, as the steps below read the content line by line, split on line feeds only.
 	yamlContent = appliers.QuoteValuesWithYAMLLineBreaks(yamlContent)
 	yamlContent = appliers.EscapeExistingTemplateSyntax(yamlContent)
-	yamlContent = appliers.AddConditionalWrappers(yamlContent, resource, t.detectedPrefix, t.IsManagerDeployment(resource))
+	yamlContent = appliers.AddConditionalWrappers(
+		yamlContent, resource, t.detectedPrefix, t.IsManagerDeployment(resource), t.isWebhookService(resource))
 	yamlContent = appliers.SubstituteProjectNames(yamlContent, resource)
+	yamlContent = appliers.SubstituteWebhookServiceHost(
+		t.detectedPrefix, t.chartName, t.webhookServiceName(), t.webhookServiceNamespace(), yamlContent, resource)
 	yamlContent = appliers.SubstituteNamespace(
 		t.detectedPrefix, t.chartName, t.managerNamespace, t.roleNamespaces, yamlContent, resource)
 	yamlContent = appliers.SubstituteCertManagerReferences(t.detectedPrefix, t.chartName, yamlContent, resource)
@@ -196,11 +242,7 @@ func (t *Templater) ApplyHelmSubstitutions(yamlContent string, resource *unstruc
 		yamlContent = appliers.MakeMetricsVolumeMountsConditional(yamlContent)
 		yamlContent = appliers.MakeMetricsVolumesConditional(yamlContent)
 	}
-	if resource.GetKind() == common.KindService ||
-		resource.GetKind() == common.KindDeployment ||
-		resource.GetKind() == common.KindNetworkPolicy {
-		yamlContent = appliers.TemplatePorts(yamlContent, resource, t.detectedPrefix)
-	}
+	yamlContent = t.templatePorts(yamlContent, resource)
 	if t.IsManagerDeployment(resource) {
 		yamlContent = appliers.TemplateManagerPodValues(t.chartName, yamlContent,
 			appliers.PodSelectorKeys(resource, t.podSelectors))
@@ -254,7 +296,15 @@ func (t *Templater) metadataValues(
 	return resourceValues, podValues
 }
 
-// templatePorts is a wrapper for testing purposes, exposing the appliers.TemplatePorts function
+// templatePorts makes the ports of a Service, a Deployment or a NetworkPolicy follow the values.
 func (t *Templater) templatePorts(yamlContent string, resource *unstructured.Unstructured) string {
-	return appliers.TemplatePorts(yamlContent, resource, t.detectedPrefix)
+	switch {
+	case t.isWebhookService(resource):
+		return appliers.TemplateWebhookServicePorts(yamlContent, t.webhookServicePorts)
+	case resource.GetKind() == common.KindService ||
+		resource.GetKind() == common.KindDeployment ||
+		resource.GetKind() == common.KindNetworkPolicy:
+		return appliers.TemplatePorts(yamlContent, resource, t.detectedPrefix)
+	}
+	return yamlContent
 }
