@@ -249,13 +249,9 @@ certManager:
   enabled: true
 webhook:
   enabled: true
-  namespaceSelector:
-    matchLabels:
-      from-helm: "yes"
   objectSelector:
     matchLabels:
       tier: api
-  timeoutSeconds: 20
 `)
 
 		webhooks := decoded["webhooks"].([]any)
@@ -273,13 +269,19 @@ webhook:
 
 		unpatched := webhooks[1].(map[string]any)
 		Expect(unpatched["name"]).To(Equal("vunpatched.kb.io"))
-		Expect(unpatched[appliers.WebhookFieldNamespaceSelector]).To(Equal(map[string]any{
-			webhookMatchLabelsKey: map[string]any{"from-helm": "yes"},
-		}))
-		Expect(unpatched[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 20))
+		Expect(unpatched).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
+		Expect(unpatched).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
 		Expect(unpatched[appliers.WebhookFieldObjectSelector]).To(Equal(map[string]any{
 			webhookMatchLabelsKey: map[string]any{"tier": "api"},
 		}))
+		for _, tc := range []struct{ key, value string }{
+			{"namespaceSelector", "{matchLabels: {team: api}}"},
+			{"timeoutSeconds", "20"},
+		} {
+			_, err := tryRenderWebhookChart(templated,
+				"webhook:\n  enabled: true\n  "+tc.key+": "+tc.value+"\n")
+			Expect(err).To(MatchError(ContainSubstring("webhook." + tc.key + " conflicts with")))
+		}
 	})
 
 	It("rejects invalid timeoutSeconds even when every webhook already defines timeoutSeconds in config/", func() {
@@ -308,6 +310,51 @@ webhook:
 `)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("webhook.timeoutSeconds must be an integer between 1 and 30"))
+	})
+
+	It("checks admission setting types before rendering optional fields", func() {
+		raw := `apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating-webhook-configuration
+webhooks:
+- name: test.kb.io
+`
+		templated := t.ApplyHelmSubstitutions(raw, parseUnstructuredYAML(raw))
+		for _, tc := range []struct{ field, value, kind string }{
+			{"namespaceSelector", "false", "map"},
+			{"objectSelector", "[]", "map"},
+			{"matchConditions", "{}", "slice"},
+		} {
+			_, err := tryRenderWebhookChart(templated,
+				"webhook:\n  enabled: true\n  "+tc.field+": "+tc.value+"\n")
+			Expect(err).To(MatchError(ContainSubstring("webhook." + tc.field + " must be a " + tc.kind)))
+		}
+
+		_, decoded := renderWebhookChart(templated, `
+webhook:
+  enabled: true
+  namespaceSelector: {}
+  objectSelector: null
+  matchConditions: []
+`)
+		hook := decoded["webhooks"].([]any)[0].(map[string]any)
+		Expect(hook).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
+		Expect(hook).NotTo(HaveKey(appliers.WebhookFieldObjectSelector))
+		Expect(hook).NotTo(HaveKey(appliers.WebhookFieldMatchConditions))
+	})
+
+	It("does not template a webhook kind in another API group", func() {
+		raw := `apiVersion: example.test/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: other-resource
+webhooks:
+- name: example.test
+`
+		templated := t.ApplyHelmSubstitutions(raw, parseUnstructuredYAML(raw))
+		Expect(templated).NotTo(ContainSubstring(".Values.webhook.namespaceSelector"))
+		Expect(templated).NotTo(ContainSubstring("$webhookTimeout"))
 	})
 
 	It("preserves keep-chomping block scalar trailing blank lines during Helm rendering", func() {

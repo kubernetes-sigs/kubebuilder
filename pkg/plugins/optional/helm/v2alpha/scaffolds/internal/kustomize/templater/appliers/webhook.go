@@ -39,27 +39,22 @@ const (
 type webhookAdmissionField struct {
 	key        string
 	valuesPath string
-	isScalar   bool
+	helmKind   string
 }
 
 var webhookAdmissionFields = []webhookAdmissionField{
-	{key: WebhookFieldNamespaceSelector, valuesPath: ".Values.webhook.namespaceSelector"},
-	{key: WebhookFieldObjectSelector, valuesPath: ".Values.webhook.objectSelector"},
-	{key: WebhookFieldMatchConditions, valuesPath: ".Values.webhook.matchConditions"},
-	{key: WebhookFieldTimeoutSeconds, valuesPath: ".Values.webhook.timeoutSeconds", isScalar: true},
+	{key: WebhookFieldNamespaceSelector, valuesPath: ".Values.webhook.namespaceSelector", helmKind: "map"},
+	{key: WebhookFieldObjectSelector, valuesPath: ".Values.webhook.objectSelector", helmKind: "map"},
+	{key: WebhookFieldMatchConditions, valuesPath: ".Values.webhook.matchConditions", helmKind: "slice"},
+	{key: WebhookFieldTimeoutSeconds, valuesPath: ".Values.webhook.timeoutSeconds"},
 }
 
 // TemplateWebhookConfiguration adds optional Helm value templates for admission webhook settings
 // (namespaceSelector, objectSelector, matchConditions, and timeoutSeconds) to each webhook entry
 // in a ValidatingWebhookConfiguration or MutatingWebhookConfiguration.
 //
-// Each webhook entry is inspected independently so fields already defined in config/ (for example,
-// via Kustomize patches or controller-tools webhook markers) are preserved without suppressing
-// Helm templating for other entries or unset fields.
-//
-// Validation of .Values.webhook.timeoutSeconds (integer 1..30) is emitted once before webhooks:
-// so invalid values always fail chart rendering even when every webhook already sets timeoutSeconds
-// in config/, without duplicating the validation block across multiple webhook entries.
+// Existing config/ fields are preserved. If a Helm value would replace one,
+// rendering fails rather than silently dropping the supplied value.
 func TemplateWebhookConfiguration(yamlContent string) string {
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)
@@ -74,13 +69,21 @@ func TemplateWebhookConfiguration(yamlContent string) string {
 		return yamlContent
 	}
 
-	var result []string
-	cursor := 0
-	if !hasWebhookTimeoutValidation(lines, inBlockScalar, webhooksIdx) {
-		result = append(result, lines[:webhooksIdx]...)
-		result = append(result, renderWebhookTimeoutValidation()...)
-		cursor = webhooksIdx
+	if hasWebhookTimeoutValidation(lines, inBlockScalar, webhooksIdx) {
+		return yamlContent
 	}
+
+	existing := make(map[string]bool)
+	for _, entry := range entries {
+		for key := range presentWebhookFields(lines, inBlockScalar, entry) {
+			existing[key] = true
+		}
+	}
+
+	result := append([]string{}, lines[:webhooksIdx]...)
+	result = append(result, renderWebhookTimeoutValidation()...)
+	result = append(result, renderWebhookValuesValidation(existing)...)
+	cursor := webhooksIdx
 
 	for _, entry := range entries {
 		if entry.isFlowEmpty {
@@ -162,6 +165,36 @@ func renderWebhookTimeoutValidation() []string {
 		fmt.Sprintf("{{- %s = printf \"%%d\" (int64 $timeoutFloat) }}", webhookTimeoutVar),
 		helmEndDirective,
 	}
+}
+
+// renderWebhookValuesValidation checks types even for values that Helm would treat as empty.
+func renderWebhookValuesValidation(existing map[string]bool) []string {
+	var out []string
+	for _, field := range webhookAdmissionFields {
+		if field.helmKind != "" {
+			out = append(out,
+				fmt.Sprintf("{{- if and (hasKey .Values.webhook %q) "+
+					"(not (kindIs \"invalid\" %s)) (not (kindIs %q %s)) }}",
+					field.key, field.valuesPath, field.helmKind, field.valuesPath),
+				fmt.Sprintf("{{- fail \"webhook.%s must be a %s\" }}",
+					field.key, field.helmKind),
+				helmEndDirective,
+			)
+		}
+		if existing[field.key] {
+			value := field.valuesPath
+			if field.helmKind == "" {
+				value = webhookTimeoutVar
+			}
+			out = append(out,
+				fmt.Sprintf("{{- if %s }}", value),
+				fmt.Sprintf("{{- fail \"webhook.%s conflicts with a field already defined in config/\" }}",
+					field.key),
+				helmEndDirective,
+			)
+		}
+	}
+	return out
 }
 
 // findTopLevelKey returns the index of the first indent-0 line (outside block scalars) matching key.
@@ -282,7 +315,7 @@ func renderMissingWebhookFields(present map[string]bool, fieldIndent int) []stri
 		if present[field.key] {
 			continue
 		}
-		if field.isScalar {
+		if field.helmKind == "" {
 			out = append(out,
 				fmt.Sprintf("%s{{- if %s }}", indent, webhookTimeoutVar),
 				fmt.Sprintf("%s%s: {{ %s }}", indent, field.key, webhookTimeoutVar),

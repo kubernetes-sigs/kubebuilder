@@ -650,7 +650,10 @@ webhook:
 	buf.WriteString("  # Webhook server port\n")
 	fmt.Fprintf(buf, "  port: %d\n", port)
 	buf.WriteString(`
-  ## Limit admission webhooks to namespaces matching a label selector (applied when not already set in config/)
+  ## For all four admission settings below, existing webhook fields in config/ are preserved.
+  ## Setting a Helm value for a field already defined on any matching webhook fails rendering.
+
+  ## Limit admission webhooks to namespaces matching a label selector
   ##
   # namespaceSelector:
   #   matchExpressions:

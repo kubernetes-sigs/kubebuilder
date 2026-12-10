@@ -280,19 +280,12 @@ spec:
 		customValuesPath := filepath.Join(tmpDir, "custom-values.yaml")
 		Expect(os.WriteFile(customValuesPath, []byte(`webhook:
   enabled: true
-  namespaceSelector:
-    matchExpressions:
-      - key: kubernetes.io/metadata.name
-        operator: NotIn
-        values:
-          - kube-system
   objectSelector:
     matchLabels:
       app.kubernetes.io/managed-by: admission-test
   matchConditions:
     - name: exclude-leases
       expression: "!(request.resource.group == 'coordination.k8s.io')"
-  timeoutSeconds: 15
 `), 0o644)).To(Succeed())
 
 		customDocs := decodeRenderedDocuments(runHelmTemplateCLI(chartPath, "-f", customValuesPath))
@@ -311,23 +304,28 @@ spec:
 		Expect(patchedCustom).To(HaveKey(appliers.WebhookFieldObjectSelector))
 		Expect(patchedCustom).To(HaveKey(appliers.WebhookFieldMatchConditions))
 
-		// Unpatched sibling receives all four Helm-configured fields.
+		// Unpatched sibling also receives the two non-conflicting Helm fields.
 		unpatchedCustom := vwCustomHooks[1].(map[string]any)
-		Expect(unpatchedCustom).To(HaveKey(appliers.WebhookFieldNamespaceSelector))
+		Expect(unpatchedCustom).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
 		Expect(unpatchedCustom).To(HaveKey(appliers.WebhookFieldObjectSelector))
 		Expect(unpatchedCustom).To(HaveKey(appliers.WebhookFieldMatchConditions))
-		Expect(unpatchedCustom[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 15))
+		Expect(unpatchedCustom).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
 
-		// MutatingWebhookConfiguration receives all four Helm-configured fields as well.
+		// MutatingWebhookConfiguration receives the same non-conflicting Helm fields.
 		mwcCustom := findDocByKind(customDocs, common.KindMutatingWebhook)
 		Expect(mwcCustom).NotTo(BeNil())
 		mwCustomHooks := mwcCustom["webhooks"].([]any)
 		Expect(mwCustomHooks).To(HaveLen(1))
 		mw0 := mwCustomHooks[0].(map[string]any)
-		Expect(mw0).To(HaveKey(appliers.WebhookFieldNamespaceSelector))
+		Expect(mw0).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
 		Expect(mw0).To(HaveKey(appliers.WebhookFieldObjectSelector))
 		Expect(mw0).To(HaveKey(appliers.WebhookFieldMatchConditions))
-		Expect(mw0[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 15))
+		Expect(mw0).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
+
+		By("rejecting Helm values that conflict with fields already defined in config/")
+		_, stderr, err := execHelmTemplateCLI(chartPath, setFlag, "webhook.timeoutSeconds=15")
+		Expect(err).To(HaveOccurred())
+		Expect(stderr).To(ContainSubstring("webhook.timeoutSeconds conflicts with"))
 
 		By("rejecting invalid timeoutSeconds values via values files and --set flags")
 		zeroValuesPath := filepath.Join(tmpDir, "zero-timeout.yaml")

@@ -282,9 +282,10 @@ admission settings through `values.yaml`:
 - `webhook.timeoutSeconds`: webhook call timeout in seconds (integer from `1` to `30`; `null` or `""` omits the field, and any other value fails chart rendering)
 
 Fields already defined on a webhook in `config/` (for example, via Kustomize patches or
-`controller-tools` webhook markers) are preserved as written. Each webhook entry is evaluated
-independently, so setting a field on one webhook does not prevent Helm values from configuring
-other webhooks in the same configuration.
+`controller-tools` webhook markers) are preserved as written. For all four settings, if a Helm value conflicts with a field already
+defined on any webhook, chart rendering fails. Leave that Helm value unset to keep the config/
+field, or remove the field from config/ before setting it in Helm. Empty selector maps, empty
+match-condition lists, and null values leave existing fields unchanged.
 
 ```yaml
 webhook:

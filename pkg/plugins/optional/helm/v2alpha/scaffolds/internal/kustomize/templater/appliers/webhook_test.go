@@ -61,8 +61,8 @@ webhooks:
 				"{{- fail (printf \"webhook.timeoutSeconds must be an integer between 1 and 30, got %v\" $timeout) }}\n" +
 				"{{- end }}\n" +
 				"{{- $webhookTimeout = printf \"%d\" (int64 $timeoutFloat) }}\n" +
-				"{{- end }}\n" +
-				"webhooks:"))
+				"{{- end }}\n"))
+		Expect(strings.Index(got, "$webhookTimeout :=")).To(BeNumerically("<", strings.Index(got, "webhooks:")))
 		Expect(got).To(ContainSubstring(
 			"  {{- with .Values.webhook.namespaceSelector }}\n" +
 				"  namespaceSelector:\n" +
@@ -174,8 +174,8 @@ webhooks:
 `
 		got := TemplateWebhookConfiguration(input)
 
-		Expect(got).NotTo(ContainSubstring(".Values.webhook.matchConditions"))
-		Expect(got).NotTo(ContainSubstring(".Values.webhook.namespaceSelector"))
+		Expect(got).NotTo(ContainSubstring("with .Values.webhook.matchConditions"))
+		Expect(got).NotTo(ContainSubstring("with .Values.webhook.namespaceSelector"))
 		Expect(got).To(ContainSubstring(".Values.webhook.objectSelector"))
 		Expect(got).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
 	})
@@ -208,7 +208,7 @@ webhooks:
 `
 		got := TemplateWebhookConfiguration(input)
 
-		Expect(got).NotTo(ContainSubstring(".Values.webhook.namespaceSelector"))
+		Expect(got).NotTo(ContainSubstring("with .Values.webhook.namespaceSelector"))
 		Expect(got).To(ContainSubstring(".Values.webhook.objectSelector"))
 	})
 
