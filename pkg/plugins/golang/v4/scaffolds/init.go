@@ -38,7 +38,7 @@ import (
 
 const (
 	// GolangciLintVersion is the golangci-lint version to be used in the project
-	GolangciLintVersion = "v2.15.0"
+	GolangciLintVersion = "v2.16.0"
 	// ControllerRuntimeVersion is the kubernetes-sigs/controller-runtime version to be used in the project
 	ControllerRuntimeVersion = "v0.25.3"
 	// ControllerToolsVersion is the kubernetes-sigs/controller-tools version to be used in the project
