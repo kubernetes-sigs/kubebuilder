@@ -334,6 +334,35 @@ var _ = Describe("ChartScaffolder", func() {
 			Expect(string(content)).NotTo(ContainSubstring("crew.testproject.org/team"))
 			Expect(string(content)).NotTo(ContainSubstring("managed-by: kustomize"))
 		})
+
+		// The ServiceMonitor selects the Service that the chart treats as the metrics Service, not the
+		// first one whose name ends in -metrics-service.
+		It("should select the metrics Service of the manager when another one is listed first", func() {
+			otherService := `apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    crew.testproject.org/team: engine
+  name: test-project-engine-metrics-service
+  namespace: test-project-system
+spec:
+  ports:
+  - port: 9090
+  selector:
+    crew.testproject.org/team: engine
+---
+`
+			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
+			Expect(os.WriteFile(
+				manifestsPath, []byte(otherService+manifestsWithLabeledMetricsService), 0o600)).To(Succeed())
+
+			fs := executeChartScaffolder(manifestsPath)
+
+			content, err := afero.ReadFile(fs, serviceMonitorPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(HaveSuffix(managerMetricsSelector))
+			Expect(string(content)).NotTo(ContainSubstring("crew.testproject.org/team"))
+		})
 	})
 })
 

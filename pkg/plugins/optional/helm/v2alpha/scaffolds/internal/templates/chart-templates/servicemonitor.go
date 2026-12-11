@@ -33,8 +33,9 @@ type ServiceMonitor struct {
 	machinery.TemplateMixin
 	machinery.ProjectNameMixin
 
-	// ServiceName is the full name of the metrics service, derived from Kustomize
-	ServiceName string
+	// ServiceHost is the name of the metrics Service as the chart renders it, which can be a Helm
+	// action. It is the TLS server name, so it must be the name in the metrics certificate.
+	ServiceHost string
 	// Selector holds the rendered matchLabels lines of the metrics Service. When empty, the
 	// scaffolded labels are used.
 	Selector []string
@@ -57,7 +58,7 @@ func (f *ServiceMonitor) SetTemplateDefaults() error {
 	chartName := f.ProjectName
 	matchLabels := matchLabelsLines(f.Selector, defaultManagerSelector(chartName))
 	f.TemplateBody = fmt.Sprintf(serviceMonitorTemplate, chartName, matchLabels,
-		serviceMonitorMetadataLines(chartName))
+		serviceMonitorMetadataLines(chartName), f.serviceHost())
 
 	// User-owned file: preserve local edits on regeneration unless --force is set.
 	if f.Force {
@@ -80,6 +81,12 @@ func serviceMonitorMetadataLines(chartName string) string {
 		common.LabelsBlock(chartName, 2, manifestLabels, common.ValuesPrometheusLabels, nil)))
 }
 
+// serviceHost returns ServiceHost as the scaffolding engine must read it: the engine reads the file
+// as a template, so the host, which can be a Helm action, is written as text.
+func (f *ServiceMonitor) serviceHost() string {
+	return "{{ " + strconv.Quote(f.ServiceHost) + " }}"
+}
+
 const serviceMonitorTemplate = `{{` + "`" +
 	`{{- if and .Values.prometheus.enabled .Values.metrics.enabled }}` + "`" + `}}
 apiVersion: monitoring.coreos.com/v1
@@ -99,9 +106,7 @@ spec:
     scheme: {{ "{{ if .Values.metrics.secure }}https{{ else }}http{{ end }}" }}
     {{ "{{- if .Values.metrics.secure }}" }}
     tlsConfig:
-      serverName: ` +
-	`{{ "{{ include \"%[1]s.resourceName\" " }}` +
-	`{{ "(dict \"suffix\" \"controller-manager-metrics-service\" \"context\" $) }}" }}.` +
+      serverName: %[4]s.` +
 	`{{ "{{ .Release.Namespace }}" }}.svc
       {{ "{{- if .Values.certManager.enabled }}" }}
       ca:

@@ -145,8 +145,7 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 
 	// Add generic ServiceMonitor only if kustomize output doesn't provide one
 	if !extraction.Features.HasPrometheus {
-		metricsServiceName := extraction.Metadata.DetectedPrefix + "-controller-manager-metrics-service"
-		metricsServiceName, serviceSelector, found := chartConverter.MetricsService(metricsServiceName)
+		metricsServiceName, serviceSelector, found := chartConverter.MetricsService()
 		if found && len(serviceSelector) == 0 {
 			slog.Warn("metrics Service has no labels, so the ServiceMonitor cannot select it. "+
 				"Add a label to it in config/ and generate the chart again", "service", metricsServiceName)
@@ -154,7 +153,7 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 
 		builders = append(builders, &charttemplates.ServiceMonitor{
 			OutputDir:   s.config.OutputDir,
-			ServiceName: metricsServiceName,
+			ServiceHost: chartConverter.MetricsServiceHost(),
 			Selector:    serviceSelector,
 			Force:       s.config.Force,
 		})

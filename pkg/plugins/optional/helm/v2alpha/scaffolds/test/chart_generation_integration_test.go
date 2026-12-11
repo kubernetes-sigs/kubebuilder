@@ -2816,6 +2816,159 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				"metrics.port must change only the port")
 		})
 	})
+
+	// Prometheus checks the certificate of the metrics endpoint against the TLS server name of the
+	// ServiceMonitor, so the Service, the certificate and the ServiceMonitor must name one host.
+	Context("the metrics Service of the manager, found by what it does (rendered)", func() {
+		const (
+			scaffoldedName = "test-project-controller-manager-metrics-service"
+			renamedName    = "test-project-custom-metrics-service"
+		)
+		type hosts struct {
+			service     string
+			certificate []string
+			serverName  string
+		}
+		render := func(kustomizeYAML string, setArgs ...string) hosts {
+			args := append([]string{
+				"--set", "metrics.enabled=true", "--set", "certManager.enabled=true",
+				"--set", "prometheus.enabled=true",
+			}, setArgs...)
+			out, err := helmTemplate(kustomizeYAML, args...)
+			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+
+			only := func(kind, nameSuffix string) *unstructured.Unstructured {
+				resources, err := renderedResourcesByKind(out, kind)
+				Expect(err).NotTo(HaveOccurred())
+				var found []*unstructured.Unstructured
+				for _, resource := range resources {
+					if strings.HasSuffix(resource.GetName(), nameSuffix) {
+						found = append(found, resource)
+					}
+				}
+				Expect(found).To(HaveLen(1), "want one %s named *%s in:\n%s", kind, nameSuffix, out)
+				return found[0]
+			}
+
+			var result hosts
+			result.service = only("Service", "").GetName()
+			result.certificate, _, err = unstructured.NestedStringSlice(
+				only("Certificate", "-metrics-certs").Object, "spec", "dnsNames")
+			Expect(err).NotTo(HaveOccurred())
+			endpoints, _, err := unstructured.NestedSlice(only("ServiceMonitor", "").Object, "spec", "endpoints")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(endpoints).To(HaveLen(1))
+			result.serverName, _, err = unstructured.NestedString(
+				endpoints[0].(map[string]any), "tlsConfig", "serverName")
+			Expect(err).NotTo(HaveOccurred())
+			return result
+		}
+		expectOneHost := func(result hosts, wantService string) {
+			Expect(result.service).To(Equal(wantService))
+			Expect(result.certificate).To(Equal([]string{
+				wantService + ".my-namespace.svc",
+				wantService + ".my-namespace.svc.cluster.local",
+			}))
+			Expect(result.serverName).To(Equal(wantService + ".my-namespace.svc"))
+		}
+
+		DescribeTable("names one host in the Service, the metrics certificate and the ServiceMonitor",
+			// writtenName is the Service that the certificate and the ServiceMonitor of config/ name.
+			func(serviceName, writtenName string, monitorInConfig bool, wantSuffix string) {
+				kustomizeYAML := createKustomizeWithMetricsCertificate(serviceName, writtenName, monitorInConfig)
+
+				expectOneHost(render(kustomizeYAML), "my-release-test-project-"+wantSuffix)
+				expectOneHost(render(kustomizeYAML, "--set", "nameOverride=sailor"), "my-release-sailor-"+wantSuffix)
+				expectOneHost(render(kustomizeYAML, "--set", "fullnameOverride=deck"), "deck-"+wantSuffix)
+			},
+			Entry("the scaffolded Service, with the ServiceMonitor of config/",
+				scaffoldedName, scaffoldedName, true, "controller-manager-metrics-service"),
+			Entry("the scaffolded Service, with the ServiceMonitor of the chart",
+				scaffoldedName, scaffoldedName, false, "controller-manager-metrics-service"),
+			Entry("the scaffolded Service, with the placeholders that Kubebuilder scaffolds",
+				scaffoldedName, "SERVICE_NAME", true, "controller-manager-metrics-service"),
+			Entry("a renamed Service, with the ServiceMonitor of config/",
+				renamedName, renamedName, true, "custom-metrics-service"),
+			Entry("a renamed Service, with the ServiceMonitor of the chart",
+				renamedName, renamedName, false, "custom-metrics-service"),
+			Entry("a renamed Service, while the certificate and the ServiceMonitor keep the scaffolded name",
+				renamedName, scaffoldedName, true, "custom-metrics-service"),
+			Entry("a renamed Service, with the placeholders that Kubebuilder scaffolds",
+				renamedName, "SERVICE_NAME", true, "custom-metrics-service"),
+			// The Service is found by the pods it selects and the port it sends traffic to.
+			Entry("a Service with any other name, with the ServiceMonitor of config/",
+				"test-project-my-metrics", "test-project-my-metrics", true, "my-metrics"),
+			Entry("a Service with any other name, with the ServiceMonitor of the chart",
+				"test-project-my-metrics", "test-project-my-metrics", false, "my-metrics"),
+			Entry("a Service with any other name, while the others keep the scaffolded name",
+				"test-project-my-metrics", scaffoldedName, true, "my-metrics"),
+			Entry("a Service with any other name, with the placeholders that Kubebuilder scaffolds",
+				"test-project-my-metrics", "SERVICE_NAME", true, "my-metrics"),
+		)
+
+		// A Service of other pods that is named as a metrics Service is not the one of the manager.
+		const otherService = `---
+apiVersion: v1
+kind: Service
+metadata:
+  name: test-project-auth-proxy-metrics-service
+  namespace: test-project-system
+spec:
+  ports:
+  - name: https
+    port: 7443
+    targetPort: 7443
+  selector:
+    app: auth-proxy
+`
+		servicePorts := func(out, name string) []any {
+			services, err := renderedResourcesByKind(out, "Service")
+			Expect(err).NotTo(HaveOccurred())
+			for _, service := range services {
+				if service.GetName() == name {
+					ports, _, err := unstructured.NestedSlice(service.Object, "spec", "ports")
+					Expect(err).NotTo(HaveOccurred())
+					return ports
+				}
+			}
+			return nil
+		}
+
+		It("applies the metrics values to a metrics Service with any name, and not to a Service of other pods",
+			func() {
+				kustomizeYAML := otherService +
+					createKustomizeWithMetricsCertificate("test-project-my-metrics", "test-project-my-metrics", true)
+
+				out, err := helmTemplate(kustomizeYAML, "--set", "metrics.port=9999")
+				Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+				Expect(filepath.Join(tmpDir, outputDir, "chart", "templates", "metrics", "my-metrics.yaml")).
+					To(BeAnExistingFile())
+				Expect(filepath.Join(tmpDir, outputDir, "chart", "templates", "extras", "auth-proxy-metrics-service.yaml")).
+					To(BeAnExistingFile())
+				Expect(servicePorts(out, "my-release-test-project-my-metrics")).To(Equal([]any{map[string]any{
+					"name": "https", "port": int64(9999), "protocol": "TCP", "targetPort": int64(9999),
+				}}))
+				Expect(servicePorts(out, "my-release-test-project-auth-proxy-metrics-service")).To(Equal([]any{
+					map[string]any{"name": "https", "port": int64(7443), "targetPort": int64(7443)},
+				}))
+
+				out, err = helmTemplate(kustomizeYAML, "--set", "metrics.enabled=false")
+				Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+				Expect(servicePorts(out, "my-release-test-project-my-metrics")).To(BeNil(),
+					"the metrics Service must not render with metrics.enabled=false")
+				Expect(servicePorts(out, "my-release-test-project-auth-proxy-metrics-service")).NotTo(BeNil(),
+					"a Service of other pods does not depend on metrics.enabled")
+			})
+
+		It("turns the metrics on in the values for a metrics Service with any name", func() {
+			out, err := helmTemplate(
+				createKustomizeWithMetricsCertificate("test-project-my-metrics", "test-project-my-metrics", false))
+			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+
+			Expect(servicePorts(out, "my-release-test-project-my-metrics")).NotTo(BeNil(),
+				"metrics.enabled must be true by default when config/ has the metrics Service")
+		})
+	})
 })
 
 // Helper functions to create kustomize YAML outputs for different scenarios
@@ -4314,4 +4467,131 @@ func annotationsIn(doc string) map[string]string {
 	}
 	ExpectWithOffset(1, yaml.Unmarshal([]byte(doc), &rendered)).To(Succeed(), "got:\n%s", doc)
 	return rendered.Metadata.Annotations
+}
+
+// createKustomizeWithMetricsCertificate represents a project with the metrics certificate of
+// cert-manager. serviceName is the name of the metrics Service. writtenName is the Service that the
+// certificate and the ServiceMonitor name, or SERVICE_NAME for the placeholders that Kubebuilder
+// scaffolds. monitorInConfig adds the ServiceMonitor with the TLS patch.
+func createKustomizeWithMetricsCertificate(serviceName, writtenName string, monitorInConfig bool) string {
+	host := writtenName + ".test-project-system"
+	if writtenName == "SERVICE_NAME" {
+		host = "SERVICE_NAME.SERVICE_NAMESPACE"
+	}
+	kustomizeYAML := `---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: test-project
+    control-plane: controller-manager
+  name: test-project-controller-manager
+  namespace: test-project-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: test-project
+      control-plane: controller-manager
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: test-project
+        control-plane: controller-manager
+    spec:
+      containers:
+      - args:
+        - --metrics-bind-address=:8443
+        - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
+        image: controller:latest
+        name: manager
+        volumeMounts:
+        - mountPath: /tmp/k8s-metrics-server/metrics-certs
+          name: metrics-certs
+          readOnly: true
+      volumes:
+      - name: metrics-certs
+        secret:
+          secretName: metrics-server-cert
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: test-project
+    control-plane: controller-manager
+  name: ` + serviceName + `
+  namespace: test-project-system
+spec:
+  ports:
+  - name: https
+    port: 8443
+    protocol: TCP
+    targetPort: 8443
+  selector:
+    app.kubernetes.io/name: test-project
+    control-plane: controller-manager
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: test-project-selfsigned-issuer
+  namespace: test-project-system
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: test-project-metrics-certs
+  namespace: test-project-system
+spec:
+  dnsNames:
+  - ` + host + `.svc
+  - ` + host + `.svc.cluster.local
+  issuerRef:
+    kind: Issuer
+    name: test-project-selfsigned-issuer
+  secretName: metrics-server-cert
+`
+	if !monitorInConfig {
+		return kustomizeYAML
+	}
+	return kustomizeYAML + `---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: kustomize
+    app.kubernetes.io/name: test-project
+    control-plane: controller-manager
+  name: test-project-controller-manager-metrics-monitor
+  namespace: test-project-system
+spec:
+  endpoints:
+  - bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    path: /metrics
+    port: https
+    scheme: https
+    tlsConfig:
+      ca:
+        secret:
+          key: ca.crt
+          name: metrics-server-cert
+      cert:
+        secret:
+          key: tls.crt
+          name: metrics-server-cert
+      insecureSkipVerify: false
+      keySecret:
+        key: tls.key
+        name: metrics-server-cert
+      serverName: ` + host + `.svc
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: test-project
+      control-plane: controller-manager
+`
 }

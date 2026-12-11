@@ -57,6 +57,18 @@ type Templater struct {
 	managerDeployment *unstructured.Unstructured
 	// extraServiceAccounts are the ServiceAccounts that the manager does not run as.
 	extraServiceAccounts []*unstructured.Unstructured
+	// metricsServiceName and metricsServiceNamespace identify the metrics Service of the manager in
+	// config/. It is the one Kubebuilder scaffolds until SetMetricsService gives another.
+	metricsServiceName      string
+	metricsServiceNamespace string
+}
+
+// SetMetricsService sets the metrics Service of the manager in config/, by its name and namespace.
+// That Service, whatever its name is, gets the metrics condition and port, and the metrics
+// certificate and the ServiceMonitor name it.
+func (t *Templater) SetMetricsService(name, namespace string) {
+	t.metricsServiceName = name
+	t.metricsServiceNamespace = namespace
 }
 
 // SetExtraServiceAccounts sets the ServiceAccounts that the manager does not run as. The chart
@@ -117,11 +129,20 @@ func NewTemplater(
 	detectedPrefix, chartName, managerNamespace string, roleNamespaces map[string]string,
 ) *Templater {
 	return &Templater{
-		detectedPrefix:   detectedPrefix,
-		chartName:        chartName,
-		managerNamespace: managerNamespace,
-		roleNamespaces:   roleNamespaces,
+		detectedPrefix:          detectedPrefix,
+		chartName:               chartName,
+		managerNamespace:        managerNamespace,
+		roleNamespaces:          roleNamespaces,
+		metricsServiceName:      common.ScaffoldedMetricsServiceName(detectedPrefix),
+		metricsServiceNamespace: managerNamespace,
 	}
+}
+
+// isMetricsService reports whether resource is the metrics Service of the manager, whatever its
+// name is.
+func (t *Templater) isMetricsService(resource *unstructured.Unstructured) bool {
+	return resource.GetKind() == common.KindService && resource.GetName() == t.metricsServiceName &&
+		resource.GetNamespace() == t.metricsServiceNamespace
 }
 
 // GetManagerNamespace returns the manager namespace.
@@ -134,10 +155,14 @@ func (t *Templater) applyCommonSubstitutions(yamlContent string, resource *unstr
 	// First, as the steps below read the content line by line, split on line feeds only.
 	yamlContent = appliers.QuoteValuesWithYAMLLineBreaks(yamlContent)
 	yamlContent = appliers.EscapeExistingTemplateSyntax(yamlContent)
-	yamlContent = appliers.AddConditionalWrappers(yamlContent, resource, t.detectedPrefix, t.IsManagerDeployment(resource))
+	isMetricsService := t.isMetricsService(resource)
+	yamlContent = appliers.AddConditionalWrappers(
+		yamlContent, resource, t.detectedPrefix, t.IsManagerDeployment(resource), isMetricsService)
 	yamlContent = appliers.SubstituteProjectNames(yamlContent, resource)
 	yamlContent = appliers.SubstituteNamespace(
-		t.detectedPrefix, t.chartName, t.managerNamespace, t.roleNamespaces, yamlContent, resource)
+		t.detectedPrefix, t.managerNamespace, t.roleNamespaces, yamlContent, resource)
+	yamlContent = appliers.SubstituteServiceHosts(
+		t.detectedPrefix, t.chartName, t.metricsServiceName, yamlContent, resource)
 	yamlContent = appliers.SubstituteCertManagerReferences(t.detectedPrefix, t.chartName, yamlContent, resource)
 	yamlContent = appliers.SubstituteResourceNamesWithPrefix(t.detectedPrefix, t.chartName, yamlContent, resource)
 	yamlContent = appliers.TemplateHelmLabelValues(t.detectedPrefix, t.chartName, yamlContent)
@@ -196,9 +221,12 @@ func (t *Templater) ApplyHelmSubstitutions(yamlContent string, resource *unstruc
 		yamlContent = appliers.MakeMetricsVolumeMountsConditional(yamlContent)
 		yamlContent = appliers.MakeMetricsVolumesConditional(yamlContent)
 	}
-	if resource.GetKind() == common.KindService ||
+	switch {
+	case t.isMetricsService(resource):
+		yamlContent = appliers.TemplateMetricsServicePorts(yamlContent)
+	case resource.GetKind() == common.KindService ||
 		resource.GetKind() == common.KindDeployment ||
-		resource.GetKind() == common.KindNetworkPolicy {
+		resource.GetKind() == common.KindNetworkPolicy:
 		yamlContent = appliers.TemplatePorts(yamlContent, resource, t.detectedPrefix)
 	}
 	if t.IsManagerDeployment(resource) {
