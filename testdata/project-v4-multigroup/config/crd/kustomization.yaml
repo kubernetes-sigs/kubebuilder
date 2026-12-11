@@ -2,19 +2,19 @@
 # since it depends on service name and namespace that are out of this kustomize package.
 # It should be run by config/default
 resources:
-- bases/crew.testproject.org_captains.yaml
-- bases/ship.testproject.org_frigates.yaml
-- bases/ship.testproject.org_destroyers.yaml
-- bases/ship.testproject.org_cruisers.yaml
-- bases/sea-creatures.testproject.org_krakens.yaml
-- bases/sea-creatures.testproject.org_leviathans.yaml
-- bases/foo.policy.testproject.org_healthcheckpolicies.yaml
-- bases/foo.testproject.org_bars.yaml
-- bases/fiz.testproject.org_bars.yaml
-- bases/sea-creatures.testproject.org_prawns.yaml
-- bases/example.com.testproject.org_memcacheds.yaml
-- bases/example.com.testproject.org_busyboxes.yaml
-- bases/example.com.testproject.org_wordpresses.yaml
+  - bases/crew.testproject.org_captains.yaml
+  - bases/ship.testproject.org_frigates.yaml
+  - bases/ship.testproject.org_destroyers.yaml
+  - bases/ship.testproject.org_cruisers.yaml
+  - bases/sea-creatures.testproject.org_krakens.yaml
+  - bases/sea-creatures.testproject.org_leviathans.yaml
+  - bases/foo.policy.testproject.org_healthcheckpolicies.yaml
+  - bases/foo.testproject.org_bars.yaml
+  - bases/fiz.testproject.org_bars.yaml
+  - bases/sea-creatures.testproject.org_prawns.yaml
+  - bases/example.com.testproject.org_memcacheds.yaml
+  - bases/example.com.testproject.org_busyboxes.yaml
+  - bases/example.com.testproject.org_wordpresses.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:
