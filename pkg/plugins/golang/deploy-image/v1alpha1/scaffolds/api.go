@@ -19,6 +19,9 @@ package scaffolds
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	log "log/slog"
 	"path/filepath"
 	"strings"
@@ -127,6 +130,10 @@ func (s *apiScaffolder) Scaffold() error {
 		return fmt.Errorf("error scaffolding controller status reasons: %w", err)
 	}
 
+	if err := s.addMissingSharedConstants(); err != nil {
+		return fmt.Errorf("error updating controller status reasons: %w", err)
+	}
+
 	if err := scaffold.Execute(
 		controller,
 	); err != nil {
@@ -149,6 +156,74 @@ func (s *apiScaffolder) Scaffold() error {
 	}
 
 	return s.addEnvVarIntoManager()
+}
+
+// conditionsPath returns the path of the conditions.go file shared by the controllers of the package
+func (s *apiScaffolder) conditionsPath() string {
+	if s.config.IsMultiGroup() && s.resource.Group != "" {
+		return filepath.Join("internal", "controller", s.resource.Group, "conditions.go")
+	}
+	return filepath.Join("internal", "controller", "conditions.go")
+}
+
+// addMissingSharedConstants adds to conditions.go the shared constants that it does not declare.
+// The file is scaffolded once per package and then skipped, so a file scaffolded by an older version
+// of the plugin can lack constants that the new controller uses. The existing content is kept.
+func (s *apiScaffolder) addMissingSharedConstants() error {
+	path := s.conditionsPath()
+	content, err := afero.ReadFile(s.fs.FS, path)
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", path, err)
+	}
+
+	declared, err := declaredConstants(path, content)
+	if err != nil {
+		return err
+	}
+
+	var missing []string
+	for _, constant := range controllers.SharedConstants {
+		if !declared[constant.Name] {
+			missing = append(missing, fmt.Sprintf("\t%s = %q\n", constant.Name, constant.Value))
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+
+	log.Info("adding missing condition types and reasons", "file", path)
+	block := "\n// Condition types and reasons used by the deploy-image controllers\nconst (\n" +
+		strings.Join(missing, "") + ")\n"
+	if err := afero.WriteFile(s.fs.FS, path, append(content, []byte(block)...), 0o644); err != nil {
+		return fmt.Errorf("failed to write %s: %w", path, err)
+	}
+	return nil
+}
+
+// declaredConstants returns the names of the constants declared in the Go file, in any form
+// (grouped, single or typed). Comments are not declarations, so they are ignored.
+func declaredConstants(path string, content []byte) (map[string]bool, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), path, content, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse %s: %w", path, err)
+	}
+	declared := map[string]bool{}
+	for _, decl := range file.Decls {
+		genDecl, ok := decl.(*ast.GenDecl)
+		if !ok || genDecl.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range genDecl.Specs {
+			valueSpec, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for _, name := range valueSpec.Names {
+				declared[name.Name] = true
+			}
+		}
+	}
+	return declared, nil
 }
 
 // hasSSAInPackage checks if another kind in the same group/version has SSA enabled.
@@ -358,6 +433,9 @@ const portTemplate = `
 						Ports: []corev1.ContainerPort{{
 							ContainerPort: %s.Spec.ContainerPort,
 							Name:          %s,
+							// Set the protocol, so that the value defaulted by the API server
+							// is not seen as a change on every reconcile
+							Protocol: corev1.ProtocolTCP,
 						}},`
 
 const recorderTemplate = `

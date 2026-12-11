@@ -29,15 +29,22 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/deploy-image/v1alpha1/scaffolds/internal/templates/api"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/deploy-image/v1alpha1/scaffolds/internal/templates/controllers"
+)
+
+const (
+	testGroup   = "example.com"
+	testDomain  = "test.io"
+	testVersion = "v1alpha1"
 )
 
 var _ = Describe("Types template", func() {
 	scaffoldTypes := func(skipApplyConfig bool) string {
 		res := resource.Resource{
 			GVK: resource.GVK{
-				Group:   "example.com",
-				Domain:  "test.io",
-				Version: "v1alpha1",
+				Group:   testGroup,
+				Domain:  testDomain,
+				Version: testVersion,
 				Kind:    "Memcached",
 			},
 			Plural: "memcacheds",
@@ -73,9 +80,9 @@ var _ = Describe("hasSSAInPackage", func() {
 	newResource := func(kind string, ssa bool) resource.Resource {
 		return resource.Resource{
 			GVK: resource.GVK{
-				Group:   "example.com",
-				Domain:  "test.io",
-				Version: "v1alpha1",
+				Group:   testGroup,
+				Domain:  testDomain,
+				Version: testVersion,
 				Kind:    kind,
 			},
 			Plural: resource.RegularPlural(kind),
@@ -112,5 +119,72 @@ var _ = Describe("hasSSAInPackage", func() {
 		}
 
 		Expect(s.hasSSAInPackage()).To(BeFalse())
+	})
+})
+
+var _ = Describe("Shared condition constants", func() {
+	var (
+		fs         machinery.Filesystem
+		scaffolder *apiScaffolder
+		res        resource.Resource
+	)
+
+	BeforeEach(func() {
+		res = resource.Resource{
+			GVK: resource.GVK{
+				Group:   testGroup,
+				Domain:  testDomain,
+				Version: testVersion,
+				Kind:    "Memcached",
+			},
+			Plural: "memcacheds",
+			API:    &resource.API{CRDVersion: "v1", Namespaced: true},
+		}
+		cfg := cfgv3.New()
+		Expect(cfg.SetRepository("sigs.k8s.io/kubebuilder/test")).To(Succeed())
+		fs = machinery.Filesystem{FS: afero.NewMemMapFs()}
+		scaffolder = &apiScaffolder{config: cfg, resource: res, fs: fs}
+	})
+
+	scaffoldConditions := func() {
+		scaffold := machinery.NewScaffold(fs,
+			machinery.WithConfig(scaffolder.config),
+			machinery.WithBoilerplate("/* boilerplate */"),
+			machinery.WithResource(&res),
+		)
+		Expect(scaffold.Execute(&controllers.Conditions{})).To(Succeed())
+		Expect(scaffolder.addMissingSharedConstants()).To(Succeed())
+	}
+
+	It("should declare every shared constant in a new conditions.go only once", func() {
+		scaffoldConditions()
+
+		content, err := afero.ReadFile(fs.FS, scaffolder.conditionsPath())
+		Expect(err).NotTo(HaveOccurred())
+		for _, constant := range controllers.SharedConstants {
+			declaration := constant.Name + ` = "` + constant.Value + `"`
+			Expect(strings.Count(string(content), declaration)).To(Equal(1), declaration)
+		}
+		Expect(string(content)).NotTo(ContainSubstring("used by the deploy-image controllers"))
+	})
+
+	It("should add the missing constants to a conditions.go scaffolded by an older version", func() {
+		// A single declaration, a grouped one, and a commented example that is not a declaration
+		old := "package controller\n\n// Kept by the user\nconst reasonReconciling = \"Reconciling\"\n\n" +
+			"const (\n\treasonFinalizing = \"Finalizing\"\n)\n\n/*\ntypeProgressing = \"Progressing\"\n*/\n"
+		Expect(afero.WriteFile(fs.FS, scaffolder.conditionsPath(), []byte(old), 0o644)).To(Succeed())
+		scaffoldConditions()
+
+		content, err := afero.ReadFile(fs.FS, scaffolder.conditionsPath())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(content)).To(HavePrefix(old))
+		declared, err := declaredConstants("conditions.go", content)
+		Expect(err).NotTo(HaveOccurred())
+		for _, constant := range controllers.SharedConstants {
+			Expect(declared).To(HaveKey(constant.Name))
+		}
+		Expect(strings.Count(string(content), "reasonReconciling =")).To(Equal(1))
+		Expect(strings.Count(string(content), "reasonFinalizing =")).To(Equal(1))
+		Expect(string(content)).To(ContainSubstring("\ttypeProgressing = \"Progressing\"\n"))
 	})
 })
