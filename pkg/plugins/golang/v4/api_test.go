@@ -53,6 +53,7 @@ const (
 
 	externalAPIModuleWithVersion = "github.com/external/api@v1.0.0"
 	relativeAPIPath              = "api/v1"
+	absoluteAPIPath              = "github.com/example/test/api/v1"
 )
 
 var _ = Describe("createAPISubcommand", func() {
@@ -1002,13 +1003,13 @@ repo: github.com/example/test
 		return lines
 	}
 
-	// entry returns a resource of the PROJECT file; controllers holds its controller lines, if any.
-	entry := func(group, version, kind, controllers string) string {
-		path := "github.com/example/test/api/" + version
+	// entry returns a crew/v1 resource of the PROJECT file; controllers holds its controller lines, if any.
+	entry := func(kind, controllers string) string {
+		path := absoluteAPIPath
 		if multiGroup {
-			path = "github.com/example/test/api/" + group + "/" + version
+			path = "github.com/example/test/api/" + crewGroup + "/v1"
 		}
-		return fmt.Sprintf(resourceTemplate, controllers, group, kind, path, version)
+		return fmt.Sprintf(resourceTemplate, controllers, crewGroup, kind, path, "v1")
 	}
 
 	// writeProject writes a PROJECT file with the given resources and the main file create api updates.
@@ -1088,9 +1089,9 @@ repo: github.com/example/test
 
 	// controllersOf returns the controller names the PROJECT file records for a resource, checking
 	// that the legacy field was not written.
-	controllersOf := func(group, version, kind string) []string {
+	controllersOf := func(group, kind string) []string {
 		GinkgoHelper()
-		res, err := loadProject().GetResource(resource.GVK{Group: group, Domain: testIO, Version: version, Kind: kind})
+		res, err := loadProject().GetResource(resource.GVK{Group: group, Domain: testIO, Version: "v1", Kind: kind})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sigsyaml.Marshal(res)).NotTo(MatchRegexp(`(?m)^controller:`), "the legacy field must not be written")
 		return res.GetControllerNames()
@@ -1141,7 +1142,7 @@ repo: github.com/example/test
 
 				Expect(createAPI(crewGroup, "v1", captainKind, args...)).To(Succeed())
 
-				Expect(controllersOf(crewGroup, "v1", captainKind)).To(Equal(recorded))
+				Expect(controllersOf(crewGroup, captainKind)).To(Equal(recorded))
 			},
 			Entry("the default name when no name is given", false, nil, []string{captainCtrl}),
 			Entry("only the given name", false, []string{nameFlag, captainBackup}, []string{captainBackup}),
@@ -1159,53 +1160,53 @@ repo: github.com/example/test
 			Expect(createAPI(crewGroup, "v1", captainKind, "--force")).To(Succeed())
 
 			Expect(loadProject().GetResources()).To(Equal(first))
-			Expect(controllersOf(crewGroup, "v1", captainKind)).To(Equal([]string{captainCtrl}))
+			Expect(controllersOf(crewGroup, captainKind)).To(Equal([]string{captainCtrl}))
 		})
 
 		It("should allow the same name in different groups of a multigroup project", func() {
 			multiGroup = true
-			writeProject(entry(crewGroup, "v1", admiralKind, named(sharedCtrl)))
+			writeProject(entry(admiralKind, named(sharedCtrl)))
 
 			Expect(createAPI(shipGroup, "v1", frigateKind, nameFlag, sharedCtrl)).To(Succeed())
 
-			Expect(controllersOf(crewGroup, "v1", admiralKind)).To(Equal([]string{sharedCtrl}))
-			Expect(controllersOf(shipGroup, "v1", frigateKind)).To(Equal([]string{sharedCtrl}))
+			Expect(controllersOf(crewGroup, admiralKind)).To(Equal([]string{sharedCtrl}))
+			Expect(controllersOf(shipGroup, frigateKind)).To(Equal([]string{sharedCtrl}))
 			Expect(files()).To(HaveKey(filepath.Join("internal", "controller", shipGroup, "shared_controller.go")))
 		})
 	})
 
 	Context("in a project scaffolded by an older release", func() {
 		It("should record the legacy controller by name when a new API is added", func() {
-			writeProject(entry(crewGroup, "v1", captainKind, legacy))
+			writeProject(entry(captainKind, legacy))
 
 			Expect(createAPI(crewGroup, "v1", admiralKind)).To(Succeed())
 
-			Expect(controllersOf(crewGroup, "v1", captainKind)).To(Equal([]string{captainCtrl}))
-			Expect(controllersOf(crewGroup, "v1", admiralKind)).To(Equal([]string{"admiral"}))
+			Expect(controllersOf(crewGroup, captainKind)).To(Equal([]string{captainCtrl}))
+			Expect(controllersOf(crewGroup, admiralKind)).To(Equal([]string{"admiral"}))
 		})
 
 		It("should record the legacy controller once when it is scaffolded again without a name", func() {
-			writeProject(entry(crewGroup, "v1", captainKind, legacy))
+			writeProject(entry(captainKind, legacy))
 
 			Expect(createAPI(crewGroup, "v1", captainKind, noAPIFlag, "--force")).To(Succeed())
 
-			Expect(controllersOf(crewGroup, "v1", captainKind)).To(Equal([]string{captainCtrl}))
+			Expect(controllersOf(crewGroup, captainKind)).To(Equal([]string{captainCtrl}))
 		})
 
 		It("should keep the legacy controller when a named one is added", func() {
-			writeProject(entry(crewGroup, "v1", captainKind, legacy))
+			writeProject(entry(captainKind, legacy))
 
 			Expect(createAPI(crewGroup, "v1", captainKind, noAPIFlag, nameFlag, captainBackup)).
 				To(Succeed())
 
-			Expect(controllersOf(crewGroup, "v1", captainKind)).To(Equal([]string{captainCtrl, captainBackup}))
+			Expect(controllersOf(crewGroup, captainKind)).To(Equal([]string{captainCtrl, captainBackup}))
 			Expect(files()).To(HaveKey(controllerFile("captain_backup")))
 		})
 	})
 
 	DescribeTable("should recreate only the default controller with create api --force and no name",
 		func(controllers string, recorded []string) {
-			writeProject(entry(crewGroup, "v1", captainKind, controllers))
+			writeProject(entry(captainKind, controllers))
 			Expect(afero.WriteFile(fs.FS, controllerFile("captain_backup"), []byte(backupFile), 0o644)).To(Succeed())
 
 			Expect(createAPI(crewGroup, "v1", captainKind, "--force")).To(Succeed())
@@ -1213,7 +1214,7 @@ repo: github.com/example/test
 			all := files()
 			Expect(all[controllerFile("captain_backup")]).To(Equal(backupFile))
 			Expect(all[controllerFile(captainCtrl)]).To(ContainSubstring("type CaptainReconciler struct"))
-			Expect(controllersOf(crewGroup, "v1", captainKind)).To(Equal(recorded))
+			Expect(controllersOf(crewGroup, captainKind)).To(Equal(recorded))
 		},
 		Entry("in a project scaffolded by an older release", legacy+named(captainBackup),
 			[]string{captainBackup, captainCtrl}),
@@ -1238,28 +1239,28 @@ repo: github.com/example/test
 			}
 		},
 		Entry("the same name on 2 kinds",
-			entry(crewGroup, "v1", admiralKind, named(sharedCtrl)), crewGroup, "v1", captainKind,
+			entry(admiralKind, named(sharedCtrl)), crewGroup, "v1", captainKind,
 			[]string{nameFlag, sharedCtrl}, "both generate SharedReconciler"),
 		Entry("the default name on 2 versions of a kind",
-			entry(crewGroup, "v1", captainKind, named(captainCtrl)), crewGroup, "v2", captainKind,
+			entry(captainKind, named(captainCtrl)), crewGroup, "v2", captainKind,
 			nil, "both generate CaptainReconciler"),
 		Entry("a legacy default on another version of a kind",
-			entry(crewGroup, "v1", captainKind, legacy), crewGroup, "v2", captainKind,
+			entry(captainKind, legacy), crewGroup, "v2", captainKind,
 			nil, "both generate CaptainReconciler"),
 		Entry("a name generating the default reconciler of another kind",
-			entry(crewGroup, "v1", captainKind, named("first-mate")), crewGroup, "v1", firstMateKind,
+			entry(captainKind, named("first-mate")), crewGroup, "v1", firstMateKind,
 			nil, "both generate FirstMateReconciler"),
 		Entry("a name already recorded for the resource",
-			entry(crewGroup, "v1", captainKind, named(captainBackup)), crewGroup, "v1", captainKind,
+			entry(captainKind, named(captainBackup)), crewGroup, "v1", captainKind,
 			[]string{noAPIFlag, nameFlag, captainBackup}, "already exists"),
 		Entry("a name generating a reconciler of the resource",
-			entry(crewGroup, "v1", captainKind, named(captainBackup)), crewGroup, "v1", captainKind,
+			entry(captainKind, named(captainBackup)), crewGroup, "v1", captainKind,
 			[]string{noAPIFlag, nameFlag, "captain--backup"}, "both generate CaptainBackupReconciler"),
 		Entry("the legacy default given by name",
-			entry(crewGroup, "v1", captainKind, legacy), crewGroup, "v1", captainKind,
+			entry(captainKind, legacy), crewGroup, "v1", captainKind,
 			[]string{noAPIFlag, nameFlag, captainCtrl}, "already exists"),
 		Entry("a name that is not a DNS label",
-			entry(crewGroup, "v1", captainKind, named(captainCtrl)), crewGroup, "v1", captainKind,
+			entry(captainKind, named(captainCtrl)), crewGroup, "v1", captainKind,
 			[]string{noAPIFlag, nameFlag, "Captain_Backup"}, "invalid '--controller-name'"),
 	)
 })
