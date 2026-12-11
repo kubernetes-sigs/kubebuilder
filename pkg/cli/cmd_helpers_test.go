@@ -18,6 +18,8 @@ package cli
 
 import (
 	"errors"
+	"io"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -38,6 +40,7 @@ var _ = Describe("cmd_helpers", func() {
 		flagKey3      = "key3"
 		flagValueTrue = "true"
 		flagForce     = "--force"
+		fallbackUsage = "could not validate this flag"
 	)
 	Context("error types", func() {
 		It("noResolvedPluginError should return correct message", func() {
@@ -71,6 +74,22 @@ var _ = Describe("cmd_helpers", func() {
 
 			err := cmd.RunE(cmd, []string{})
 			Expect(err).To(Equal(testError))
+		})
+
+		It("should return the error when a flag cannot be parsed", func() {
+			cmd := &cobra.Command{
+				Use:  apiSubcommand,
+				RunE: func(*cobra.Command, []string) error { return nil },
+			}
+			cmd.Flags().String("make", "", "make as a string")
+			testError := errors.New("test error")
+
+			cmdErr(cmd, testError)
+			cmd.SetArgs([]string{"--make"})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+
+			Expect(cmd.Execute()).To(Equal(testError))
 		})
 	})
 
@@ -298,7 +317,7 @@ var _ = Describe("cmd_helpers", func() {
 		It("should not panic when merging two FlagSets that define the same flag name (same type)", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			src := pflag.NewFlagSet("src", pflag.ExitOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 
 			var destBool bool
@@ -315,7 +334,7 @@ var _ = Describe("cmd_helpers", func() {
 		It("should aggregate help text as For plugin (key): desc AND for plugin (key): desc", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			src := pflag.NewFlagSet("src", pflag.ExitOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
@@ -336,7 +355,7 @@ var _ = Describe("cmd_helpers", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			pluginA := pflag.NewFlagSet("a", pflag.ExitOnError)
 			pluginB := pflag.NewFlagSet("b", pflag.ExitOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
@@ -356,7 +375,7 @@ var _ = Describe("cmd_helpers", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			goPlugin := pflag.NewFlagSet("go", pflag.ExitOnError)
 			helmPlugin := pflag.NewFlagSet("helm", pflag.ExitOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
@@ -378,7 +397,7 @@ var _ = Describe("cmd_helpers", func() {
 		It("should not show For plugin prefix when showPluginPrefix is false for a single flag", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			goPlugin := pflag.NewFlagSet("go", pflag.ExitOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a bool
@@ -396,7 +415,7 @@ var _ = Describe("cmd_helpers", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			goPlugin := pflag.NewFlagSet("go", pflag.ExitOnError)
 			helmPlugin := pflag.NewFlagSet("helm", pflag.ExitOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 
 			var a, b bool
@@ -419,7 +438,7 @@ var _ = Describe("cmd_helpers", func() {
 		It("should return error when same flag name is bound with different value types", func() {
 			dest := pflag.NewFlagSet("dest", pflag.ExitOnError)
 			src := pflag.NewFlagSet("src", pflag.ExitOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 			firstPluginByFlag["flag"] = "pluginA/v1" // dest already has this flag from a previous plugin
 
@@ -439,107 +458,14 @@ var _ = Describe("cmd_helpers", func() {
 			Expect(err.Error()).To(ContainSubstring("pluginB/v1"))
 		})
 
-		DescribeTable("should keep the declared type of a flag an external plugin bound as a fallback",
-			func(externalFirst bool) {
-				dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
-				goPlugin := pflag.NewFlagSet("go", pflag.ContinueOnError)
-				externalPlugin := pflag.NewFlagSet("external", pflag.ContinueOnError)
-				duplicateFlags := make(map[string][]duplicateFlag)
-				firstPluginByFlag := make(map[string]string)
-
-				makeFlag := goPlugin.Bool("make", true, "if true, run make generate after generating files")
-				externalPlugin.String("make", "", "could not validate this flag")
-				Expect(externalPlugin.SetAnnotation("make", flagmetadata.ExternalPluginFallback,
-					[]string{flagValueTrue})).To(Succeed())
-
-				goKey, externalKey := "go.kubebuilder.io/v4", "external.example.com/v1"
-				first, firstKey, second, secondKey := goPlugin, goKey, externalPlugin, externalKey
-				if externalFirst {
-					first, firstKey, second, secondKey = externalPlugin, externalKey, goPlugin, goKey
-				}
-				Expect(mergeFlagSetInto(dest, first, duplicateFlags, firstKey, firstPluginByFlag, true)).To(Succeed())
-				Expect(mergeFlagSetInto(dest, second, duplicateFlags, secondKey, firstPluginByFlag, true)).To(Succeed())
-
-				Expect(dest.Lookup("make").Value.Type()).To(Equal("bool"))
-				Expect(dest.Lookup("make").Usage).To(Equal(
-					"For plugin (go.kubebuilder.io/v4): if true, run make generate after generating files"))
-				Expect(dest.Parse([]string{"--make=false"})).To(Succeed())
-				syncDuplicateFlags(dest, duplicateFlags)
-				Expect(*makeFlag).To(BeFalse())
-			},
-			Entry("when the declared flag is merged first", false),
-			Entry("when the fallback flag is merged first", true),
-		)
-
-		DescribeTable("should mark the flag a plugin declared as changed when the user passes it",
-			func(externalFirst bool, bindFallback func(*pflag.FlagSet)) {
-				dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
-				goPlugin := pflag.NewFlagSet("go", pflag.ContinueOnError)
-				externalPlugin := pflag.NewFlagSet("external", pflag.ContinueOnError)
-				duplicateFlags := make(map[string][]duplicateFlag)
-				firstPluginByFlag := make(map[string]string)
-
-				resource := goPlugin.Bool("resource", true, "if set, generate the resource without prompting the user")
-				// go/v4 keeps this pointer and checks Changed on it before prompting.
-				resourceFlag := goPlugin.Lookup("resource")
-				bindFallback(externalPlugin)
-				Expect(externalPlugin.SetAnnotation("resource", flagmetadata.ExternalPluginFallback,
-					[]string{flagValueTrue})).To(Succeed())
-
-				goKey, externalKey := "go.kubebuilder.io/v4", "external.example.com/v1"
-				first, firstKey, second, secondKey := goPlugin, goKey, externalPlugin, externalKey
-				if externalFirst {
-					first, firstKey, second, secondKey = externalPlugin, externalKey, goPlugin, goKey
-				}
-				Expect(mergeFlagSetInto(dest, first, duplicateFlags, firstKey, firstPluginByFlag, true)).To(Succeed())
-				Expect(mergeFlagSetInto(dest, second, duplicateFlags, secondKey, firstPluginByFlag, true)).To(Succeed())
-
-				Expect(dest.Parse([]string{"--resource=false"})).To(Succeed())
-				syncDuplicateFlags(dest, duplicateFlags)
-				Expect(*resource).To(BeFalse())
-				Expect(resourceFlag.Changed).To(BeTrue())
-			},
-			Entry("declared first, fallback bound as a bool", false,
-				func(fs *pflag.FlagSet) { fs.Bool("resource", false, "could not validate this flag") }),
-			Entry("fallback first, bound as a bool", true,
-				func(fs *pflag.FlagSet) { fs.Bool("resource", false, "could not validate this flag") }),
-			Entry("declared first, fallback bound as a string", false,
-				func(fs *pflag.FlagSet) { fs.String("resource", "", "could not validate this flag") }),
-			Entry("fallback first, bound as a string", true,
-				func(fs *pflag.FlagSet) { fs.String("resource", "", "could not validate this flag") }),
-		)
-
-		It("should not let a fallback flag hide a type conflict between declared flags", func() {
-			dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
-			externalPlugin := pflag.NewFlagSet("external", pflag.ContinueOnError)
-			stringPlugin := pflag.NewFlagSet("string", pflag.ContinueOnError)
-			boolPlugin := pflag.NewFlagSet("bool", pflag.ContinueOnError)
-			duplicateFlags := make(map[string][]duplicateFlag)
-			firstPluginByFlag := make(map[string]string)
-
-			externalPlugin.String("mode", "", "could not validate this flag")
-			Expect(externalPlugin.SetAnnotation("mode", flagmetadata.ExternalPluginFallback,
-				[]string{flagValueTrue})).To(Succeed())
-			stringPlugin.String("mode", "", "mode as a string")
-			boolPlugin.Bool("mode", false, "mode as a bool")
-
-			Expect(mergeFlagSetInto(dest, externalPlugin, duplicateFlags, "external/v1", firstPluginByFlag, true)).
-				To(Succeed())
-			Expect(mergeFlagSetInto(dest, stringPlugin, duplicateFlags, "string/v1", firstPluginByFlag, true)).
-				To(Succeed())
-			err := mergeFlagSetInto(dest, boolPlugin, duplicateFlags, "bool/v1", firstPluginByFlag, true)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("different value types"))
-		})
-
 		It("should sync parsed value to duplicate Values after syncDuplicateFlags", func() {
 			flags := pflag.NewFlagSet("cmd", pflag.ExitOnError)
 			var mainVal, dupVal bool
 			flags.BoolVar(&mainVal, "force", false, "usage")
 			tmpFS := pflag.NewFlagSet("", pflag.ExitOnError)
 			tmpFS.BoolVar(&dupVal, "force", false, "")
-			duplicateFlags := map[string][]duplicateFlag{
-				"force": {{Flag: tmpFS.Lookup("force")}},
+			duplicateFlags := map[string][]*pflag.Flag{
+				"force": {tmpFS.Lookup("force")},
 			}
 
 			Expect(flags.Parse([]string{flagForce, flagValueTrue})).NotTo(HaveOccurred())
@@ -558,7 +484,7 @@ var _ = Describe("cmd_helpers", func() {
 			pluginA.BoolVar(&forceA, "force", false, "plugin A force")
 			pluginB.BoolVar(&forceB, "force", false, "plugin B force")
 
-			duplicateFlags := make(map[string][]duplicateFlag)
+			duplicateFlags := make(map[string][]*pflag.Flag)
 			firstPluginByFlag := make(map[string]string)
 			Expect(mergeFlagSetInto(cmdFlags, pluginA, duplicateFlags,
 				"pluginA/v1", firstPluginByFlag, true)).NotTo(HaveOccurred())
@@ -577,8 +503,8 @@ var _ = Describe("cmd_helpers", func() {
 			flags.StringVar(&mainVal, "name", "", "name usage")
 			tmpFS := pflag.NewFlagSet("", pflag.ExitOnError)
 			tmpFS.StringVar(&dupVal, "name", "", "")
-			duplicateFlags := map[string][]duplicateFlag{
-				"name": {{Flag: tmpFS.Lookup("name")}},
+			duplicateFlags := map[string][]*pflag.Flag{
+				"name": {tmpFS.Lookup("name")},
 			}
 
 			Expect(flags.Parse([]string{"--name", "foo"})).NotTo(HaveOccurred())
@@ -606,12 +532,231 @@ var _ = Describe("cmd_helpers", func() {
 			Expect(pluginB.Force).To(BeTrue(), "second plugin (duplicate) receives same value after sync")
 		})
 	})
+
+	// An external plugin that does not answer the flags request binds the flags the user passed
+	// with a guessed type, as fallback flags. A plugin that declares the same flag must win.
+	Context("initializationHooks with a flag that one plugin declares and an external plugin guesses", func() {
+		const (
+			declaredKey   = "go.kubebuilder.io/v4"
+			externalKey   = "external.example.com/v1"
+			declaredUsage = "if true, run make generate after generating files"
+		)
+
+		var (
+			makeValue bool
+			// go/v4 keeps a pointer to the flags it declares and checks Changed on them.
+			makeFlag *pflag.Flag
+		)
+
+		bindDeclared := func(fs *pflag.FlagSet) {
+			fs.BoolVarP(&makeValue, "make", "m", true, declaredUsage)
+			makeFlag = fs.Lookup("make")
+		}
+		bindFallbackBool := func(fs *pflag.FlagSet) { fs.Bool("make", false, fallbackUsage) }
+		bindFallbackString := func(fs *pflag.FlagSet) { fs.String("make", "", fallbackUsage) }
+
+		// runHooks runs the initialization hooks for a chain of both plugins, in the given order.
+		runHooks := func(
+			externalFirst bool, bindFallback func(*pflag.FlagSet),
+		) (*cobra.Command, *initHooksResult) {
+			GinkgoHelper()
+
+			tuples := []keySubcommandTuple{
+				{key: declaredKey, subcommand: &mockSubcommandWithFlags{bind: bindDeclared}},
+				{key: externalKey, subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+					bindFallback(fs)
+					Expect(fs.SetAnnotation("make", flagmetadata.ExternalPluginFallback,
+						[]string{flagValueTrue})).To(Succeed())
+				}}},
+			}
+			if externalFirst {
+				slices.Reverse(tuples)
+			}
+
+			cmd := &cobra.Command{Use: apiSubcommand}
+			result, err := initializationHooks(cmd, tuples, plugin.CLIMetadata{}, true)
+			Expect(err).NotTo(HaveOccurred())
+
+			return cmd, result
+		}
+
+		DescribeTable("should keep the flag as the plugin declared it",
+			func(externalFirst bool, bindFallback func(*pflag.FlagSet)) {
+				cmd, _ := runHooks(externalFirst, bindFallback)
+
+				flag := cmd.Flags().Lookup("make")
+				Expect(flag.Value.Type()).To(Equal("bool"))
+				Expect(flag.DefValue).To(Equal(flagValueTrue))
+				Expect(flag.Usage).To(Equal("For plugin (" + declaredKey + "): " + declaredUsage))
+				Expect(flag.Shorthand).To(Equal("m"))
+			},
+			Entry("declared first, guessed as a bool", false, bindFallbackBool),
+			Entry("guessed as a bool first", true, bindFallbackBool),
+			Entry("declared first, guessed as a string", false, bindFallbackString),
+			Entry("guessed as a string first", true, bindFallbackString),
+		)
+
+		DescribeTable("should give the plugin that declared the flag what the user passed",
+			func(externalFirst bool, bindFallback func(*pflag.FlagSet), arg string) {
+				cmd, result := runHooks(externalFirst, bindFallback)
+
+				Expect(cmd.ParseFlags([]string{arg})).To(Succeed())
+				syncDuplicateFlags(cmd.Flags(), result.duplicateFlags)
+				Expect(makeValue).To(BeFalse())
+				Expect(makeFlag.Changed).To(BeTrue())
+			},
+			Entry("declared first, guessed as a bool, long name", false, bindFallbackBool, "--make=false"),
+			Entry("declared first, guessed as a bool, shorthand", false, bindFallbackBool, "-m=false"),
+			Entry("guessed as a bool first, long name", true, bindFallbackBool, "--make=false"),
+			Entry("guessed as a bool first, shorthand", true, bindFallbackBool, "-m=false"),
+			Entry("declared first, guessed as a string, long name", false, bindFallbackString, "--make=false"),
+			Entry("declared first, guessed as a string, shorthand", false, bindFallbackString, "-m=false"),
+			Entry("guessed as a string first, long name", true, bindFallbackString, "--make=false"),
+			Entry("guessed as a string first, shorthand", true, bindFallbackString, "-m=false"),
+		)
+
+		It("should keep the usage of an external plugin for a flag no other plugin declares", func() {
+			tuples := []keySubcommandTuple{
+				{key: declaredKey, subcommand: &mockSubcommandWithFlags{bind: bindDeclared}},
+				{key: externalKey, subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+					fs.String("image", "", fallbackUsage)
+					Expect(fs.SetAnnotation("image", flagmetadata.ExternalPluginFallback,
+						[]string{flagValueTrue})).To(Succeed())
+				}}},
+			}
+
+			cmd := &cobra.Command{Use: apiSubcommand}
+			_, err := initializationHooks(cmd, tuples, plugin.CLIMetadata{}, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Flags().Lookup("image").Usage).To(Equal("For plugin (" + externalKey + "): " + fallbackUsage))
+		})
+
+		It("should name both external plugins for a flag that both of them guess", func() {
+			const otherExternalKey = "other.example.com/v1"
+			bindGuessed := func(fs *pflag.FlagSet) {
+				fs.String("image", "", fallbackUsage)
+				Expect(fs.SetAnnotation("image", flagmetadata.ExternalPluginFallback,
+					[]string{flagValueTrue})).To(Succeed())
+			}
+			tuples := []keySubcommandTuple{
+				{key: externalKey, subcommand: &mockSubcommandWithFlags{bind: bindGuessed}},
+				{key: otherExternalKey, subcommand: &mockSubcommandWithFlags{bind: bindGuessed}},
+			}
+
+			cmd := &cobra.Command{Use: apiSubcommand}
+			_, err := initializationHooks(cmd, tuples, plugin.CLIMetadata{}, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cmd.Flags().Lookup("image").Usage).To(Equal("For plugin (" + externalKey + "): " + fallbackUsage +
+				" AND for plugin (" + otherExternalKey + "): " + fallbackUsage))
+		})
+
+		It("should tell every plugin that declares the flag that the user passed it", func() {
+			var otherMakeFlag *pflag.Flag
+			tuples := []keySubcommandTuple{
+				{key: declaredKey, subcommand: &mockSubcommandWithFlags{bind: bindDeclared}},
+				{key: "other.example.com/v1", subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+					fs.Bool("make", true, declaredUsage)
+					otherMakeFlag = fs.Lookup("make")
+				}}},
+			}
+
+			cmd := &cobra.Command{Use: apiSubcommand}
+			result, err := initializationHooks(cmd, tuples, plugin.CLIMetadata{}, true)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(cmd.ParseFlags([]string{"--make=false"})).To(Succeed())
+			syncDuplicateFlags(cmd.Flags(), result.duplicateFlags)
+			Expect(otherMakeFlag.Value.String()).To(Equal("false"))
+			Expect(otherMakeFlag.Changed).To(BeTrue())
+		})
+
+		It("should still refuse two plugins that declare the flag with different types", func() {
+			tuples := []keySubcommandTuple{
+				{key: externalKey, subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+					fs.String("make", "", fallbackUsage)
+					Expect(fs.SetAnnotation("make", flagmetadata.ExternalPluginFallback,
+						[]string{flagValueTrue})).To(Succeed())
+				}}},
+				{key: declaredKey, subcommand: &mockSubcommandWithFlags{bind: bindDeclared}},
+				{key: "string.example.com/v1", subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+					fs.String("make", "", "make as a string")
+				}}},
+			}
+
+			_, err := initializationHooks(&cobra.Command{Use: apiSubcommand}, tuples, plugin.CLIMetadata{}, true)
+			Expect(err).To(MatchError(ContainSubstring("different value types")))
+		})
+
+		It("should still bind the flags of an external plugin when two declared types conflict", func() {
+			tuples := []keySubcommandTuple{
+				{key: externalKey, subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+					fs.String("image", "", fallbackUsage)
+					Expect(fs.SetAnnotation("image", flagmetadata.ExternalPluginFallback,
+						[]string{flagValueTrue})).To(Succeed())
+				}}},
+				{key: declaredKey, subcommand: &mockSubcommandWithFlags{bind: bindDeclared}},
+				{key: "string.example.com/v1", subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+					fs.String("make", "", "make as a string")
+				}}},
+			}
+
+			cmd := &cobra.Command{Use: apiSubcommand}
+			_, err := initializationHooks(cmd, tuples, plugin.CLIMetadata{}, true)
+			Expect(err).To(MatchError(ContainSubstring("different value types")))
+			Expect(cmd.ParseFlags([]string{"--image", "nginx"})).To(Succeed())
+		})
+
+		// go/v4 declares --spoke of create webhook as a string slice; the external plugin binds a
+		// flag passed more than once a single time, with a guessed type.
+		DescribeTable("should give a declared string slice every value of a repeated flag",
+			func(externalFirst bool) {
+				var spokes []string
+				tuples := []keySubcommandTuple{
+					{key: declaredKey, subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+						fs.StringSliceVar(&spokes, "spoke", nil, "spoke versions of the conversion webhook")
+					}}},
+					{key: externalKey, subcommand: &mockSubcommandWithFlags{bind: func(fs *pflag.FlagSet) {
+						fs.String("spoke", "", fallbackUsage)
+						Expect(fs.SetAnnotation("spoke", flagmetadata.ExternalPluginFallback,
+							[]string{flagValueTrue})).To(Succeed())
+					}}},
+				}
+				if externalFirst {
+					slices.Reverse(tuples)
+				}
+
+				cmd := &cobra.Command{Use: webhookSubcommand}
+				result, err := initializationHooks(cmd, tuples, plugin.CLIMetadata{}, true)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(cmd.Flags().Lookup("spoke").Value.Type()).To(Equal("stringSlice"))
+
+				Expect(cmd.ParseFlags([]string{"--spoke", "v1", "--spoke", "v2"})).To(Succeed())
+				syncDuplicateFlags(cmd.Flags(), result.duplicateFlags)
+				Expect(spokes).To(Equal([]string{"v1", "v2"}))
+			},
+			Entry("declared first", false),
+			Entry("guessed first", true),
+		)
+	})
 })
 
 type mockTestSubcommand struct{}
 
 func (m *mockTestSubcommand) Scaffold(machinery.Filesystem) error {
 	return nil
+}
+
+// mockSubcommandWithFlags implements Subcommand and HasFlags, and binds the flags a test gives it.
+type mockSubcommandWithFlags struct {
+	bind func(*pflag.FlagSet)
+}
+
+func (m *mockSubcommandWithFlags) Scaffold(machinery.Filesystem) error {
+	return nil
+}
+
+func (m *mockSubcommandWithFlags) BindFlags(flags *pflag.FlagSet) {
+	m.bind(flags)
 }
 
 // mockSubcommandWithForceFlag implements Subcommand and HasFlags for tests with a shared flag.
