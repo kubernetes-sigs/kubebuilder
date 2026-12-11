@@ -19,9 +19,11 @@ package yaml
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -210,6 +212,28 @@ layout: ""
 			err := s.LoadFrom(path)
 			Expect(err).To(MatchError(occupiedConfigError(path, "not a regular file")))
 			Expect(fs.reads).To(BeZero())
+		})
+
+		It("should reject a path replaced by a named pipe after it was checked", func() {
+			Expect(afero.WriteFile(s.fs, path, []byte(commentStr+v3File), os.ModePerm)).To(Succeed())
+			fs := &replacedByPipeFs{Fs: s.fs, path: path}
+			s.fs = fs
+
+			err := s.LoadFrom(path)
+			Expect(err).To(MatchError(occupiedConfigError(path, "not a regular file")))
+			Expect(fs.reads).To(BeZero())
+		})
+
+		It("should open a regular configuration once and read the opened file", func() {
+			replacementPath := path + ".replacement"
+			Expect(afero.WriteFile(s.fs, path, []byte(commentStr+v3File), os.ModePerm)).To(Succeed())
+			Expect(afero.WriteFile(s.fs, replacementPath, []byte(commentStr+unversionedFile), os.ModePerm)).To(Succeed())
+			fs := &replacedAfterFirstOpenFs{Fs: s.fs, path: path, replacementPath: replacementPath}
+			s.fs = fs
+
+			Expect(s.LoadFrom(path)).To(Succeed())
+			Expect(fs.opens).To(Equal(1))
+			Expect(s.Config().GetVersion().Compare(cfgv3.Version)).To(Equal(0))
 		})
 
 		It("should load the Config through a symlink to a regular file", func() {
@@ -691,7 +715,7 @@ type nonRegularFileInfo struct{ os.FileInfo }
 // Mode adds a device-file mode to the wrapped file information.
 func (i nonRegularFileInfo) Mode() os.FileMode { return i.FileInfo.Mode() | os.ModeDevice }
 
-// nonRegularFs makes path look like a non-regular file and counts how many times it is opened.
+// nonRegularFs makes path look like a non-regular file, both when it is checked and when it is opened.
 type nonRegularFs struct {
 	afero.Fs
 	path  string
@@ -710,6 +734,100 @@ func (f *nonRegularFs) Stat(name string) (os.FileInfo, error) {
 
 	return info, nil
 }
+
+// replacedByPipeFs makes path look like a regular file to Stat, but the file opened at path reports
+// itself as a named pipe, as if another process replaced the file after it was checked.
+type replacedByPipeFs struct {
+	afero.Fs
+	path  string
+	reads int
+}
+
+// Open opens the path the same way as OpenFile.
+func (f *replacedByPipeFs) Open(name string) (afero.File, error) {
+	return f.OpenFile(name, os.O_RDONLY, 0)
+}
+
+// OpenFile wraps the file opened at the configured path so that it reports a named pipe. Opening a
+// named pipe without O_NONBLOCK waits for a writer, so such an open fails here instead of blocking.
+func (f *replacedByPipeFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if name == f.path && flag&syscall.O_NONBLOCK == 0 {
+		return nil, fmt.Errorf("open %q would block until a writer opens the named pipe", name)
+	}
+
+	file, err := f.Fs.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open %q: %w", name, err)
+	}
+	if name != f.path {
+		return file, nil
+	}
+
+	return pipeFile{File: file, reads: &f.reads}, nil
+}
+
+// pipeFile reports a named pipe mode for the wrapped file and counts the reads made from it.
+type pipeFile struct {
+	afero.File
+	reads *int
+}
+
+// Read reads from the wrapped file and counts the call.
+func (f pipeFile) Read(p []byte) (int, error) {
+	*f.reads++
+	n, err := f.File.Read(p)
+	if errors.Is(err, io.EOF) {
+		return n, io.EOF
+	}
+	if err != nil {
+		return n, fmt.Errorf("read test file: %w", err)
+	}
+	return n, nil
+}
+
+// replacedAfterFirstOpenFs makes a different file available after the first open of path.
+type replacedAfterFirstOpenFs struct {
+	afero.Fs
+	path            string
+	replacementPath string
+	opens           int
+}
+
+// Open returns the path through the same tracking behavior as OpenFile.
+func (f *replacedAfterFirstOpenFs) Open(name string) (afero.File, error) {
+	return f.OpenFile(name, os.O_RDONLY, 0)
+}
+
+// OpenFile returns the originally opened file once, then the configured replacement.
+func (f *replacedAfterFirstOpenFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
+	if name == f.path {
+		f.opens++
+		if f.opens > 1 {
+			name = f.replacementPath
+		}
+	}
+	file, err := f.Fs.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, fmt.Errorf("open test file %q: %w", name, err)
+	}
+	return file, nil
+}
+
+// Stat reports the wrapped file as a named pipe.
+func (f pipeFile) Stat() (os.FileInfo, error) {
+	info, err := f.File.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat opened file: %w", err)
+	}
+
+	return pipeFileInfo{info}, nil
+}
+
+// pipeFileInfo reports a named pipe mode on top of the wrapped FileInfo.
+type pipeFileInfo struct{ os.FileInfo }
+
+// Mode adds a named pipe mode to the wrapped file information.
+func (i pipeFileInfo) Mode() os.FileMode { return i.FileInfo.Mode() | os.ModeNamedPipe }
 
 // failingStatFs fails to stat the given path.
 type failingStatFs struct {
@@ -747,30 +865,20 @@ func (f *unreachableLinkTargetFs) LstatIfPossible(name string) (os.FileInfo, boo
 	return info, lstatCalled, nil
 }
 
-// Open counts reads of the configured path before delegating to the wrapped filesystem.
+// Open opens the path the same way as OpenFile.
 func (f *nonRegularFs) Open(name string) (afero.File, error) {
-	if name == f.path {
-		f.reads++
-	}
-
-	file, err := f.Fs.Open(name)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open %q: %w", name, err)
-	}
-
-	return file, nil
+	return f.OpenFile(name, os.O_RDONLY, 0)
 }
 
-// OpenFile counts reads of the configured path before delegating to the wrapped filesystem.
+// OpenFile reports the configured path as a non-regular file once it is opened.
 func (f *nonRegularFs) OpenFile(name string, flag int, perm os.FileMode) (afero.File, error) {
-	if name == f.path {
-		f.reads++
-	}
-
 	file, err := f.Fs.OpenFile(name, flag, perm)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open %q: %w", name, err)
 	}
+	if name != f.path {
+		return file, nil
+	}
 
-	return file, nil
+	return pipeFile{File: file, reads: &f.reads}, nil
 }
