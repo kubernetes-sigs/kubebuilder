@@ -19,6 +19,7 @@ package v1alpha1
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -99,6 +100,28 @@ var _ = Describe("createAPISubcommand", func() {
 			Entry("negative user ID", "", "-1", "--run-as-user must be a valid user ID"),
 			Entry("user ID above the highest one", "", "2147483648", "--run-as-user must be a valid user ID"),
 			Entry("user ID that is not a number", "", "root", "--run-as-user must be a valid integer"),
+		)
+
+		DescribeTable("should check that the tag of --image is a valid label value",
+			func(image, expectedError string) {
+				subCmd.image = image
+
+				err := subCmd.PreScaffold(fs)
+
+				if expectedError == "" {
+					Expect(err).NotTo(MatchError(ContainSubstring("of --image")))
+					return
+				}
+				Expect(err).To(MatchError(ContainSubstring(expectedError)))
+			},
+			Entry("image with a tag", "memcached:1.6.26-alpine", ""),
+			Entry("registry with a port and a tag", "localhost:5000/memcached:1.6", ""),
+			Entry("image with a tag and a digest", "memcached:1.6@sha256:"+strings.Repeat("a", 64), ""),
+			Entry("image without a tag", "memcached", ""),
+			Entry("registry with a port and no tag", "localhost:5000/memcached", ""),
+			Entry("image with only a digest", "memcached@sha256:"+strings.Repeat("a", 64), ""),
+			Entry("tag that starts with _", "memcached:_dev", `the tag "_dev" of --image must be a valid label value`),
+			Entry("tag longer than 63 characters", "memcached:"+strings.Repeat("a", 64), "must be no more than 63 bytes"),
 		)
 
 		It("should require image flag to be set", func() {
@@ -185,6 +208,23 @@ var _ = Describe("createAPISubcommand", func() {
 			Expect(subCmd.options.DoAPI).To(BeTrue())
 			Expect(subCmd.options.DoController).To(BeTrue())
 			Expect(subCmd.options.Namespaced).To(BeTrue())
+		})
+
+		It("should accept a Kind whose longest scaffolded custom resource name has 63 characters", func() {
+			// test-<kind>-deleting adds 14 characters
+			res.Kind = "M" + strings.Repeat("a", 48)
+			res.Plural = strings.ToLower(res.Kind) + "s"
+
+			Expect(subCmd.InjectResource(res)).To(Succeed())
+		})
+
+		It("should reject a Kind that is too long for the names of the scaffolded custom resources", func() {
+			res.Kind = "M" + strings.Repeat("a", 49)
+			res.Plural = strings.ToLower(res.Kind) + "s"
+
+			err := subCmd.InjectResource(res)
+
+			Expect(err).To(MatchError(ContainSubstring("must be a valid label value")))
 		})
 
 		It("should reject a resource with Server-Side Apply set by go/v4 earlier in the plugin chain", func() {

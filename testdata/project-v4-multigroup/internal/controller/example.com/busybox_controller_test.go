@@ -19,6 +19,7 @@ package examplecom
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -35,6 +36,21 @@ import (
 )
 
 var _ = Describe("Busybox controller", func() {
+	It("should not allow a name longer than 63 characters", func() {
+		// The API server rejects the Busybox, so nothing is created
+		By("Creating a Busybox with a name of 64 characters")
+		tooLong := &examplecomv1alpha1.Busybox{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      strings.Repeat("a", 64),
+				Namespace: "default",
+			},
+			Spec: examplecomv1alpha1.BusyboxSpec{
+				Size: new(int32(1)),
+			},
+		}
+		Expect(k8sClient.Create(context.Background(), tooLong)).To(Satisfy(errors.IsInvalid))
+	})
+
 	Context("Busybox controller test", func() {
 
 		const BusyboxName = "test-busybox"
@@ -148,6 +164,17 @@ var _ = Describe("Busybox controller", func() {
 				g.Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
 			}).Should(Succeed())
 
+			// The Pods have the version label. The selector does not, because it cannot change after
+			// the Deployment is created, and it has the instance label, so that the Pods of two Busyboxs
+			// in the same namespace are kept apart.
+			By("Checking the labels of the Deployment")
+			deployment := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, deployment)).To(Succeed())
+			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "test"))
+			Expect(deployment.Spec.Selector.MatchLabels).NotTo(HaveKey("app.kubernetes.io/version"))
+			Expect(deployment.Spec.Selector.MatchLabels).To(
+				HaveKeyWithValue("app.kubernetes.io/instance", BusyboxName))
+
 			By("Reconciling the custom resource again")
 			_, err = busyboxReconciler.Reconcile(ctx, reconcile.Request{
 				NamespacedName: typeNamespacedName,
@@ -163,6 +190,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(conditions[0].Status).To(Equal(metav1.ConditionTrue), "condition %s", typeAvailableBusybox)
 			Expect(conditions[0].Reason).To(Equal(reasonReconciling), "condition %s", typeAvailableBusybox)
 		})
+
 	})
 
 	// This Context uses its own Namespace and Busybox, which another finalizer keeps until the spec ends

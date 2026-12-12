@@ -19,6 +19,7 @@ package examplecom
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -35,6 +36,22 @@ import (
 )
 
 var _ = Describe("Memcached controller", func() {
+	It("should not allow a name longer than 63 characters", func() {
+		// The API server rejects the Memcached, so nothing is created
+		By("Creating a Memcached with a name of 64 characters")
+		tooLong := &examplecomv1alpha1.Memcached{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      strings.Repeat("a", 64),
+				Namespace: "default",
+			},
+			Spec: examplecomv1alpha1.MemcachedSpec{
+				Size:          new(int32(1)),
+				ContainerPort: 11211,
+			},
+		}
+		Expect(k8sClient.Create(context.Background(), tooLong)).To(Satisfy(errors.IsInvalid))
+	})
+
 	Context("Memcached controller test", func() {
 
 		const MemcachedName = "test-memcached"
@@ -149,6 +166,17 @@ var _ = Describe("Memcached controller", func() {
 				g.Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
 			}).Should(Succeed())
 
+			// The Pods have the version label. The selector does not, because it cannot change after
+			// the Deployment is created, and it has the instance label, so that the Pods of two Memcacheds
+			// in the same namespace are kept apart.
+			By("Checking the labels of the Deployment")
+			deployment := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, deployment)).To(Succeed())
+			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "test"))
+			Expect(deployment.Spec.Selector.MatchLabels).NotTo(HaveKey("app.kubernetes.io/version"))
+			Expect(deployment.Spec.Selector.MatchLabels).To(
+				HaveKeyWithValue("app.kubernetes.io/instance", MemcachedName))
+
 			By("Reconciling the custom resource again")
 			_, err = memcachedReconciler.Reconcile(ctx, reconcile.Request{
 				NamespacedName: typeNamespacedName,
@@ -164,6 +192,7 @@ var _ = Describe("Memcached controller", func() {
 			Expect(conditions[0].Status).To(Equal(metav1.ConditionTrue), "condition %s", typeAvailableMemcached)
 			Expect(conditions[0].Reason).To(Equal(reasonReconciling), "condition %s", typeAvailableMemcached)
 		})
+
 	})
 
 	// This Context uses its own Namespace and Memcached, which another finalizer keeps until the spec ends

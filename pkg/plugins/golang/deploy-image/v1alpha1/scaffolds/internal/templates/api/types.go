@@ -121,6 +121,8 @@ type {{ .Resource.Kind }}Status struct {
 {{- end }}
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// The controller uses the name as the value of the app.kubernetes.io/instance label, which has at most 63 characters
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63",message="name must be no more than 63 characters"
 {{- if and (not .Resource.API.Namespaced) (not .Resource.IsRegularPlural) }}
 // +kubebuilder:resource:path={{ .Resource.Plural }},scope=Cluster
 {{- else if not .Resource.API.Namespaced }}
