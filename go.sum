@@ -281,8 +281,8 @@ github.com/shopspring/decimal v1.4.0 h1:bxl37RwXBklmTi0C79JfXCEBD1cqqHt0bbgBAGFp
 github.com/shopspring/decimal v1.4.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
 github.com/sirupsen/logrus v1.10.2 h1:G2SED73/qrAu6YwbdxOD6peLkCBI3z7L+ykJFTXJBBo=
 github.com/sirupsen/logrus v1.10.2/go.mod h1:SLEg8TqYulVKKfIGHldVp2K2aYz2DKSVBq4g/H5bR7Q=
-github.com/spf13/afero v1.16.0 h1:kZ9/AN8TpbfSHIOFPCqOEO8i9n8uj8zTTs5NJjr3xoA=
-github.com/spf13/afero v1.16.0/go.mod h1:0S9JUKNk8IUgcjRxCWaBZ//MdQXBtIrpRlWFRhSM0/o=
+github.com/spf13/afero v1.16.1 h1:3J6xR0LbGJ/XS0gcwrRzUK5vLGQFbt6PmO/VeWtx3jQ=
+github.com/spf13/afero v1.16.1/go.mod h1:0S9JUKNk8IUgcjRxCWaBZ//MdQXBtIrpRlWFRhSM0/o=
 github.com/spf13/cast v1.7.0 h1:ntdiHjuueXFgm5nzDRdOS4yfT43P5Fnud6DH50rz/7w=
 github.com/spf13/cast v1.7.0/go.mod h1:ancEpBxwJDODSW/UG4rDrAqiKolqNNh2DX3mk86cAdo=
 github.com/spf13/cobra v1.10.2 h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=
