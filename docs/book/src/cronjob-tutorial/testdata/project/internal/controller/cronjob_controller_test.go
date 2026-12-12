@@ -131,11 +131,10 @@ var _ = Describe("CronJob controller", func() {
 			By("removing the custom resource for the Kind CronJob")
 			found := &cronjobv1.CronJob{}
 			err := k8sClient.Get(ctx, typeNamespacedName, found)
-			Expect(err).NotTo(HaveOccurred())
-
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Delete(context.TODO(), found)).To(Succeed())
-			}).Should(Succeed())
+			Expect(err).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
+			if err == nil {
+				Expect(k8sClient.Delete(ctx, found)).To(Succeed())
+			}
 
 			// TODO(user): Attention if you improve this code by adding other context test you MUST
 			// be aware of the current delete namespace limitations.
