@@ -146,4 +146,62 @@ var _ = Describe("Busybox controller", func() {
 			Expect(conditions[0].Reason).To(Equal(reasonReconciling), "condition %s", typeAvailableBusybox)
 		})
 	})
+
+	// This Context uses its own Namespace and Busybox, which another finalizer keeps until the spec ends
+	Context("when the Busybox is already being deleted", func() {
+		const BusyboxName = "test-busybox-deleting"
+
+		ctx := context.Background()
+
+		namespace := &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: BusyboxName,
+			},
+		}
+
+		typeNamespacedName := types.NamespacedName{
+			Name:      BusyboxName,
+			Namespace: BusyboxName,
+		}
+
+		It("should not add the finalizer, because the API server rejects it", func() {
+			By("Creating the Namespace to perform the tests")
+			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
+
+			By("Creating a Busybox with another finalizer, and deleting it")
+			busybox := &examplecomv1alpha1.Busybox{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       BusyboxName,
+					Namespace:  namespace.Name,
+					Finalizers: []string{"example.com/hold"},
+				},
+				Spec: examplecomv1alpha1.BusyboxSpec{
+					Size: new(int32(1)),
+				},
+			}
+			Expect(k8sClient.Create(ctx, busybox)).To(Succeed())
+			DeferCleanup(func() {
+				By("Removing the other finalizer, so that the Busybox is deleted")
+				found := &examplecomv1alpha1.Busybox{}
+				Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
+				found.Finalizers = nil
+				Expect(k8sClient.Update(ctx, found)).To(Succeed())
+				_ = k8sClient.Delete(ctx, namespace)
+			})
+			Expect(k8sClient.Delete(ctx, busybox)).To(Succeed())
+
+			By("Reconciling the Busybox")
+			busyboxReconciler := &BusyboxReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			_, err := busyboxReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("Checking that the controller did not add its finalizer")
+			found := &examplecomv1alpha1.Busybox{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
+			Expect(found.Finalizers).To(ConsistOf("example.com/hold"))
+		})
+	})
 })
