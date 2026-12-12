@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -400,6 +401,17 @@ var b int
 					codeFragments: CodeFragmentsMap{
 						NewMarkerFor(pathYaml, "-"): {"1\n", "2\n"},
 						NewMarkerFor(pathYaml, "*"): {"3\n", "4\n"},
+					},
+				},
+			),
+			Entry("should preserve long lines when inserting code",
+				pathYaml,
+				"# +kubebuilder:scaffold:-\n# "+strings.Repeat("x", 70_000),
+				"2\n# +kubebuilder:scaffold:-\n# "+strings.Repeat("x", 70_000)+"\n",
+				fakeInserter{
+					fakeBuilder: fakeBuilder{path: pathYaml},
+					codeFragments: CodeFragmentsMap{
+						NewMarkerFor(pathYaml, "-"): {"2\n"},
 					},
 				},
 			),

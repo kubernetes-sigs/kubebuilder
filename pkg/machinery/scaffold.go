@@ -431,11 +431,18 @@ func codeFragmentExists(content, codeFragment string) (exists bool, err error) {
 	return exists, nil
 }
 
+func newContentScanner(content string) *bufio.Scanner {
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	// Leave room to detect EOF when the last line has no trailing newline.
+	scanner.Buffer(nil, len(content)+1)
+	return scanner
+}
+
 // scanMultiline scans a string while buffering the specified number of scanLines. It calls scanFunc
 // for every group of lines. The content passed to scanFunc will have trimmed whitespace. It
 // continues scanning the content as long as scanFunc returns true.
 func scanMultiline(content string, scanLines int, scanFunc func(contentGroup string) bool) error {
-	scanner := bufio.NewScanner(strings.NewReader(content))
+	scanner := newContentScanner(content)
 
 	// Optimized simple case.
 	if scanLines == 1 {
@@ -491,7 +498,7 @@ func scanMultiline(content string, scanLines int, scanFunc func(contentGroup str
 func insertStrings(content string, codeFragmentsMap CodeFragmentsMap) ([]byte, error) {
 	out := new(bytes.Buffer)
 
-	scanner := bufio.NewScanner(strings.NewReader(content))
+	scanner := newContentScanner(content)
 	for scanner.Scan() {
 		line := scanner.Text()
 
