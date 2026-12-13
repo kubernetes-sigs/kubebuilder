@@ -165,4 +165,63 @@ var _ = Describe("Memcached controller", func() {
 			Expect(conditions[0].Reason).To(Equal(reasonReconciling), "condition %s", typeAvailableMemcached)
 		})
 	})
+
+	// This Context uses its own Namespace and Memcached, which another finalizer keeps until the spec ends
+	Context("when the Memcached is already being deleted", func() {
+		const MemcachedName = "test-memcached-deleting"
+
+		ctx := context.Background()
+
+		namespace := &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: MemcachedName,
+			},
+		}
+
+		typeNamespacedName := types.NamespacedName{
+			Name:      MemcachedName,
+			Namespace: MemcachedName,
+		}
+
+		It("should not add the finalizer, because the API server rejects it", func() {
+			By("Creating the Namespace to perform the tests")
+			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
+
+			By("Creating a Memcached with another finalizer, and deleting it")
+			memcached := &examplecomv1alpha1.Memcached{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       MemcachedName,
+					Namespace:  namespace.Name,
+					Finalizers: []string{"example.com/hold"},
+				},
+				Spec: examplecomv1alpha1.MemcachedSpec{
+					Size:          new(int32(1)),
+					ContainerPort: 11211,
+				},
+			}
+			Expect(k8sClient.Create(ctx, memcached)).To(Succeed())
+			DeferCleanup(func() {
+				By("Removing the other finalizer, so that the Memcached is deleted")
+				found := &examplecomv1alpha1.Memcached{}
+				Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
+				found.Finalizers = nil
+				Expect(k8sClient.Update(ctx, found)).To(Succeed())
+				_ = k8sClient.Delete(ctx, namespace)
+			})
+			Expect(k8sClient.Delete(ctx, memcached)).To(Succeed())
+
+			By("Reconciling the Memcached")
+			memcachedReconciler := &MemcachedReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("Checking that the controller did not add its finalizer")
+			found := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
+			Expect(found.Finalizers).To(ConsistOf("example.com/hold"))
+		})
+	})
 })

@@ -218,5 +218,66 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(conditions[0].Reason).To(Equal(reasonReconciling), "condition %s", typeAvailable{{ .Resource.Kind }})
 		})
 	})
+
+	// This Context uses its own Namespace and {{ .Resource.Kind }}, which another finalizer keeps until the spec ends
+	Context("when the {{ .Resource.Kind }} is already being deleted", func() {
+		const {{ .Resource.Kind }}Name = "test-{{ lower .Resource.Kind }}-deleting"
+
+		ctx := context.Background()
+
+		namespace := &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: {{ .Resource.Kind }}Name,
+			},
+		}
+
+		typeNamespacedName := types.NamespacedName{
+			Name:      {{ .Resource.Kind }}Name,
+			Namespace: {{ .Resource.Kind }}Name,
+		}
+
+		It("should not add the finalizer, because the API server rejects it", func() {
+			By("Creating the Namespace to perform the tests")
+			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
+
+			By("Creating a {{ .Resource.Kind }} with another finalizer, and deleting it")
+			{{ lower .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       {{ .Resource.Kind }}Name,
+					Namespace:  namespace.Name,
+					Finalizers: []string{"example.com/hold"},
+				},
+				Spec: {{ .Resource.ImportAlias }}.{{ .Resource.Kind }}Spec{
+					Size: new(int32(1)),
+					{{ if not (isEmptyStr .Port) -}}
+					ContainerPort: {{ .Port }},
+					{{- end }}
+				},
+			}
+			Expect(k8sClient.Create(ctx, {{ lower .Resource.Kind }})).To(Succeed())
+			DeferCleanup(func() {
+				By("Removing the other finalizer, so that the {{ .Resource.Kind }} is deleted")
+				found := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
+				Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
+				found.Finalizers = nil
+				Expect(k8sClient.Update(ctx, found)).To(Succeed())
+				_ = k8sClient.Delete(ctx, namespace)
+			})
+			Expect(k8sClient.Delete(ctx, {{ lower .Resource.Kind }})).To(Succeed())
+
+			By("Reconciling the {{ .Resource.Kind }}")
+			{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			_, err := {{ lower .Resource.Kind }}Reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("Checking that the controller did not add its finalizer")
+			found := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
+			Expect(found.Finalizers).To(ConsistOf("example.com/hold"))
+		})
+	})
 })
 `

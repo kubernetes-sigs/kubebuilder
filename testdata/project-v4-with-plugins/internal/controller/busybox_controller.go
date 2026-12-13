@@ -120,8 +120,9 @@ func (r *BusyboxReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 	// Let's add a finalizer. Then, we can define some operations which should
 	// occur before the custom resource is deleted.
+	// The API server rejects a new finalizer on a custom resource that is being deleted.
 	// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers
-	if !controllerutil.ContainsFinalizer(busybox, busyboxFinalizer) {
+	if busybox.GetDeletionTimestamp() == nil && !controllerutil.ContainsFinalizer(busybox, busyboxFinalizer) {
 		log.Info("Adding finalizer for Busybox")
 		controllerutil.AddFinalizer(busybox, busyboxFinalizer)
 		if err = r.Update(ctx, busybox); err != nil {

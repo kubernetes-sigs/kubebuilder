@@ -120,8 +120,9 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	// Let's add a finalizer. Then, we can define some operations which should
 	// occur before the custom resource is deleted.
+	// The API server rejects a new finalizer on a custom resource that is being deleted.
 	// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers
-	if !controllerutil.ContainsFinalizer(memcached, memcachedFinalizer) {
+	if memcached.GetDeletionTimestamp() == nil && !controllerutil.ContainsFinalizer(memcached, memcachedFinalizer) {
 		log.Info("Adding finalizer for Memcached")
 		controllerutil.AddFinalizer(memcached, memcachedFinalizer)
 		if err = r.Update(ctx, memcached); err != nil {
