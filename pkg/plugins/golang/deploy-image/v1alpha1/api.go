@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
@@ -219,8 +220,9 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 		if err != nil {
 			return fmt.Errorf("--image-container-port must be a valid integer, got %q: %w", p.imageContainerPort, err)
 		}
-		if port < 1 || port > 65535 {
-			return fmt.Errorf("--image-container-port must be between 1 and 65535, got %d", port)
+		if errs := validation.IsValidPortNum(port); len(errs) != 0 {
+			return fmt.Errorf("--image-container-port must be a valid port number, got %d: %s",
+				port, strings.Join(errs, "; "))
 		}
 	}
 
@@ -230,8 +232,9 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 		if err != nil {
 			return fmt.Errorf("--run-as-user must be a valid integer, got %q: %w", p.runAsUser, err)
 		}
-		if userID < 0 {
-			return fmt.Errorf("--run-as-user must be non-negative, got %d", userID)
+		// The API server runs the same check on the runAsUser of a Pod
+		if errs := validation.IsValidUserID(userID); len(errs) != 0 {
+			return fmt.Errorf("--run-as-user must be a valid user ID, got %d: %s", userID, strings.Join(errs, "; "))
 		}
 	}
 
