@@ -148,6 +148,31 @@ In that case Kubebuilder guesses the type of each flag from the arguments: `--na
 
 </aside>
 
+For example, with a plugin that does not implement `flags`, chained with `go/v4`:
+
+```shell
+kubebuilder create api --plugins go/v4,sampleexternalplugin/v1 \
+  --group crew --version v1 --kind Captain \
+  --make=false --image nginx --verbose
+```
+
+- `--make` is a boolean, as `go/v4` declares it.
+- `--image` is guessed as a string and `--verbose` as a boolean.
+- The plugin receives the flags as you typed them:
+
+```json
+"args": ["--group", "crew", "--version", "v1", "--kind", "Captain", "--make=false", "--image", "nginx", "--verbose"]
+```
+
+<aside class="note" role="note">
+<p class="note-title">Use long flags and `--name=false`</p>
+
+- Only long flags work. `-f` fails with `unknown shorthand flag`.
+- Set a boolean with `=`, such as `--make=false`. The commands take no positional arguments,
+  so `--make false` fails with `unknown command "false"`.
+
+</aside>
+
 ### Configuring plugin path
 
 Set the environment variable `$EXTERNAL_PLUGINS_PATH`

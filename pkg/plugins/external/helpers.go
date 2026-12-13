@@ -50,6 +50,12 @@ const (
 	flagNameVersion = "version"
 	flagNameKind    = "kind"
 	flagNameHelp    = "help"
+
+	// flagTerminator ends the flags of a command line: the args after it are positional.
+	flagTerminator = "--"
+
+	// helpShorthand is the short form of the help flag.
+	helpShorthand = "-h"
 )
 
 var outputGetter ExecOutputGetter = &execOutputGetter{}
@@ -255,23 +261,31 @@ func getExternalPluginFlags(req external.PluginRequest, path string) ([]external
 	return res.Flags, nil
 }
 
-// isBooleanFlag is a helper function to determine if an argument flag is a boolean flag
+// isBooleanFlag is a helper function to determine if an argument flag is a boolean flag:
+// it is the last argument, or the next argument is another flag. The help shorthand is
+// the only short flag the commands have, so any other argument is read as a value.
 func isBooleanFlag(argIndex int, args []string) bool {
-	return argIndex+1 < len(args) &&
-		strings.HasPrefix(args[argIndex+1], "--") ||
-		argIndex+1 >= len(args)
+	if argIndex+1 >= len(args) {
+		return true
+	}
+	next := args[argIndex+1]
+	return strings.HasPrefix(next, "--") || next == helpShorthand
 }
 
 // bindAllFlags will bind all flags passed into the subcommand by a user.
 // Flags rejected by argFilters are skipped. They are checked by name instead
 // of being removed from args first, because removing "--group" would leave
 // its value behind and make the flag before it look like a string flag.
+// Binding stops at a bare "--": what follows it are positional arguments.
 func bindAllFlags(fs *pflag.FlagSet, args []string, argFilters []argFilterFunc) {
 	defaultFlagDescription := "Kubebuilder could not validate this flag with the external plugin. " +
 		"Consult the external plugin documentation for more information."
 
 	// Bind all flags passed in
 	for i := range args {
+		if args[i] == flagTerminator {
+			break
+		}
 		if !strings.HasPrefix(args[i], "--") {
 			continue
 		}
