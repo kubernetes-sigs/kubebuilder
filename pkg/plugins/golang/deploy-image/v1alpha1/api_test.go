@@ -74,6 +74,33 @@ var _ = Describe("createAPISubcommand", func() {
 	})
 
 	Context("PreScaffold validation", func() {
+		DescribeTable("should check --image-container-port and --run-as-user as Kubernetes does",
+			func(port, runAsUser, expectedError string) {
+				subCmd.image = "memcached:1.6.26-alpine"
+				subCmd.imageContainerPort = port
+				subCmd.runAsUser = runAsUser
+
+				err := subCmd.PreScaffold(fs)
+
+				if expectedError == "" {
+					Expect(err).NotTo(MatchError(ContainSubstring("--image-container-port")))
+					Expect(err).NotTo(MatchError(ContainSubstring("--run-as-user")))
+					return
+				}
+				Expect(err).To(MatchError(ContainSubstring(expectedError)))
+			},
+			Entry("lowest port", "1", "", ""),
+			Entry("highest port", "65535", "", ""),
+			Entry("port 0", "0", "", "--image-container-port must be a valid port number"),
+			Entry("port above 65535", "65536", "", "--image-container-port must be a valid port number"),
+			Entry("port that is not a number", "http", "", "--image-container-port must be a valid integer"),
+			Entry("lowest user ID", "", "0", ""),
+			Entry("highest user ID", "", "2147483647", ""),
+			Entry("negative user ID", "", "-1", "--run-as-user must be a valid user ID"),
+			Entry("user ID above the highest one", "", "2147483648", "--run-as-user must be a valid user ID"),
+			Entry("user ID that is not a number", "", "root", "--run-as-user must be a valid integer"),
+		)
+
 		It("should require image flag to be set", func() {
 			subCmd.image = ""
 
