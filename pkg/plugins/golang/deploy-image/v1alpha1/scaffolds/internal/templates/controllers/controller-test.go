@@ -114,6 +114,15 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("Setting the Image ENV VAR which stores the Operand image")
+			previousImage, imageWasSet := os.LookupEnv("{{ upper .Resource.Kind }}_IMAGE")
+			DeferCleanup(func() {
+				By("Restoring the Image ENV VAR to its previous value")
+				if imageWasSet {
+					Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", previousImage)).To(Succeed())
+					return
+				}
+				Expect(os.Unsetenv("{{ upper .Resource.Kind }}_IMAGE")).To(Succeed())
+			})
 			err= os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image:test")
 			Expect(err).NotTo(HaveOccurred())
 
@@ -144,27 +153,36 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			By("removing the custom resource for the Kind {{ .Resource.Kind }}")
 			found := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
 			err := k8sClient.Get(ctx, typeNamespacedName, found)
-			Expect(err).NotTo(HaveOccurred())
+			Expect(err).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
+			if err == nil {
+				By("Removing the finalizer, because envtest runs no controller to remove it")
+				found.Finalizers = nil
+				Expect(k8sClient.Update(ctx, found)).To(Succeed())
+				Expect(k8sClient.Delete(ctx, found)).To(Succeed())
+			}
 
-			Eventually(func(g Gomega) {
-				g.Expect(k8sClient.Delete(context.TODO(), found)).To(Succeed())
-			}).Should(Succeed())
+			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
+			By("Deleting the Deployment, because envtest has no garbage collector to delete it")
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      {{ .Resource.Kind }}Name,
+					Namespace: namespace.Name,
+				},
+			}
+			Expect(k8sClient.Delete(ctx, deployment)).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
 
 			// TODO(user): Attention if you improve this code by adding other context test you MUST
 			// be aware of the current delete namespace limitations.
 			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
 			By("Deleting the Namespace to perform the tests")
 			_ = k8sClient.Delete(ctx, namespace);
-
-			By("Removing the Image ENV VAR which stores the Operand image")
-			_ = os.Unsetenv("{{ upper .Resource.Kind }}_IMAGE")
 		})
 
 		It("should successfully reconcile a custom resource for {{ .Resource.Kind }}", func() {
 			By("Checking if the custom resource was successfully created")
 			Eventually(func(g Gomega) {
 				found := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
-				Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
+				g.Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
 			}).Should(Succeed())
 
 			By("Reconciling the custom resource created")

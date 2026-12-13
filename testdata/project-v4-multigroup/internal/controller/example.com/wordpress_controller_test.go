@@ -62,12 +62,17 @@ var _ = Describe("Wordpress Controller", func() {
 
 		AfterEach(func() {
 			// TODO(user): Cleanup logic after each test, like removing the resource instance.
+			// envtest runs no controllers and no garbage collector. If your controller adds a finalizer
+			// or creates other resources, remove the finalizer and delete those resources here.
+			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
+			By("Checking if the resource instance Wordpress exists")
 			resource := &examplecomv1.Wordpress{}
 			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Cleanup the specific resource instance Wordpress")
-			Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			Expect(err).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
+			if err == nil {
+				By("Cleanup the specific resource instance Wordpress")
+				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			}
 		})
 		It("should successfully reconcile the resource", func() {
 			By("Reconciling the created resource")
