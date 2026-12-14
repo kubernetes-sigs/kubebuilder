@@ -30,58 +30,13 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	examplecomv1alpha1 "sigs.k8s.io/kubebuilder/testdata/project-v4-with-plugins/api/v1alpha1"
 )
 
 var _ = Describe("Memcached controller", func() {
-	It("should build the Deployment without the version label when the image has no tag", func() {
-		By("Setting the Image ENV VAR to an image without a tag")
-		GinkgoT().Setenv("MEMCACHED_IMAGE", "example.com/image")
-
-		By("Building the Deployment for a Memcached")
-		memcachedReconciler := &MemcachedReconciler{
-			Client: k8sClient,
-			Scheme: k8sClient.Scheme(),
-		}
-		memcached := &examplecomv1alpha1.Memcached{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "test-memcached",
-			},
-			Spec: examplecomv1alpha1.MemcachedSpec{
-				Size:          new(int32(1)),
-				ContainerPort: 11211,
-			},
-		}
-		deployment, err := memcachedReconciler.deploymentForMemcached(memcached)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image"))
-		Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
-	})
-
-	It("should cut a name longer than 63 characters for the instance label", func() {
-		labels := labelsForMemcached(strings.Repeat("a", 64))
-		Expect(labels).To(HaveKeyWithValue("app.kubernetes.io/instance", strings.Repeat("a", 63)))
-	})
-
-	// The Pods have the version label only when the image has a tag that is a valid label value
-	DescribeTable("should read the version label from the tag of the image",
-		func(image, expected string) {
-			version, found := versionLabelForMemcached(image)
-			Expect(version).To(Equal(expected))
-			Expect(found).To(Equal(expected != ""))
-		},
-		Entry("image with a tag", "example.com/image:test", "test"),
-		Entry("image without a tag", "example.com/image", ""),
-		Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64), ""),
-		Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
-		Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
-		Entry("registry with a port and no tag", "example.com:5000/image", ""),
-		Entry("tag that is not a valid label value", "example.com/image:_dev", ""),
-		Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64), ""),
-	)
-
 	Context("Memcached controller test", func() {
 
 		const MemcachedName = "test-memcached"
@@ -282,5 +237,65 @@ var _ = Describe("Memcached controller", func() {
 			Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
 			Expect(found.Finalizers).To(ConsistOf("example.com/hold"))
 		})
+	})
+
+	Context("when building the Deployment of a Memcached", func() {
+		It("should leave the version label out when the image has no tag", func() {
+			GinkgoT().Setenv("MEMCACHED_IMAGE", "example.com/image")
+
+			memcachedReconciler := &MemcachedReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			memcached := &examplecomv1alpha1.Memcached{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "test-memcached",
+				},
+				Spec: examplecomv1alpha1.MemcachedSpec{
+					Size:          new(int32(1)),
+					ContainerPort: 11211,
+				},
+			}
+			deployment, err := memcachedReconciler.deploymentForMemcached(memcached)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(deployment.Spec.Template.Spec.Containers).To(ContainElement(HaveField("Image", "example.com/image")))
+			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
+		})
+
+		It("should give two Memcacheds with long names labels that do not match each other", func() {
+			// Both names are longer than the 63 characters of a label value, and they differ only after them
+			longName := "test-memcached-with-a-name-longer-than-the-63-characters-of-a-label-value"
+			primary := labelsForMemcached(longName + "-primary")
+			replica := labelsForMemcached(longName + "-replica")
+
+			Expect(validation.IsValidLabelValue(primary["app.kubernetes.io/instance"])).To(BeEmpty())
+			Expect(validation.IsValidLabelValue(replica["app.kubernetes.io/instance"])).To(BeEmpty())
+			Expect(primary).NotTo(Equal(replica))
+		})
+
+		// The Pods have the version label only when the image has a tag that is a valid label value
+		DescribeTable("should use the tag of the image as the version label",
+			func(image, tag string) {
+				version, found := versionLabelForMemcached(image)
+				Expect(found).To(BeTrue())
+				Expect(version).To(Equal(tag))
+			},
+			Entry("image with a tag", "example.com/image:test", "test"),
+			Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
+			Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
+		)
+
+		DescribeTable("should find no version label",
+			func(image string) {
+				_, found := versionLabelForMemcached(image)
+				Expect(found).To(BeFalse())
+			},
+			Entry("image without a tag", "example.com/image"),
+			Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64)),
+			Entry("registry with a port and no tag", "example.com:5000/image"),
+			Entry("tag that is not a valid label value", "example.com/image:_dev"),
+			Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64)),
+		)
 	})
 })

@@ -79,6 +79,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	{{ if not (isEmptyStr .Resource.Path) -}}
@@ -87,54 +88,6 @@ import (
 )
 
 var _ = Describe("{{ .Resource.Kind }} controller", func() {
-	It("should build the Deployment without the version label when the image has no tag", func() {
-		By("Setting the Image ENV VAR to an image without a tag")
-		GinkgoT().Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image")
-
-		By("Building the Deployment for a {{ .Resource.Kind }}")
-		{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
-			Client: k8sClient,
-			Scheme: k8sClient.Scheme(),
-		}
-		{{ lower .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "test-{{ lower .Resource.Kind }}",
-			},
-			Spec: {{ .Resource.ImportAlias }}.{{ .Resource.Kind }}Spec{
-				Size: new(int32(1)),
-				{{ if not (isEmptyStr .Port) -}}
-				ContainerPort: {{ .Port }},
-				{{- end }}
-			},
-		}
-		deployment, err := {{ lower .Resource.Kind }}Reconciler.deploymentFor{{ .Resource.Kind }}({{ lower .Resource.Kind }})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image"))
-		Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
-	})
-
-	It("should cut a name longer than 63 characters for the instance label", func() {
-		labels := labelsFor{{ .Resource.Kind }}(strings.Repeat("a", 64))
-		Expect(labels).To(HaveKeyWithValue("app.kubernetes.io/instance", strings.Repeat("a", 63)))
-	})
-
-	// The Pods have the version label only when the image has a tag that is a valid label value
-	DescribeTable("should read the version label from the tag of the image",
-		func(image, expected string) {
-			version, found := versionLabelFor{{ .Resource.Kind }}(image)
-			Expect(version).To(Equal(expected))
-			Expect(found).To(Equal(expected != ""))
-		},
-		Entry("image with a tag", "example.com/image:test", "test"),
-		Entry("image without a tag", "example.com/image", ""),
-		Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64), ""),
-		Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
-		Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
-		Entry("registry with a port and no tag", "example.com:5000/image", ""),
-		Entry("tag that is not a valid label value", "example.com/image:_dev", ""),
-		Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64), ""),
-	)
-
 	Context("{{ .Resource.Kind }} controller test", func() {
 
 		const {{ .Resource.Kind }}Name = "test-{{ lower .Resource.Kind }}"
@@ -339,6 +292,68 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
 			Expect(found.Finalizers).To(ConsistOf("example.com/hold"))
 		})
+	})
+
+	Context("when building the Deployment of a {{ .Resource.Kind }}", func() {
+		It("should leave the version label out when the image has no tag", func() {
+			GinkgoT().Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image")
+
+			{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			{{ lower .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "test-{{ lower .Resource.Kind }}",
+				},
+				Spec: {{ .Resource.ImportAlias }}.{{ .Resource.Kind }}Spec{
+					Size: new(int32(1)),
+					{{ if not (isEmptyStr .Port) -}}
+					ContainerPort: {{ .Port }},
+					{{- end }}
+				},
+			}
+			deployment, err := {{ lower .Resource.Kind }}Reconciler.deploymentFor{{ .Resource.Kind }}({{ lower .Resource.Kind }})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(deployment.Spec.Template.Spec.Containers).To(ContainElement(HaveField("Image", "example.com/image")))
+			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
+		})
+
+		It("should give two {{ .Resource.Kind }}s with long names labels that do not match each other", func() {
+			// Both names are longer than the 63 characters of a label value, and they differ only after them
+			longName := "test-{{ lower .Resource.Kind }}-with-a-name-longer-than-the-63-characters-of-a-label-value"
+			primary := labelsFor{{ .Resource.Kind }}(longName + "-primary")
+			replica := labelsFor{{ .Resource.Kind }}(longName + "-replica")
+
+			Expect(validation.IsValidLabelValue(primary["app.kubernetes.io/instance"])).To(BeEmpty())
+			Expect(validation.IsValidLabelValue(replica["app.kubernetes.io/instance"])).To(BeEmpty())
+			Expect(primary).NotTo(Equal(replica))
+		})
+
+		// The Pods have the version label only when the image has a tag that is a valid label value
+		DescribeTable("should use the tag of the image as the version label",
+			func(image, tag string) {
+				version, found := versionLabelFor{{ .Resource.Kind }}(image)
+				Expect(found).To(BeTrue())
+				Expect(version).To(Equal(tag))
+			},
+			Entry("image with a tag", "example.com/image:test", "test"),
+			Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
+			Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
+		)
+
+		DescribeTable("should find no version label",
+			func(image string) {
+				_, found := versionLabelFor{{ .Resource.Kind }}(image)
+				Expect(found).To(BeFalse())
+			},
+			Entry("image without a tag", "example.com/image"),
+			Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64)),
+			Entry("registry with a port and no tag", "example.com:5000/image"),
+			Entry("tag that is not a valid label value", "example.com/image:_dev"),
+			Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64)),
+		)
 	})
 })
 `

@@ -71,6 +71,7 @@ package controller
 
 import (
 	"context"
+	"hash/fnv"
 	"strings"
 	"time"
 	"fmt"
@@ -450,12 +451,15 @@ func (r *{{ .Resource.Kind }}Reconciler) deploymentFor{{ .Resource.Kind }}(
 
 // labelsFor{{ .Resource.Kind }} returns the labels that select the Pods of the Deployment. They must never change,
 // because the selector cannot change. The instance label keeps apart the Pods of two {{ .Resource.Kind }}s in the
-// same namespace. A label value has at most 63 characters, so a longer name is cut for the label.
+// same namespace. Its value is the name of the {{ .Resource.Kind }}. A label value has at most 63 characters, so a
+// longer name is cut and gets a hash of the whole name, which keeps two long names apart. The "_" before the hash
+// cannot be in the name of a {{ .Resource.Kind }}, so the result is never the name of another one.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
 func labelsFor{{ .Resource.Kind }}(name string) map[string]string {
 	if len(name) > 63 {
-		// A label value must end with a letter or a digit
-		name = strings.TrimRight(name[:63], "-.")
+		hash := fnv.New32a()
+		_, _ = hash.Write([]byte(name))
+		name = fmt.Sprintf("%s_%08x", name[:54], hash.Sum32())
 	}
 	return map[string]string{
 		"app.kubernetes.io/name": "{{ .ProjectName }}",
