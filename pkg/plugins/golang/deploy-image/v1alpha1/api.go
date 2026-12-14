@@ -167,6 +167,15 @@ func (p *createAPISubcommand) InjectResource(res *resource.Resource) error {
 		return fmt.Errorf("error validating resource: %w", err)
 	}
 
+	// The scaffolded controller uses the name of each custom resource as the value of the
+	// app.kubernetes.io/instance label. Check the longest name that this plugin scaffolds from the Kind,
+	// in the controller test.
+	name := "test-" + strings.ToLower(p.resource.Kind) + "-deleting"
+	if errs := validation.IsValidLabelValue(name); len(errs) != 0 {
+		return fmt.Errorf("the Kind is too long for the %s plugin: the name %q that it scaffolds for a custom "+
+			"resource must be a valid label value: %s", plugin.KeyFor(Plugin{}), name, strings.Join(errs, "; "))
+	}
+
 	// Check that the provided group can be added to the project
 	if !p.config.IsMultiGroup() && p.config.ResourcesLength() != 0 && !p.config.HasGroup(p.resource.Group) {
 		return fmt.Errorf("multiple groups are not allowed by default, " +
@@ -212,6 +221,13 @@ func (p *createAPISubcommand) scaffoldedBefore() bool {
 func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 	if len(p.image) == 0 {
 		return fmt.Errorf("you MUST inform the image that will be used in the reconciliation")
+	}
+
+	// The scaffolded controller uses the tag of the image as the value of the app.kubernetes.io/version label
+	if tag, ok := imageTag(p.image); ok {
+		if errs := validation.IsValidLabelValue(tag); len(errs) != 0 {
+			return fmt.Errorf("the tag %q of --image must be a valid label value: %s", tag, strings.Join(errs, "; "))
+		}
 	}
 
 	// Validate imageContainerPort is a valid integer if provided
@@ -341,4 +357,20 @@ func (p *createAPISubcommand) PostScaffold() error {
 		"If you do changes in the API run the manifests with:\n$ make manifests\n")
 
 	return nil
+}
+
+// imageTag returns the tag of the image, as versionLabelFor<Kind> in the scaffolded controller reads it.
+// It returns false when the image has no tag, such as busybox or busybox@sha256:<digest>.
+func imageTag(image string) (string, bool) {
+	// Remove the digest, such as @sha256:<digest>
+	if i := strings.LastIndex(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	// The tag is after the last ":" of the image name. In localhost:5000/busybox, 5000 is a port.
+	name := image[strings.LastIndex(image, "/")+1:]
+	i := strings.LastIndex(name, ":")
+	if i < 0 {
+		return "", false
+	}
+	return name[i+1:], true
 }

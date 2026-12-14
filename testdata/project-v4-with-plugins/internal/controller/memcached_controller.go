@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -309,8 +310,6 @@ func (r *MemcachedReconciler) doFinalizerOperationsForMemcached(cr *examplecomv1
 // deploymentForMemcached returns a Memcached Deployment object
 func (r *MemcachedReconciler) deploymentForMemcached(
 	memcached *examplecomv1alpha1.Memcached) (*appsv1.Deployment, error) {
-	ls := labelsForMemcached()
-
 	// Get the Operand image
 	image, err := imageForMemcached()
 	if err != nil {
@@ -324,12 +323,14 @@ func (r *MemcachedReconciler) deploymentForMemcached(
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: memcached.Spec.Size,
+			// The selector cannot change after the Deployment is created, so it has no version label
+			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates
 			Selector: &metav1.LabelSelector{
-				MatchLabels: ls,
+				MatchLabels: labelsForMemcached(memcached.Name),
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: ls,
+					Labels: labelsWithVersionForMemcached(memcached.Name, image),
 				},
 				Spec: corev1.PodSpec{
 					// TODO(user): Uncomment the following code to configure the nodeAffinity expression
@@ -404,19 +405,46 @@ func (r *MemcachedReconciler) deploymentForMemcached(
 	return dep, nil
 }
 
-// labelsForMemcached returns the labels for selecting the resources
+// labelsForMemcached returns the labels that select the Pods of the Deployment. They must never change,
+// because the selector cannot change. The instance label keeps apart the Pods of two Memcacheds in the
+// same namespace. A label value has at most 63 characters, so the name of the Memcached must be short.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
-func labelsForMemcached() map[string]string {
-	var imageTag string
-	image, err := imageForMemcached()
-	if err == nil {
-		imageTag = strings.Split(image, ":")[1]
-	}
+func labelsForMemcached(name string) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/name":       "project-v4-with-plugins",
-		"app.kubernetes.io/version":    imageTag,
+		"app.kubernetes.io/instance":   name,
 		"app.kubernetes.io/managed-by": "MemcachedController",
 	}
+}
+
+// labelsWithVersionForMemcached returns the selector labels and, when the image has a tag, the version label
+func labelsWithVersionForMemcached(name, image string) map[string]string {
+	labels := labelsForMemcached(name)
+	if version, ok := versionLabelForMemcached(image); ok {
+		labels["app.kubernetes.io/version"] = version
+	}
+	return labels
+}
+
+// versionLabelForMemcached returns the tag of the image. It returns false when the image has no tag, such
+// as busybox, or when the tag is not a valid label value.
+// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
+func versionLabelForMemcached(image string) (string, bool) {
+	// Remove the digest, such as @sha256:<digest>
+	if i := strings.LastIndex(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	// The tag is after the last ":" of the image name. In localhost:5000/busybox, 5000 is a port.
+	name := image[strings.LastIndex(image, "/")+1:]
+	i := strings.LastIndex(name, ":")
+	if i < 0 {
+		return "", false
+	}
+	tag := name[i+1:]
+	if tag == "" || len(validation.IsValidLabelValue(tag)) > 0 {
+		return "", false
+	}
+	return tag, true
 }
 
 // imageForMemcached gets the Operand image which is managed by this controller
