@@ -75,6 +75,23 @@ var _ = Describe("createAPISubcommand", func() {
 	})
 
 	Context("PreScaffold validation", func() {
+		DescribeTable("should check --image as Kubernetes does",
+			func(image, expectedError string) {
+				subCmd.image = image
+
+				err := subCmd.PreScaffold(fs)
+
+				if expectedError == "" {
+					Expect(err).NotTo(MatchError(ContainSubstring("--image must")))
+					return
+				}
+				Expect(err).To(MatchError(ContainSubstring(expectedError)))
+			},
+			Entry("image", "memcached:1.6.26-alpine", ""),
+			Entry("image with a leading space", " memcached:1.6.26-alpine", "--image must not have leading"),
+			Entry("image with a trailing newline", "memcached:1.6.26-alpine\n", "--image must not have leading"),
+		)
+
 		DescribeTable("should check --image-container-port and --run-as-user as Kubernetes does",
 			func(port, runAsUser, expectedError string) {
 				subCmd.image = "memcached:1.6.26-alpine"
