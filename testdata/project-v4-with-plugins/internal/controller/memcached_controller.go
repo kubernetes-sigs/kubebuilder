@@ -407,9 +407,13 @@ func (r *MemcachedReconciler) deploymentForMemcached(
 
 // labelsForMemcached returns the labels that select the Pods of the Deployment. They must never change,
 // because the selector cannot change. The instance label keeps apart the Pods of two Memcacheds in the
-// same namespace. A label value has at most 63 characters, so the name of the Memcached must be short.
+// same namespace. A label value has at most 63 characters, so a longer name is cut for the label.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
 func labelsForMemcached(name string) map[string]string {
+	if len(name) > 63 {
+		// A label value must end with a letter or a digit
+		name = strings.TrimRight(name[:63], "-.")
+	}
 	return map[string]string{
 		"app.kubernetes.io/name":       "project-v4-with-plugins",
 		"app.kubernetes.io/instance":   name,
@@ -427,14 +431,14 @@ func labelsWithVersionForMemcached(name, image string) map[string]string {
 }
 
 // versionLabelForMemcached returns the tag of the image. It returns false when the image has no tag, such
-// as busybox, or when the tag is not a valid label value.
+// as example.com/image, or when the tag is not a valid label value.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
 func versionLabelForMemcached(image string) (string, bool) {
 	// Remove the digest, such as @sha256:<digest>
 	if i := strings.LastIndex(image, "@"); i >= 0 {
 		image = image[:i]
 	}
-	// The tag is after the last ":" of the image name. In localhost:5000/busybox, 5000 is a port.
+	// The tag is after the last ":" of the image name. In example.com:5000/image, 5000 is a port.
 	name := image[strings.LastIndex(image, "/")+1:]
 	i := strings.LastIndex(name, ":")
 	if i < 0 {

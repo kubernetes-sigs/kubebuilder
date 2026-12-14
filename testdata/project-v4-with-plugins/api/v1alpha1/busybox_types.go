@@ -60,8 +60,6 @@ type BusyboxStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// The controller uses the name as the value of the app.kubernetes.io/instance label, which has at most 63 characters
-// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 63",message="name must be no more than 63 characters"
 
 // Busybox is the Schema for the busyboxes API
 type Busybox struct {

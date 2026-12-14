@@ -119,7 +119,9 @@ var _ = Describe("createAPISubcommand", func() {
 			Entry("user ID that is not a number", "", "root", "--run-as-user must be a valid integer"),
 		)
 
-		DescribeTable("should check that the tag of --image is a valid label value",
+		// The tag must be valid for a registry. It does not have to be a valid label value: the
+		// scaffolded controller leaves the version label out when it is not.
+		DescribeTable("should check that the tag of --image is valid for a registry",
 			func(image, expectedError string) {
 				subCmd.image = image
 
@@ -137,8 +139,23 @@ var _ = Describe("createAPISubcommand", func() {
 			Entry("image without a tag", "memcached", ""),
 			Entry("registry with a port and no tag", "localhost:5000/memcached", ""),
 			Entry("image with only a digest", "memcached@sha256:"+strings.Repeat("a", 64), ""),
-			Entry("tag that starts with _", "memcached:_dev", `the tag "_dev" of --image must be a valid label value`),
-			Entry("tag longer than 63 characters", "memcached:"+strings.Repeat("a", 64), "must be no more than 63 bytes"),
+			Entry("registry with a port and a digest", "localhost:5000/memcached@sha256:"+strings.Repeat("a", 64), ""),
+			Entry("registry with an IPv6 address, a port and a tag", "[::1]:5000/memcached:1.6", ""),
+			Entry("image in a nested path with a tag", "ghcr.io/org/team/memcached:1.6", ""),
+			Entry("tag that is not a valid label value", "memcached:_dev", ""),
+			Entry("tag that is not a valid label value, with a digest",
+				"memcached:_dev@sha256:"+strings.Repeat("a", 64), ""),
+			Entry("tag longer than a label value", "memcached:"+strings.Repeat("a", 64), ""),
+			Entry("longest tag", "memcached:"+strings.Repeat("a", 128), ""),
+			Entry("empty tag", "memcached:", `the tag "" of --image must have 1 to 128 characters`),
+			Entry("empty tag with a digest", "memcached:@sha256:"+strings.Repeat("a", 64),
+				`the tag "" of --image must have 1 to 128 characters`),
+			Entry("tag that starts with -", "memcached:-dev", `the tag "-dev" of --image must have`),
+			Entry("tag that starts with .", "memcached:.dev", `the tag ".dev" of --image must have`),
+			Entry("tag with a character that is not allowed", "memcached:1.6+build",
+				`the tag "1.6+build" of --image must have`),
+			Entry("tag longer than 128 characters", "memcached:"+strings.Repeat("a", 129),
+				"of --image must have 1 to 128 characters"),
 		)
 
 		It("should require image flag to be set", func() {
@@ -225,23 +242,6 @@ var _ = Describe("createAPISubcommand", func() {
 			Expect(subCmd.options.DoAPI).To(BeTrue())
 			Expect(subCmd.options.DoController).To(BeTrue())
 			Expect(subCmd.options.Namespaced).To(BeTrue())
-		})
-
-		It("should accept a Kind whose longest scaffolded custom resource name has 63 characters", func() {
-			// test-<kind>-deleting adds 14 characters
-			res.Kind = "M" + strings.Repeat("a", 48)
-			res.Plural = strings.ToLower(res.Kind) + "s"
-
-			Expect(subCmd.InjectResource(res)).To(Succeed())
-		})
-
-		It("should reject a Kind that is too long for the names of the scaffolded custom resources", func() {
-			res.Kind = "M" + strings.Repeat("a", 49)
-			res.Plural = strings.ToLower(res.Kind) + "s"
-
-			err := subCmd.InjectResource(res)
-
-			Expect(err).To(MatchError(ContainSubstring("must be a valid label value")))
 		})
 
 		It("should reject a resource with Server-Side Apply set by go/v4 earlier in the plugin chain", func() {
