@@ -87,13 +87,18 @@ import (
 )
 
 var _ = Describe("{{ .Resource.Kind }} controller", func() {
-	It("should not allow a name longer than 63 characters", func() {
-		// The API server rejects the {{ .Resource.Kind }}, so nothing is created
-		By("Creating a {{ .Resource.Kind }} with a name of 64 characters")
-		tooLong := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
+	It("should build the Deployment without the version label when the image has no tag", func() {
+		By("Setting the Image ENV VAR to an image without a tag")
+		GinkgoT().Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image")
+
+		By("Building the Deployment for a {{ .Resource.Kind }}")
+		{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+			Client: k8sClient,
+			Scheme: k8sClient.Scheme(),
+		}
+		{{ lower .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      strings.Repeat("a", 64),
-				Namespace: "default",
+				Name: "test-{{ lower .Resource.Kind }}",
 			},
 			Spec: {{ .Resource.ImportAlias }}.{{ .Resource.Kind }}Spec{
 				Size: new(int32(1)),
@@ -102,8 +107,33 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 				{{- end }}
 			},
 		}
-		Expect(k8sClient.Create(context.Background(), tooLong)).To(Satisfy(errors.IsInvalid))
+		deployment, err := {{ lower .Resource.Kind }}Reconciler.deploymentFor{{ .Resource.Kind }}({{ lower .Resource.Kind }})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image"))
+		Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
 	})
+
+	It("should cut a name longer than 63 characters for the instance label", func() {
+		labels := labelsFor{{ .Resource.Kind }}(strings.Repeat("a", 64))
+		Expect(labels).To(HaveKeyWithValue("app.kubernetes.io/instance", strings.Repeat("a", 63)))
+	})
+
+	// The Pods have the version label only when the image has a tag that is a valid label value
+	DescribeTable("should read the version label from the tag of the image",
+		func(image, expected string) {
+			version, found := versionLabelFor{{ .Resource.Kind }}(image)
+			Expect(version).To(Equal(expected))
+			Expect(found).To(Equal(expected != ""))
+		},
+		Entry("image with a tag", "example.com/image:test", "test"),
+		Entry("image without a tag", "example.com/image", ""),
+		Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64), ""),
+		Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
+		Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
+		Entry("registry with a port and no tag", "example.com:5000/image", ""),
+		Entry("tag that is not a valid label value", "example.com/image:_dev", ""),
+		Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64), ""),
+	)
 
 	Context("{{ .Resource.Kind }} controller test", func() {
 
