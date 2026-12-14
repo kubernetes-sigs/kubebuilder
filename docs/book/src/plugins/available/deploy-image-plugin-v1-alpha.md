@@ -23,7 +23,7 @@ kubebuilder create api \
   --group example.com \
   --version v1alpha1 \
   --kind Memcached \
-  --image=memcached:memcached:1.6.26-alpine3.19 \
+  --image=memcached:1.6.26-alpine3.19 \
   --image-container-command="memcached,--memory-limit=64,-o,modern,-v" \
   --image-container-port="11211" \
   --run-as-user="1001" \

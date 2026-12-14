@@ -21,10 +21,12 @@ import (
 	"fmt"
 	log "log/slog"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/pflag"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
@@ -213,14 +215,28 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 		return fmt.Errorf("you MUST inform the image that will be used in the reconciliation")
 	}
 
+	// The API server runs the same check on the image of a container
+	if strings.TrimSpace(p.image) != p.image {
+		return fmt.Errorf("--image must not have leading or trailing whitespace, got %q", p.image)
+	}
+
+	// The tag must be one that a registry accepts. It does not have to be a valid label value: the
+	// scaffolded controller leaves the app.kubernetes.io/version label out when it is not, such as
+	// for _dev or for a tag longer than 63 characters.
+	if tag, ok := imageTag(p.image); ok && !imageTagRegexp.MatchString(tag) {
+		return fmt.Errorf("the tag %q of --image must have 1 to 128 characters, which are letters, digits, "+
+			"'_', '.' or '-', and must not start with '.' or '-'", tag)
+	}
+
 	// Validate imageContainerPort is a valid integer if provided
 	if len(p.imageContainerPort) > 0 {
 		port, err := strconv.Atoi(p.imageContainerPort)
 		if err != nil {
 			return fmt.Errorf("--image-container-port must be a valid integer, got %q: %w", p.imageContainerPort, err)
 		}
-		if port < 1 || port > 65535 {
-			return fmt.Errorf("--image-container-port must be between 1 and 65535, got %d", port)
+		if errs := validation.IsValidPortNum(port); len(errs) != 0 {
+			return fmt.Errorf("--image-container-port must be a valid port number, got %d: %s",
+				port, strings.Join(errs, "; "))
 		}
 	}
 
@@ -230,8 +246,9 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 		if err != nil {
 			return fmt.Errorf("--run-as-user must be a valid integer, got %q: %w", p.runAsUser, err)
 		}
-		if userID < 0 {
-			return fmt.Errorf("--run-as-user must be non-negative, got %d", userID)
+		// The API server runs the same check on the runAsUser of a Pod
+		if errs := validation.IsValidUserID(userID); len(errs) != 0 {
+			return fmt.Errorf("--run-as-user must be a valid user ID, got %d: %s", userID, strings.Join(errs, "; "))
 		}
 	}
 
@@ -338,4 +355,24 @@ func (p *createAPISubcommand) PostScaffold() error {
 		"If you do changes in the API run the manifests with:\n$ make manifests\n")
 
 	return nil
+}
+
+// imageTagRegexp is the grammar of a tag in the OCI Distribution Specification.
+// More info: https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests
+var imageTagRegexp = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
+
+// imageTag returns the tag of the image, as versionLabelFor<Kind> in the scaffolded controller reads it.
+// It returns false when the image has no tag, such as busybox or busybox@sha256:<digest>.
+func imageTag(image string) (string, bool) {
+	// Remove the digest, such as @sha256:<digest>
+	if i := strings.LastIndex(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	// The tag is after the last ":" of the image name. In localhost:5000/busybox, 5000 is a port.
+	name := image[strings.LastIndex(image, "/")+1:]
+	i := strings.LastIndex(name, ":")
+	if i < 0 {
+		return "", false
+	}
+	return name[i+1:], true
 }

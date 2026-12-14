@@ -18,12 +18,14 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -164,6 +166,25 @@ func filesystemWithProject(content string) machinery.Filesystem {
 	Expect(afero.WriteFile(fs.FS, yamlstore.DefaultPath, []byte(content), machinery.DefaultFilePermission)).To(Succeed())
 
 	return fs
+}
+
+// filesIn returns the content of every file in the filesystem, by path.
+func filesIn(filesystem machinery.Filesystem) map[string]string {
+	GinkgoHelper()
+
+	files := map[string]string{}
+	Expect(afero.Walk(filesystem.FS, ".", func(path string, info os.FileInfo, err error) error {
+		Expect(err).NotTo(HaveOccurred())
+		if info.IsDir() {
+			return nil
+		}
+		content, err := afero.ReadFile(filesystem.FS, path)
+		Expect(err).NotTo(HaveOccurred())
+		files[path] = string(content)
+		return nil
+	})).To(Succeed())
+
+	return files
 }
 
 // filesystemWithoutProject returns an empty temporary filesystem.
@@ -3458,5 +3479,197 @@ var _ = Describe("a command a tool picks with SetArgs while the program was star
 		},
 		Entry("through Execute", false),
 		Entry("through Run", true),
+	)
+})
+
+// An external plugin that does not answer the flags request gets the flags the user passed bound
+// with a guessed type. Chained with go/v4, the flags that go/v4 declares must keep working as it
+// declares them, whatever the order of the chain.
+var _ = Describe("create api with go/v4 and an external plugin that does not implement flags", func() {
+	const (
+		externalPluginName = "sampleexternalplugin"
+		externalPluginKey  = externalPluginName + "/v1"
+		goPluginKey        = "base.go.kubebuilder.io/v4"
+		requestFile        = "request.json"
+		// The plugin fails the flags request, answers the others, and records the last one.
+		externalPluginScript = `#!/bin/sh
+request=$(cat)
+case "$request" in
+*'"command":"flags"'*) exit 1 ;;
+*'"command":"metadata"'*) ;;
+*) printf '%s' "$request" >"$(dirname "$0")/` + requestFile + `" ;;
+esac
+printf '{"apiVersion":"v1alpha1","command":"create api","universe":{}}'
+`
+	)
+
+	var (
+		projectDir string
+		pluginDir  string
+		filesystem machinery.Filesystem
+	)
+
+	BeforeEach(func() {
+		if runtime.GOOS == "windows" {
+			Skip("the external plugin of this test is a shell script")
+		}
+
+		pluginsRoot := GinkgoT().TempDir()
+		pluginDir = filepath.Join(pluginsRoot, externalPluginName, "v1")
+		Expect(os.MkdirAll(pluginDir, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(pluginDir, externalPluginName), []byte(externalPluginScript), 0o755)).
+			To(Succeed())
+		GinkgoT().Setenv("EXTERNAL_PLUGINS_PATH", pluginsRoot)
+
+		// go/v4 checks cmd/main.go and runs go mod tidy in the working directory.
+		projectDir = GinkgoT().TempDir()
+		filesystem = machinery.Filesystem{FS: afero.NewBasePathFs(afero.NewOsFs(), projectDir)}
+		for path, content := range map[string]string{
+			yamlstore.DefaultPath: `domain: example.com
+layout:
+- ` + goPluginKey + `
+projectName: test
+repo: example.com/test
+version: "3"
+`,
+			"go.mod":                        "module example.com/test\n",
+			filepath.Join("cmd", "main.go"): "package main\n\nfunc main() {}\n",
+		} {
+			Expect(filesystem.FS.MkdirAll(filepath.Dir(path), machinery.DefaultDirectoryPermission)).To(Succeed())
+			Expect(afero.WriteFile(filesystem.FS, path, []byte(content), machinery.DefaultFilePermission)).To(Succeed())
+		}
+		originalDir, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { Expect(os.Chdir(originalDir)).To(Succeed()) })
+		Expect(os.Chdir(projectDir)).To(Succeed())
+
+		// go/v4 prompts on stdin for --resource and --controller when it does not see them as
+		// set. The answers are yes, so a prompt scaffolds files and the test catches it.
+		answersPath := filepath.Join(GinkgoT().TempDir(), "answers")
+		Expect(os.WriteFile(answersPath, []byte("y\ny\n"), 0o600)).To(Succeed())
+		answers, err := os.Open(answersPath)
+		Expect(err).NotTo(HaveOccurred())
+		originalStdin := os.Stdin
+		DeferCleanup(func() {
+			os.Stdin = originalStdin
+			Expect(answers.Close()).To(Succeed())
+		})
+		os.Stdin = answers
+	})
+
+	// runCreateAPI runs create api for the chain with the extra args, as the binary does: the
+	// external plugins are discovered while the program arguments are the ones of the command.
+	runCreateAPI := func(chain string, extraArgs ...string) (string, error) {
+		GinkgoHelper()
+
+		args := slices.Concat(
+			[]string{createSubcommand, apiSubcommand, pluginsFlagArg, chain},
+			extraArgs,
+			[]string{groupFlagArg, "crew", versionFlagArg, "v1", kindFlagArg, kindValue},
+		)
+		setProgramArgs(args...)
+		externalPlugins, err := DiscoverExternalPlugins(afero.NewOsFs())
+		Expect(err).NotTo(HaveOccurred())
+
+		return runCLI(filesystem, args, args, WithPlugins(externalPlugins...))
+	}
+
+	DescribeTable("should scaffold with the flags go/v4 declares as go/v4 declares them",
+		func(chain string) {
+			_, err := runCreateAPI(chain, "--make=false", "--resource=false", "--controller=false", "--force")
+			Expect(err).NotTo(HaveOccurred())
+
+			By("not prompting for the resource or the controller, so nothing is scaffolded")
+			entries, err := os.ReadDir(projectDir)
+			Expect(err).NotTo(HaveOccurred())
+			names := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			Expect(names).To(ConsistOf(yamlstore.DefaultPath, "go.mod", "cmd"))
+
+			By("passing the flags on to the external plugin")
+			content, err := os.ReadFile(filepath.Join(pluginDir, requestFile))
+			Expect(err).NotTo(HaveOccurred())
+			var request struct {
+				Args []string `json:"args"`
+			}
+			Expect(json.Unmarshal(content, &request)).To(Succeed())
+			// createAPIArgs()[2:] drops the "create api" subcommand, which the request does not hold.
+			Expect(request.Args).To(Equal(slices.Concat(
+				[]string{"--make=false", "--resource=false", "--controller=false", "--force"},
+				createAPIArgs()[2:],
+			)), "the external plugin gets the args as the user passed them, without the plugin chain")
+		},
+		Entry("with go/v4 first", goPluginKey+","+externalPluginKey),
+		Entry("with the external plugin first", externalPluginKey+","+goPluginKey),
+	)
+
+	DescribeTable("should show the help of go/v4 for a flag the external plugin guessed",
+		func(chain, guessedFlag, usage string) {
+			out, err := runCreateAPI(chain, guessedFlag, helpFlagArg)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(ContainSubstring(usage))
+			Expect(out).NotTo(ContainSubstring("Kubebuilder could not validate this flag"))
+		},
+		Entry("with go/v4 first, guessed as a string",
+			goPluginKey+","+externalPluginKey, "--make=false", "Run 'make generate' after generating files"),
+		Entry("with the external plugin first, guessed as a string",
+			externalPluginKey+","+goPluginKey, "--make=false", "Run 'make generate' after generating files"),
+		Entry("with go/v4 first, guessed as a bool",
+			goPluginKey+","+externalPluginKey, "--force", "attempt to create resource even if it already exists"),
+		Entry("with the external plugin first, guessed as a bool",
+			externalPluginKey+","+goPluginKey, "--force", "attempt to create resource even if it already exists"),
+	)
+
+	It("should bind nothing after a bare double hyphen", func() {
+		out, err := runCreateAPI(externalPluginKey, helpFlagArg, "--", "--positional")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("--kind"))
+		Expect(out).NotTo(ContainSubstring("--positional"))
+		Expect(out).NotTo(ContainSubstring("Kubebuilder could not validate this flag"))
+	})
+
+	It("should refuse a value passed apart from a boolean flag before any plugin runs", func() {
+		// A boolean flag takes its value only as --make=false, so "false" is a positional argument.
+		_, err := runCreateAPI(goPluginKey+","+externalPluginKey, "--resource=false", "--controller=false",
+			"--make", "false")
+		Expect(err).To(MatchError(ContainSubstring(`unknown command "false"`)))
+		Expect(filepath.Join(pluginDir, requestFile)).NotTo(BeAnExistingFile())
+	})
+
+	It("should refuse a short flag, as external plugins take long flags only", func() {
+		_, err := runCreateAPI(goPluginKey+","+externalPluginKey, "-x")
+		Expect(err).To(MatchError(ContainSubstring("unknown shorthand flag: 'x' in -x")))
+	})
+})
+
+// The commands that plugins scaffold with take flags only. A positional argument is often the value
+// of a boolean flag typed as "--make false", which would otherwise be dropped without a word.
+var _ = Describe("a positional argument", func() {
+	DescribeTable("should be refused",
+		func(filesystem func() machinery.Filesystem, command ...string) {
+			fs := filesystem()
+			before := filesIn(fs)
+
+			err := executeCLI(fs, append(command, "stray")...)
+			Expect(err).To(MatchError(ContainSubstring(`unknown command "stray"`)))
+			Expect(err).To(MatchError(ContainSubstring("--name=value")), "the error says how to pass a value")
+			Expect(filesIn(fs)).To(Equal(before), "a refused command writes nothing")
+		},
+		Entry("by init", filesystemWithoutProject, kubebuilderSubcommandInit),
+		Entry("by create api", filesystemWithResolvableProject, createSubcommand, apiSubcommand),
+		Entry("by create webhook", filesystemWithResolvableProject, createSubcommand, webhookSubcommand),
+		Entry("by edit", filesystemWithResolvableProject, editSubcommand),
+	)
+
+	DescribeTable("should not hide that the project is not initialized",
+		func(command ...string) {
+			err := executeCLI(filesystemWithoutProject(), append(command, "stray")...)
+			Expect(err).To(MatchError(ContainSubstring("project must be initialized")))
+		},
+		Entry("for create api", createSubcommand, apiSubcommand),
+		Entry("for create webhook", createSubcommand, webhookSubcommand),
+		Entry("for edit", editSubcommand),
 	)
 })

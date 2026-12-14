@@ -374,7 +374,7 @@ var _ = Describe("createWebhookSubcommand", func() {
 			// A project (non-external) entry shares the GVK with an external one.
 			Expect(cfg.AddResource(resource.Resource{
 				GVK:      resource.GVK{Group: crewGroup, Domain: testIO, Version: "v1", Kind: captainKind},
-				Path:     "github.com/example/test/api/v1",
+				Path:     absoluteAPIPath,
 				Webhooks: &resource.Webhooks{},
 			})).To(Succeed())
 			storeExternal(domainK8s, pathK8sIO)
@@ -428,7 +428,7 @@ var _ = Describe("createWebhookSubcommand", func() {
 			// A project entry (res's own domain) and a core entry share the GVK.
 			Expect(cfg.AddResource(resource.Resource{
 				GVK:      resource.GVK{Group: crewGroup, Domain: testIO, Version: "v1", Kind: captainKind},
-				Path:     "github.com/example/test/api/v1",
+				Path:     absoluteAPIPath,
 				Webhooks: &resource.Webhooks{},
 			})).To(Succeed())
 			Expect(cfg.AddResource(resource.Resource{

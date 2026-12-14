@@ -71,6 +71,7 @@ package controller
 
 import (
 	"context"
+	"hash/fnv"
 	"strings"
 	"time"
 	"fmt"
@@ -83,6 +84,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -184,8 +186,9 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 
 	// Let's add a finalizer. Then, we can define some operations which should
 	// occur before the custom resource is deleted.
+	// The API server rejects a new finalizer on a custom resource that is being deleted.
 	// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers
-	if !controllerutil.ContainsFinalizer({{ lower .Resource.Kind }}, {{ lower .Resource.Kind }}Finalizer) {
+	if {{ lower .Resource.Kind }}.GetDeletionTimestamp() == nil && !controllerutil.ContainsFinalizer({{ lower .Resource.Kind }}, {{ lower .Resource.Kind }}Finalizer) {
 		log.Info("Adding finalizer for {{ .Resource.Kind }}")
 		controllerutil.AddFinalizer({{ lower .Resource.Kind }}, {{ lower .Resource.Kind }}Finalizer)
 		if err = r.Update(ctx, {{ lower .Resource.Kind }}); err != nil {
@@ -372,8 +375,6 @@ func (r *{{ .Resource.Kind }}Reconciler) doFinalizerOperationsFor{{ .Resource.Ki
 // deploymentFor{{ .Resource.Kind }} returns a {{ .Resource.Kind }} Deployment object
 func (r *{{ .Resource.Kind }}Reconciler) deploymentFor{{ .Resource.Kind }}(
 	{{ lower .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (*appsv1.Deployment, error) {
-	ls := labelsFor{{ .Resource.Kind }}()
-
 	// Get the Operand image
 	image, err := imageFor{{ .Resource.Kind }}()
 	if err != nil {
@@ -387,12 +388,14 @@ func (r *{{ .Resource.Kind }}Reconciler) deploymentFor{{ .Resource.Kind }}(
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: {{ lower .Resource.Kind }}.Spec.Size,
+			// The selector cannot change after the Deployment is created, so it has no version label
+			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates
 			Selector: &metav1.LabelSelector{
-				MatchLabels: ls,
+				MatchLabels: labelsFor{{ .Resource.Kind }}({{ lower .Resource.Kind }}.Name),
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: ls,
+					Labels: labelsWithVersionFor{{ .Resource.Kind }}({{ lower .Resource.Kind }}.Name, image),
 				},
 				Spec: corev1.PodSpec{
 					// TODO(user): Uncomment the following code to configure the nodeAffinity expression
@@ -446,19 +449,53 @@ func (r *{{ .Resource.Kind }}Reconciler) deploymentFor{{ .Resource.Kind }}(
 	return dep, nil
 }
 
-// labelsFor{{ .Resource.Kind }} returns the labels for selecting the resources
+// labelsFor{{ .Resource.Kind }} returns the labels that select the Pods of the Deployment. They must never change,
+// because the selector cannot change. The instance label keeps apart the Pods of two {{ .Resource.Kind }}s in the
+// same namespace. Its value is the name of the {{ .Resource.Kind }}. A label value has at most 63 characters, so a
+// longer name is cut and gets a hash of the whole name, which keeps two long names apart. The "_" before the hash
+// cannot be in the name of a {{ .Resource.Kind }}, so the result is never the name of another one.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
-func labelsFor{{ .Resource.Kind }}() map[string]string {
-	var imageTag string
-	image, err := imageFor{{ .Resource.Kind }}()
-	if err == nil {
-		imageTag = strings.Split(image, ":")[1]
+func labelsFor{{ .Resource.Kind }}(name string) map[string]string {
+	if len(name) > 63 {
+		hash := fnv.New32a()
+		_, _ = hash.Write([]byte(name))
+		name = fmt.Sprintf("%s_%08x", name[:54], hash.Sum32())
 	}
 	return map[string]string{
 		"app.kubernetes.io/name": "{{ .ProjectName }}",
-		"app.kubernetes.io/version": imageTag,
+		"app.kubernetes.io/instance": name,
 		"app.kubernetes.io/managed-by": "{{ .Resource.Kind }}Controller",
 	}
+}
+
+// labelsWithVersionFor{{ .Resource.Kind }} returns the selector labels and, when the image has a tag, the version label
+func labelsWithVersionFor{{ .Resource.Kind }}(name, image string) map[string]string {
+	labels := labelsFor{{ .Resource.Kind }}(name)
+	if version, ok := versionLabelFor{{ .Resource.Kind }}(image); ok {
+		labels["app.kubernetes.io/version"] = version
+	}
+	return labels
+}
+
+// versionLabelFor{{ .Resource.Kind }} returns the tag of the image. It returns false when the image has no tag, such
+// as example.com/image, or when the tag is not a valid label value.
+// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
+func versionLabelFor{{ .Resource.Kind }}(image string) (string, bool) {
+	// Remove the digest, such as @sha256:<digest>
+	if i := strings.LastIndex(image, "@"); i >= 0 {
+		image = image[:i]
+	}
+	// The tag is after the last ":" of the image name. In example.com:5000/image, 5000 is a port.
+	name := image[strings.LastIndex(image, "/")+1:]
+	i := strings.LastIndex(name, ":")
+	if i < 0 {
+		return "", false
+	}
+	tag := name[i+1:]
+	if tag == "" || len(validation.IsValidLabelValue(tag)) > 0 {
+		return "", false
+	}
+	return tag, true
 }
 
 // imageFor{{ .Resource.Kind }} gets the Operand image which is managed by this controller

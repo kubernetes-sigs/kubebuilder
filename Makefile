@@ -26,7 +26,7 @@ export GOPROXY?=https://proxy.golang.org/
 # Keep the go directive in go.mod at GO_DIRECTIVE_VERSION so library consumers
 # are not forced onto a newer patch (same split as Cluster API).
 # See: https://github.com/kubernetes-sigs/cluster-api/blob/main/Makefile
-GO_VERSION ?= 1.26.11
+GO_VERSION ?= 1.26.12
 GO_DIRECTIVE_VERSION ?= 1.26.0
 
 # Ensure the correct toolchain is used (overrides a newer local Go for scans/builds).
@@ -352,7 +352,7 @@ KUBE_LINTER ?= $(LOCALBIN)/kube-linter
 
 ## Tool Versions
 GO_APIDIFF_VERSION ?= v0.8.3
-GOLANGCI_LINT_VERSION ?= v2.15.0
+GOLANGCI_LINT_VERSION ?= v2.16.0
 HELM_VERSION ?= v4.3.1
 KIND_VERSION ?= v0.33.0
 YAMLLINT_IMAGE_TAG ?= 1-0.14

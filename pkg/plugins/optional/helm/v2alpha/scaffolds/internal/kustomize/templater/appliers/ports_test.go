@@ -17,8 +17,12 @@ limitations under the License.
 package appliers
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/yaml"
 )
 
 var _ = Describe("TemplatePorts NetworkPolicy", func() {
@@ -153,5 +157,117 @@ var _ = Describe("TemplatePorts NetworkPolicy", func() {
 		Expect(result).To(ContainSubstring("port: {{ .Values.metrics.port }}"))
 		Expect(result).NotTo(ContainSubstring("port: 8443"))
 		Expect(result).To(ContainSubstring("port: 53"), "egress port must not be rewritten")
+	})
+})
+
+var _ = Describe("Manager port isolation", func() {
+	const header = `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    kubectl.kubernetes.io/default-container: proxy
+spec:
+  template:
+    metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: "manager"
+    spec:
+      containers:
+`
+	const manager = `      - name: manager
+        args:
+        - --metrics-bind-address=:8443
+        - --webhook-port=9443
+        - --health-probe-bind-address=:8081
+        ports:
+        - containerPort: 9443
+          name: webhook-server
+        - containerPort: 8081
+          name: health
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+`
+	const sidecar = `      - name: proxy
+        args:
+        - --metrics-bind-address=:9090
+        - --webhook-port=9444
+        - --health-probe-bind-address=:9091
+        ports:
+        - containerPort: 9444
+          name: webhook-server
+        - containerPort: 9091
+          name: health
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 9091
+`
+	// serialized returns content as the templater receives it: sigs.k8s.io/yaml output.
+	serialized := func(content string) (string, *unstructured.Unstructured) {
+		deployment := &unstructured.Unstructured{}
+		ExpectWithOffset(1, yaml.Unmarshal([]byte(content), &deployment.Object)).To(Succeed())
+		out, err := yaml.Marshal(deployment.Object)
+		ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		return string(out), deployment
+	}
+	// sidecarText returns the lines of the proxy container.
+	sidecarText := func(content string) string {
+		start, end := FindManagerContainerRange(content, "proxy")
+		ExpectWithOffset(1, start).To(BeNumerically(">=", 0))
+		return strings.Join(strings.Split(content, "\n")[start:end+1], "\n")
+	}
+
+	DescribeTable("keeps sidecars literal and reads the pod-template annotation",
+		func(containers string) {
+			content, deployment := serialized(header + containers)
+			result := TemplatePorts(content, deployment, "")
+			Expect(sidecarText(result)).To(Equal(sidecarText(content)))
+			Expect(result).To(ContainSubstring("--metrics-bind-address=:{{ .Values.metrics.port }}"))
+			Expect(result).To(ContainSubstring("--webhook-port={{ .Values.webhook.port }}"))
+			Expect(result).To(ContainSubstring("containerPort: {{ .Values.webhook.port }}"))
+			Expect(strings.Count(result, "name: webhook-server")).To(Equal(2))
+		},
+		Entry("sidecar first", sidecar+manager),
+		Entry("sidecar last", manager+sidecar),
+	)
+	DescribeTable("ignores container-like annotation text while templating manager ports",
+		func(containers string) {
+			annotation := "    example.com/note: |\n      containers:\n      ignored: true\n"
+			content, deployment := serialized(strings.Replace(header, "spec:\n", annotation+"spec:\n", 1) + containers)
+			result := TemplatePorts(content, deployment, "")
+			metadata := content[:strings.Index(content, "\nspec:\n")]
+			Expect(metadata).To(ContainSubstring("ignored: true"))
+			Expect(result).To(HavePrefix(metadata))
+			// The annotation text would match the containers field, so search after the metadata.
+			Expect(sidecarText(result[len(metadata):])).To(Equal(sidecarText(content[len(metadata):])))
+			Expect(result).To(ContainSubstring("--metrics-bind-address=:{{ .Values.metrics.port }}"))
+			Expect(result).To(ContainSubstring("--webhook-port={{ .Values.webhook.port }}"))
+			Expect(result).To(ContainSubstring("containerPort: {{ .Values.manager.healthProbeBindAddress"))
+		},
+		Entry("sidecar first", sidecar+manager),
+		Entry("sidecar last", manager+sidecar),
+	)
+
+	It("skips a Deployment with no containers", func() {
+		content, deployment := serialized(header)
+		Expect(TemplatePorts(content, deployment, "")).To(Equal(content))
+	})
+
+	It("uses the pod-template annotation for a custom manager name", func() {
+		customHeader := strings.ReplaceAll(header, `default-container: "manager"`, `default-container: "operator"`)
+		customManager := strings.ReplaceAll(manager, "name: manager", "name: operator")
+		content, deployment := serialized(customHeader + sidecar + customManager)
+		result := TemplatePorts(content, deployment, "")
+		Expect(sidecarText(result)).To(Equal(sidecarText(content)))
+		Expect(result).To(ContainSubstring("--metrics-bind-address=:{{ .Values.metrics.port }}"))
+	})
+
+	It("templates the first container when no container is named manager", func() {
+		content, deployment := serialized(header + sidecar)
+		result := TemplatePorts(content, deployment, "")
+		Expect(result).To(ContainSubstring("--metrics-bind-address=:{{ .Values.metrics.port }}"))
+		Expect(result).To(ContainSubstring("--webhook-port={{ .Values.webhook.port }}"))
 	})
 })
