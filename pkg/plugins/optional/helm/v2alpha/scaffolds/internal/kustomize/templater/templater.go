@@ -196,8 +196,9 @@ func (t *Templater) ApplyHelmSubstitutions(yamlContent string, resource *unstruc
 		yamlContent = appliers.MakeMetricsVolumeMountsConditional(yamlContent)
 		yamlContent = appliers.MakeMetricsVolumesConditional(yamlContent)
 	}
+	// Only the manager Deployment gets port values: an extra Deployment keeps its own ports and probes.
 	if resource.GetKind() == common.KindService ||
-		resource.GetKind() == common.KindDeployment ||
+		(resource.GetKind() == common.KindDeployment && t.IsManagerDeployment(resource)) ||
 		resource.GetKind() == common.KindNetworkPolicy {
 		yamlContent = appliers.TemplatePorts(yamlContent, resource, t.detectedPrefix)
 	}
