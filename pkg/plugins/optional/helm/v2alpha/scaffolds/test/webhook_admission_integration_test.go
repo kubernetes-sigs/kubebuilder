@@ -263,64 +263,18 @@ spec:
 		Expect(vwDefaultHooks).To(HaveLen(2))
 
 		patchedDefault := vwDefaultHooks[0].(map[string]any)
-		Expect(patchedDefault[appliers.WebhookFieldNamespaceSelector]).To(Equal(map[string]any{
+		Expect(patchedDefault["namespaceSelector"]).To(Equal(map[string]any{
 			webhookIntegrationMatchLabelsKey: map[string]any{"pinned": webhookPinnedVal},
 		}))
 		Expect(patchedDefault[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 5))
-		Expect(patchedDefault).NotTo(HaveKey(appliers.WebhookFieldObjectSelector))
-		Expect(patchedDefault).NotTo(HaveKey(appliers.WebhookFieldMatchConditions))
+		Expect(patchedDefault).NotTo(HaveKey("objectSelector"))
+		Expect(patchedDefault).NotTo(HaveKey("matchConditions"))
 
 		unpatchedDefault := vwDefaultHooks[1].(map[string]any)
-		Expect(unpatchedDefault).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
-		Expect(unpatchedDefault).NotTo(HaveKey(appliers.WebhookFieldObjectSelector))
-		Expect(unpatchedDefault).NotTo(HaveKey(appliers.WebhookFieldMatchConditions))
+		Expect(unpatchedDefault).NotTo(HaveKey("namespaceSelector"))
+		Expect(unpatchedDefault).NotTo(HaveKey("objectSelector"))
+		Expect(unpatchedDefault).NotTo(HaveKey("matchConditions"))
 		Expect(unpatchedDefault).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
-
-		By("rendering with custom admission webhook settings")
-		customValuesPath := filepath.Join(tmpDir, "custom-values.yaml")
-		Expect(os.WriteFile(customValuesPath, []byte(`webhook:
-  enabled: true
-  objectSelector:
-    matchLabels:
-      app.kubernetes.io/managed-by: admission-test
-  matchConditions:
-    - name: exclude-leases
-      expression: "!(request.resource.group == 'coordination.k8s.io')"
-`), 0o644)).To(Succeed())
-
-		customDocs := decodeRenderedDocuments(runHelmTemplateCLI(chartPath, "-f", customValuesPath))
-		vwcCustom := findDocByKind(customDocs, common.KindValidatingWebhook)
-		Expect(vwcCustom).NotTo(BeNil())
-		vwCustomHooks := vwcCustom["webhooks"].([]any)
-		Expect(vwCustomHooks).To(HaveLen(2))
-
-		// Patched webhook keeps its config/ namespaceSelector and timeoutSeconds,
-		// while receiving Helm-configured objectSelector and matchConditions.
-		patchedCustom := vwCustomHooks[0].(map[string]any)
-		Expect(patchedCustom[appliers.WebhookFieldNamespaceSelector]).To(Equal(map[string]any{
-			webhookIntegrationMatchLabelsKey: map[string]any{"pinned": webhookPinnedVal},
-		}))
-		Expect(patchedCustom[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 5))
-		Expect(patchedCustom).To(HaveKey(appliers.WebhookFieldObjectSelector))
-		Expect(patchedCustom).To(HaveKey(appliers.WebhookFieldMatchConditions))
-
-		// Unpatched sibling also receives the two non-conflicting Helm fields.
-		unpatchedCustom := vwCustomHooks[1].(map[string]any)
-		Expect(unpatchedCustom).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
-		Expect(unpatchedCustom).To(HaveKey(appliers.WebhookFieldObjectSelector))
-		Expect(unpatchedCustom).To(HaveKey(appliers.WebhookFieldMatchConditions))
-		Expect(unpatchedCustom).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
-
-		// MutatingWebhookConfiguration receives the same non-conflicting Helm fields.
-		mwcCustom := findDocByKind(customDocs, common.KindMutatingWebhook)
-		Expect(mwcCustom).NotTo(BeNil())
-		mwCustomHooks := mwcCustom["webhooks"].([]any)
-		Expect(mwCustomHooks).To(HaveLen(1))
-		mw0 := mwCustomHooks[0].(map[string]any)
-		Expect(mw0).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
-		Expect(mw0).To(HaveKey(appliers.WebhookFieldObjectSelector))
-		Expect(mw0).To(HaveKey(appliers.WebhookFieldMatchConditions))
-		Expect(mw0).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
 
 		By("rejecting Helm values that conflict with fields already defined in config/")
 		_, stderr, err := execHelmTemplateCLI(chartPath, setFlag, "webhook.timeoutSeconds=15")

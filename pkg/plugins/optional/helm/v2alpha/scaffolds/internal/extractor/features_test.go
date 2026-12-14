@@ -336,6 +336,7 @@ var _ = Describe("FeaturesExtractor", func() {
 			}, "test-project", "test-system")
 
 			Expect(features.HasWebhooks).To(BeTrue())
+			Expect(features.HasAdmissionWebhooks).To(BeFalse())
 			Expect(features.WebhookPort).To(Equal(9443))
 		})
 

@@ -649,36 +649,14 @@ webhook:
 	fmt.Fprintf(buf, "  enabled: %t\n", enabled)
 	buf.WriteString("  # Webhook server port\n")
 	fmt.Fprintf(buf, "  port: %d\n", port)
-	buf.WriteString(`
-  ## For all four admission settings below, existing webhook fields in config/ are preserved.
-  ## Setting a Helm value for a field already defined on any matching webhook fails rendering.
-
-  ## Limit admission webhooks to namespaces matching a label selector
-  ##
-  # namespaceSelector:
-  #   matchExpressions:
-  #     - key: kubernetes.io/metadata.name
-  #       operator: NotIn
-  #       values:
-  #         - kube-system
-
-  ## Limit admission webhooks to objects matching a label selector
-  ##
-  # objectSelector:
-  #   matchLabels:
-  #     app.kubernetes.io/managed-by: my-operator
-
-  ## Filter admission requests with CEL expressions
-  ##
-  # matchConditions:
-  #   - name: exclude-leases
-  #     expression: "!(request.resource.group == 'coordination.k8s.io')"
-
-  ## Webhook call timeout in seconds (1 to 30)
-  ##
+	if f.Extraction != nil && f.Extraction.Features.HasAdmissionWebhooks {
+		buf.WriteString(`
+  ## Webhook call timeout in seconds (integer from 1 to 30). Unset preserves the timeout from config/ or Kubernetes.
+  ## Setting a Helm timeout when a matching webhook already defines one in config/ fails rendering.
   # timeoutSeconds: 10
-
 `)
+	}
+	buf.WriteString("\n")
 }
 
 // indentYAML indents YAML content by 4 spaces

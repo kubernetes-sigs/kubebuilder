@@ -22,12 +22,6 @@ import (
 )
 
 const (
-	// WebhookFieldNamespaceSelector is the YAML key for webhook namespaceSelector.
-	WebhookFieldNamespaceSelector = "namespaceSelector"
-	// WebhookFieldObjectSelector is the YAML key for webhook objectSelector.
-	WebhookFieldObjectSelector = "objectSelector"
-	// WebhookFieldMatchConditions is the YAML key for webhook matchConditions.
-	WebhookFieldMatchConditions = "matchConditions"
 	// WebhookFieldTimeoutSeconds is the YAML key for webhook timeoutSeconds.
 	WebhookFieldTimeoutSeconds = "timeoutSeconds"
 
@@ -36,25 +30,8 @@ const (
 	helmEndDirective   = "{{- end }}"
 )
 
-type webhookAdmissionField struct {
-	key        string
-	valuesPath string
-	helmKind   string
-}
-
-var webhookAdmissionFields = []webhookAdmissionField{
-	{key: WebhookFieldNamespaceSelector, valuesPath: ".Values.webhook.namespaceSelector", helmKind: "map"},
-	{key: WebhookFieldObjectSelector, valuesPath: ".Values.webhook.objectSelector", helmKind: "map"},
-	{key: WebhookFieldMatchConditions, valuesPath: ".Values.webhook.matchConditions", helmKind: "slice"},
-	{key: WebhookFieldTimeoutSeconds, valuesPath: ".Values.webhook.timeoutSeconds"},
-}
-
-// TemplateWebhookConfiguration adds optional Helm value templates for admission webhook settings
-// (namespaceSelector, objectSelector, matchConditions, and timeoutSeconds) to each webhook entry
-// in a ValidatingWebhookConfiguration or MutatingWebhookConfiguration.
-//
-// Existing config/ fields are preserved. If a Helm value would replace one,
-// rendering fails rather than silently dropping the supplied value.
+// TemplateWebhookConfiguration exposes an optional timeout for admission webhooks.
+// A timeout already declared in config/ is preserved; a conflicting Helm value fails rendering.
 func TemplateWebhookConfiguration(yamlContent string) string {
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)
@@ -73,16 +50,20 @@ func TemplateWebhookConfiguration(yamlContent string) string {
 		return yamlContent
 	}
 
-	existing := make(map[string]bool)
+	hasConfiguredTimeout := false
 	for _, entry := range entries {
-		for key := range presentWebhookFields(lines, inBlockScalar, entry) {
-			existing[key] = true
-		}
+		hasConfiguredTimeout = hasConfiguredTimeout || presentWebhookFields(lines, inBlockScalar, entry)[WebhookFieldTimeoutSeconds]
 	}
 
 	result := append([]string{}, lines[:webhooksIdx]...)
 	result = append(result, renderWebhookTimeoutValidation()...)
-	result = append(result, renderWebhookValuesValidation(existing)...)
+	if hasConfiguredTimeout {
+		result = append(result,
+			"{{- if "+webhookTimeoutVar+" }}",
+			"{{- fail \"webhook.timeoutSeconds conflicts with a field already defined in config/\" }}",
+			helmEndDirective,
+		)
+	}
 	cursor := webhooksIdx
 
 	for _, entry := range entries {
@@ -143,8 +124,8 @@ func renderWebhookTimeoutValidation() []string {
 	return []string{
 		webhookTimeoutDecl,
 		fmt.Sprintf(
-			"{{- if and (hasKey .Values.webhook %q) (not (kindIs \"invalid\" %s)) (ne (toString %s) \"\") }}",
-			WebhookFieldTimeoutSeconds, valuesPath, valuesPath,
+			"{{- if and (hasKey .Values.webhook %q) (not (kindIs \"invalid\" %s)) }}",
+			WebhookFieldTimeoutSeconds, valuesPath,
 		),
 		fmt.Sprintf("{{- $timeout := %s }}", valuesPath),
 		"{{- if not (or (kindIs \"int\" $timeout) (kindIs \"int64\" $timeout) (kindIs \"float64\" $timeout)) }}",
@@ -165,36 +146,6 @@ func renderWebhookTimeoutValidation() []string {
 		fmt.Sprintf("{{- %s = printf \"%%d\" (int64 $timeoutFloat) }}", webhookTimeoutVar),
 		helmEndDirective,
 	}
-}
-
-// renderWebhookValuesValidation checks types even for values that Helm would treat as empty.
-func renderWebhookValuesValidation(existing map[string]bool) []string {
-	var out []string
-	for _, field := range webhookAdmissionFields {
-		if field.helmKind != "" {
-			out = append(out,
-				fmt.Sprintf("{{- if and (hasKey .Values.webhook %q) "+
-					"(not (kindIs \"invalid\" %s)) (not (kindIs %q %s)) }}",
-					field.key, field.valuesPath, field.helmKind, field.valuesPath),
-				fmt.Sprintf("{{- fail \"webhook.%s must be a %s\" }}",
-					field.key, field.helmKind),
-				helmEndDirective,
-			)
-		}
-		if existing[field.key] {
-			value := field.valuesPath
-			if field.helmKind == "" {
-				value = webhookTimeoutVar
-			}
-			out = append(out,
-				fmt.Sprintf("{{- if %s }}", value),
-				fmt.Sprintf("{{- fail \"webhook.%s conflicts with a field already defined in config/\" }}",
-					field.key),
-				helmEndDirective,
-			)
-		}
-	}
-	return out
 }
 
 // findTopLevelKey returns the index of the first indent-0 line (outside block scalars) matching key.
@@ -305,30 +256,15 @@ func extractMappingKey(trimmed string) (string, bool) {
 	return key, key != ""
 }
 
-// renderMissingWebhookFields renders Helm conditional blocks for admission fields absent from an entry.
+// renderMissingWebhookFields renders the timeout only if the webhook has no configured timeout.
 func renderMissingWebhookFields(present map[string]bool, fieldIndent int) []string {
-	indent := strings.Repeat(" ", fieldIndent)
-	nestedIndent := fieldIndent + 2
-
-	var out []string
-	for _, field := range webhookAdmissionFields {
-		if present[field.key] {
-			continue
-		}
-		if field.helmKind == "" {
-			out = append(out,
-				fmt.Sprintf("%s{{- if %s }}", indent, webhookTimeoutVar),
-				fmt.Sprintf("%s%s: {{ %s }}", indent, field.key, webhookTimeoutVar),
-				fmt.Sprintf("%s{{- end }}", indent),
-			)
-		} else {
-			out = append(out,
-				fmt.Sprintf("%s{{- with %s }}", indent, field.valuesPath),
-				fmt.Sprintf("%s%s:", indent, field.key),
-				fmt.Sprintf("%s  {{- toYaml . | nindent %d }}", indent, nestedIndent),
-				fmt.Sprintf("%s{{- end }}", indent),
-			)
-		}
+	if present[WebhookFieldTimeoutSeconds] {
+		return nil
 	}
-	return out
+	indent := strings.Repeat(" ", fieldIndent)
+	return []string{
+		fmt.Sprintf("%s{{- if %s }}", indent, webhookTimeoutVar),
+		fmt.Sprintf("%s%s: {{ %s }}", indent, WebhookFieldTimeoutSeconds, webhookTimeoutVar),
+		indent + helmEndDirective,
+	}
 }

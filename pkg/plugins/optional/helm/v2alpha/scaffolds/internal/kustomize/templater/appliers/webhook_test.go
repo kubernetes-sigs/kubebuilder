@@ -24,7 +24,7 @@ import (
 )
 
 var _ = Describe("TemplateWebhookConfiguration", func() {
-	It("should inject hoisted timeoutSeconds validation and all admission templates for an unconfigured webhook", func() {
+	It("should inject hoisted timeoutSeconds validation and timeout template for an unconfigured webhook", func() {
 		input := `{{- if .Values.webhook.enabled }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
@@ -48,8 +48,7 @@ webhooks:
 		Expect(got).To(ContainSubstring(
 			"{{- $webhookTimeout := \"\" }}\n" +
 				"{{- if and (hasKey .Values.webhook \"timeoutSeconds\") " +
-				"(not (kindIs \"invalid\" .Values.webhook.timeoutSeconds)) " +
-				"(ne (toString .Values.webhook.timeoutSeconds) \"\") }}\n" +
+				"(not (kindIs \"invalid\" .Values.webhook.timeoutSeconds)) }}\n" +
 				"{{- $timeout := .Values.webhook.timeoutSeconds }}\n" +
 				"{{- if not (or (kindIs \"int\" $timeout) (kindIs \"int64\" $timeout) (kindIs \"float64\" $timeout)) }}\n" +
 				"{{- fail (printf \"webhook.timeoutSeconds must be an integer between 1 and 30, " +
@@ -63,21 +62,6 @@ webhooks:
 				"{{- $webhookTimeout = printf \"%d\" (int64 $timeoutFloat) }}\n" +
 				"{{- end }}\n"))
 		Expect(strings.Index(got, "$webhookTimeout :=")).To(BeNumerically("<", strings.Index(got, "webhooks:")))
-		Expect(got).To(ContainSubstring(
-			"  {{- with .Values.webhook.namespaceSelector }}\n" +
-				"  namespaceSelector:\n" +
-				"    {{- toYaml . | nindent 4 }}\n" +
-				"  {{- end }}"))
-		Expect(got).To(ContainSubstring(
-			"  {{- with .Values.webhook.objectSelector }}\n" +
-				"  objectSelector:\n" +
-				"    {{- toYaml . | nindent 4 }}\n" +
-				"  {{- end }}"))
-		Expect(got).To(ContainSubstring(
-			"  {{- with .Values.webhook.matchConditions }}\n" +
-				"  matchConditions:\n" +
-				"    {{- toYaml . | nindent 4 }}\n" +
-				"  {{- end }}"))
 		Expect(got).To(ContainSubstring(
 			"  {{- if $webhookTimeout }}\n" +
 				"  timeoutSeconds: {{ $webhookTimeout }}\n" +
@@ -124,17 +108,11 @@ webhooks:
 		secondWebhook := parts[2]
 
 		// First webhook keeps its patched namespaceSelector and timeoutSeconds,
-		// while still receiving objectSelector and matchConditions templates.
-		Expect(firstWebhook).NotTo(ContainSubstring(".Values.webhook.namespaceSelector"))
+		// without adding any other user-configurable fields.
 		Expect(firstWebhook).NotTo(ContainSubstring("$webhookTimeout"))
 		Expect(firstWebhook).To(ContainSubstring("timeoutSeconds: 15"))
-		Expect(firstWebhook).To(ContainSubstring(".Values.webhook.objectSelector"))
-		Expect(firstWebhook).To(ContainSubstring(".Values.webhook.matchConditions"))
 
-		// Second webhook receives all four admission settings templates.
-		Expect(secondWebhook).To(ContainSubstring(".Values.webhook.namespaceSelector"))
-		Expect(secondWebhook).To(ContainSubstring(".Values.webhook.objectSelector"))
-		Expect(secondWebhook).To(ContainSubstring(".Values.webhook.matchConditions"))
+		// Second webhook receives the timeout template.
 		Expect(secondWebhook).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
 	})
 
@@ -174,9 +152,6 @@ webhooks:
 `
 		got := TemplateWebhookConfiguration(input)
 
-		Expect(got).NotTo(ContainSubstring("with .Values.webhook.matchConditions"))
-		Expect(got).NotTo(ContainSubstring("with .Values.webhook.namespaceSelector"))
-		Expect(got).To(ContainSubstring(".Values.webhook.objectSelector"))
 		Expect(got).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
 	})
 
@@ -193,7 +168,6 @@ webhooks:
 		got := TemplateWebhookConfiguration(input)
 
 		Expect(got).To(ContainSubstring("- {}\n- name: vblock.kb.io"))
-		Expect(got).To(ContainSubstring(".Values.webhook.namespaceSelector"))
 		Expect(got).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
 	})
 
@@ -202,14 +176,13 @@ webhooks:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 webhooks:
-- namespaceSelector: {}
+- timeoutSeconds: 12
   sideEffects: None
 {{- end }}
 `
 		got := TemplateWebhookConfiguration(input)
-
-		Expect(got).NotTo(ContainSubstring("with .Values.webhook.namespaceSelector"))
-		Expect(got).To(ContainSubstring(".Values.webhook.objectSelector"))
+		Expect(got).To(ContainSubstring("timeoutSeconds: 12"))
+		Expect(got).NotTo(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
 	})
 
 	It("should anchor trailing blank lines inside a keep-chomping block scalar", func() {
@@ -226,8 +199,7 @@ webhooks:
 {{- end }}
 `
 		got := TemplateWebhookConfiguration(input)
-
-		Expect(got).To(ContainSubstring("      true\n{{ \"\" }}\n  {{- with .Values.webhook.namespaceSelector }}"))
+		Expect(got).To(ContainSubstring("      true\n{{ \"\" }}\n  {{- if $webhookTimeout }}"))
 	})
 
 	It("should still emit timeoutSeconds validation when annotations contain $webhookTimeout text", func() {

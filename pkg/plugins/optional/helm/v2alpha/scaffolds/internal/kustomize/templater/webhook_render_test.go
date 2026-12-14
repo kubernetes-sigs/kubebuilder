@@ -127,37 +127,23 @@ webhook:
 			webhooksDefault := decodedDefault["webhooks"].([]any)
 			Expect(webhooksDefault).To(HaveLen(1))
 			w0 := webhooksDefault[0].(map[string]any)
-			Expect(w0).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
-			Expect(w0).NotTo(HaveKey(appliers.WebhookFieldObjectSelector))
-			Expect(w0).NotTo(HaveKey(appliers.WebhookFieldMatchConditions))
+			Expect(w0).NotTo(HaveKey("namespaceSelector"))
+			Expect(w0).NotTo(HaveKey("objectSelector"))
+			Expect(w0).NotTo(HaveKey("matchConditions"))
 			Expect(w0).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
 
-			// 2. Custom values: all four admission fields render accurately.
+			// 2. Custom values: timeout renders accurately.
 			_, decodedCustom := renderWebhookChart(templated, `
 certManager:
   enabled: true
 webhook:
   enabled: true
-  namespaceSelector:
-    matchExpressions:
-    - key: kubernetes.io/metadata.name
-      operator: NotIn
-      values:
-      - kube-system
-  objectSelector:
-    matchLabels:
-      env: prod
-  matchConditions:
-  - name: exclude-leases
-    expression: "!(request.resource.group == 'coordination.k8s.io')"
   timeoutSeconds: 15
 `)
 			webhooksCustom := decodedCustom["webhooks"].([]any)
 			Expect(webhooksCustom).To(HaveLen(1))
 			wc := webhooksCustom[0].(map[string]any)
-			Expect(wc).To(HaveKey(appliers.WebhookFieldNamespaceSelector))
-			Expect(wc).To(HaveKey(appliers.WebhookFieldObjectSelector))
-			Expect(wc).To(HaveKey(appliers.WebhookFieldMatchConditions))
+
 			Expect(wc[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 15))
 
 			// 3. Valid boundary timeoutSeconds values (1 and 30) render as clean integers.
@@ -174,7 +160,7 @@ webhook:
 			}
 
 			// 4. Invalid timeoutSeconds values fail rendering explicitly.
-			for _, invalidTimeout := range []string{"0", "-1", "31", "1.5", `"abc"`, `"15"`, "true", "{}", "[]"} {
+			for _, invalidTimeout := range []string{"0", "-1", "31", "1.5", `""`, "false", `"abc"`, `"15"`, "true", "{}", "[]"} {
 				_, err := tryRenderWebhookChart(templated, fmt.Sprintf(`
 certManager:
   enabled: true
@@ -186,18 +172,7 @@ webhook:
 				Expect(err.Error()).To(ContainSubstring("webhook.timeoutSeconds must be an integer between 1 and 30"))
 			}
 
-			// 5. Empty string timeoutSeconds is omitted cleanly.
-			_, decodedEmptyTimeout := renderWebhookChart(templated, `
-certManager:
-  enabled: true
-webhook:
-  enabled: true
-  timeoutSeconds: ""
-`)
-			we := decodedEmptyTimeout["webhooks"].([]any)[0].(map[string]any)
-			Expect(we).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
-
-			// 6. Disabled webhook or empty webhook map renders empty output without error.
+			// 5. Disabled webhook or empty webhook map renders empty output without error.
 			renderedDisabled, decodedDisabled := renderWebhookChart(templated, `
 certManager:
   enabled: true
@@ -249,9 +224,6 @@ certManager:
   enabled: true
 webhook:
   enabled: true
-  objectSelector:
-    matchLabels:
-      tier: api
 `)
 
 		webhooks := decoded["webhooks"].([]any)
@@ -259,23 +231,16 @@ webhook:
 
 		patched := webhooks[0].(map[string]any)
 		Expect(patched["name"]).To(Equal("vpatched.kb.io"))
-		Expect(patched[appliers.WebhookFieldNamespaceSelector]).To(Equal(map[string]any{
+		Expect(patched["namespaceSelector"]).To(Equal(map[string]any{
 			webhookMatchLabelsKey: map[string]any{"pinned": "yes"},
 		}))
 		Expect(patched[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 5))
-		Expect(patched[appliers.WebhookFieldObjectSelector]).To(Equal(map[string]any{
-			webhookMatchLabelsKey: map[string]any{"tier": "api"},
-		}))
 
 		unpatched := webhooks[1].(map[string]any)
 		Expect(unpatched["name"]).To(Equal("vunpatched.kb.io"))
-		Expect(unpatched).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
+		Expect(unpatched).NotTo(HaveKey("namespaceSelector"))
 		Expect(unpatched).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
-		Expect(unpatched[appliers.WebhookFieldObjectSelector]).To(Equal(map[string]any{
-			webhookMatchLabelsKey: map[string]any{"tier": "api"},
-		}))
 		for _, tc := range []struct{ key, value string }{
-			{"namespaceSelector", "{matchLabels: {team: api}}"},
 			{"timeoutSeconds", "20"},
 		} {
 			_, err := tryRenderWebhookChart(templated,
@@ -312,38 +277,6 @@ webhook:
 		Expect(err.Error()).To(ContainSubstring("webhook.timeoutSeconds must be an integer between 1 and 30"))
 	})
 
-	It("checks admission setting types before rendering optional fields", func() {
-		raw := `apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingWebhookConfiguration
-metadata:
-  name: validating-webhook-configuration
-webhooks:
-- name: test.kb.io
-`
-		templated := t.ApplyHelmSubstitutions(raw, parseUnstructuredYAML(raw))
-		for _, tc := range []struct{ field, value, kind string }{
-			{"namespaceSelector", "false", "map"},
-			{"objectSelector", "[]", "map"},
-			{"matchConditions", "{}", "slice"},
-		} {
-			_, err := tryRenderWebhookChart(templated,
-				"webhook:\n  enabled: true\n  "+tc.field+": "+tc.value+"\n")
-			Expect(err).To(MatchError(ContainSubstring("webhook." + tc.field + " must be a " + tc.kind)))
-		}
-
-		_, decoded := renderWebhookChart(templated, `
-webhook:
-  enabled: true
-  namespaceSelector: {}
-  objectSelector: null
-  matchConditions: []
-`)
-		hook := decoded["webhooks"].([]any)[0].(map[string]any)
-		Expect(hook).NotTo(HaveKey(appliers.WebhookFieldNamespaceSelector))
-		Expect(hook).NotTo(HaveKey(appliers.WebhookFieldObjectSelector))
-		Expect(hook).NotTo(HaveKey(appliers.WebhookFieldMatchConditions))
-	})
-
 	It("does not template a webhook kind in another API group", func() {
 		raw := `apiVersion: example.test/v1
 kind: MutatingWebhookConfiguration
@@ -378,25 +311,19 @@ webhooks:
 webhook:
   enabled: true
 `)
-		mcDefault := decodedDefault["webhooks"].([]any)[0].(map[string]any)[appliers.WebhookFieldMatchConditions].([]any)
+		mcDefault := decodedDefault["webhooks"].([]any)[0].(map[string]any)["matchConditions"].([]any)
 		Expect(mcDefault[0].(map[string]any)["expression"]).To(Equal("true\n\n"))
 
-		// 2. With custom namespaceSelector and timeoutSeconds.
+		// 2. With custom timeoutSeconds.
 		_, decodedCustom := renderWebhookChart(templated, `
 webhook:
   enabled: true
-  namespaceSelector:
-    matchLabels:
-      env: prod
   timeoutSeconds: 12
 `)
 		wCustom := decodedCustom["webhooks"].([]any)[0].(map[string]any)
-		mcCustom := wCustom[appliers.WebhookFieldMatchConditions].([]any)
+		mcCustom := wCustom["matchConditions"].([]any)
 		Expect(mcCustom[0].(map[string]any)["expression"]).To(Equal("true\n\n"))
 		Expect(wCustom[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", 12))
-		Expect(wCustom[appliers.WebhookFieldNamespaceSelector]).To(Equal(map[string]any{
-			webhookMatchLabelsKey: map[string]any{"env": "prod"},
-		}))
 	})
 
 	It("renders cleanly when metadata annotations contain $webhookTimeout declaration text", func() {

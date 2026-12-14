@@ -418,18 +418,19 @@ var _ = Describe("HelmValues", func() {
 				webhookSection := extractSection(result, "webhook:")
 				Expect(webhookSection).To(ContainSubstring("enabled: false"))
 				Expect(webhookSection).To(ContainSubstring("port: 9443"))
-				Expect(webhookSection).To(ContainSubstring("# namespaceSelector:"))
-				Expect(webhookSection).To(ContainSubstring("# objectSelector:"))
-				Expect(webhookSection).To(ContainSubstring("# matchConditions:"))
-				Expect(webhookSection).To(ContainSubstring("# timeoutSeconds: 10"))
+				Expect(webhookSection).NotTo(ContainSubstring("# namespaceSelector:"))
+				Expect(webhookSection).NotTo(ContainSubstring("# objectSelector:"))
+				Expect(webhookSection).NotTo(ContainSubstring("# matchConditions:"))
+				Expect(webhookSection).NotTo(ContainSubstring("# timeoutSeconds: 10"))
 			})
 
 			It("should emit commented admission webhook settings when webhooks are enabled", func() {
 				values := &HelmValues{
 					Extraction: &extractor.Extraction{
 						Features: extractor.FeatureSet{
-							HasWebhooks: true,
-							WebhookPort: 9443,
+							HasWebhooks:          true,
+							HasAdmissionWebhooks: true,
+							WebhookPort:          9443,
 						},
 					},
 				}
@@ -440,9 +441,9 @@ var _ = Describe("HelmValues", func() {
 				webhookSection := extractSection(result, "webhook:")
 				Expect(webhookSection).To(ContainSubstring("enabled: true"))
 				Expect(webhookSection).To(ContainSubstring("port: 9443"))
-				Expect(webhookSection).To(ContainSubstring("# namespaceSelector:"))
-				Expect(webhookSection).To(ContainSubstring("# objectSelector:"))
-				Expect(webhookSection).To(ContainSubstring("# matchConditions:"))
+				Expect(webhookSection).NotTo(ContainSubstring("# namespaceSelector:"))
+				Expect(webhookSection).NotTo(ContainSubstring("# objectSelector:"))
+				Expect(webhookSection).NotTo(ContainSubstring("# matchConditions:"))
 				Expect(webhookSection).To(ContainSubstring("# timeoutSeconds: 10"))
 			})
 		})

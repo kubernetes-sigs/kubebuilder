@@ -271,36 +271,18 @@ webhook NetworkPolicy. The Service `port` stays the same (`443` by default).
 helm install my-operator ./dist/chart --set webhook.port=9444
 ```
 
-### Webhook admission settings
+### Admission webhook timeout
 
-`ValidatingWebhookConfiguration` and `MutatingWebhookConfiguration` templates expose optional
-admission settings through `values.yaml`:
+The chart exposes the optional `webhook.timeoutSeconds` setting in `values.yaml` only when
+it contains a validating or mutating admission webhook. Set it to an integer from `1` to `30`
+to control the webhook call timeout in seconds.
 
-- `webhook.namespaceSelector`: label selector restricting which namespaces the webhook applies to
-- `webhook.objectSelector`: label selector restricting which objects the webhook applies to
-- `webhook.matchConditions`: list of CEL expressions to filter admission requests
-- `webhook.timeoutSeconds`: webhook call timeout in seconds (integer from `1` to `30`; `null` or `""` omits the field, and any other value fails chart rendering)
-
-Fields already defined on a webhook in `config/` (for example, via Kustomize patches or
-`controller-tools` webhook markers) are preserved as written. For all four settings, if a Helm value conflicts with a field already
-defined on any webhook, chart rendering fails. Leave that Helm value unset to keep the config/
-field, or remove the field from config/ before setting it in Helm. Empty selector maps, empty
-match-condition lists, and null values leave existing fields unchanged.
+If any matching webhook already defines a timeout in `config/`, chart rendering rejects a
+Helm timeout rather than replacing the author's setting. Leave the Helm value unset or use
+`null` to keep any timeout from `config/` or let Kubernetes use its default.
 
 ```yaml
 webhook:
-  namespaceSelector:
-    matchExpressions:
-      - key: kubernetes.io/metadata.name
-        operator: NotIn
-        values:
-          - kube-system
-  objectSelector:
-    matchLabels:
-      app.kubernetes.io/managed-by: my-operator
-  matchConditions:
-    - name: exclude-leases
-      expression: "!(request.resource.group == 'coordination.k8s.io')"
   timeoutSeconds: 15
 ```
 
