@@ -223,6 +223,11 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 		return fmt.Errorf("you MUST inform the image that will be used in the reconciliation")
 	}
 
+	// The API server runs the same check on the image of a container
+	if strings.TrimSpace(p.image) != p.image {
+		return fmt.Errorf("--image must not have leading or trailing whitespace, got %q", p.image)
+	}
+
 	// The scaffolded controller uses the tag of the image as the value of the app.kubernetes.io/version label
 	if tag, ok := imageTag(p.image); ok {
 		if errs := validation.IsValidLabelValue(tag); len(errs) != 0 {
