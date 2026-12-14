@@ -324,6 +324,22 @@ var _ = Describe("FeaturesExtractor", func() {
 			Expect(features.WebhookPort).To(Equal(9444))
 		})
 
+		DescribeTable("detects a nonempty admission webhook configuration",
+			func(kind string) {
+				config := newValidatingWebhookConfig()
+				config.SetKind(kind)
+				config.Object["webhooks"] = []any{map[string]any{keyName: "example.test"}}
+
+				features := featuresExtractor.DetectFeatures(&ResourceSet{
+					WebhookConfigurations: []*unstructured.Unstructured{config},
+				}, "test-project", "test-system")
+
+				Expect(features.HasAdmissionWebhooks).To(BeTrue())
+			},
+			Entry("validating", "ValidatingWebhookConfiguration"),
+			Entry("mutating", "MutatingWebhookConfiguration"),
+		)
+
 		It("detects a conversion webhook when no admission webhook configurations exist", func() {
 			deployment := makeDeployment(deploymentOpts{
 				containers: []map[string]any{{keyName: valManager, keyImage: valControllerImage}},
