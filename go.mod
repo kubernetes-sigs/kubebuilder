@@ -18,7 +18,7 @@ require (
 	golang.org/x/text v0.45.0
 	golang.org/x/tools v0.53.0
 	helm.sh/helm/v3 v3.22.2
-	k8s.io/apimachinery v0.37.3
+	k8s.io/apimachinery v0.37.4
 	sigs.k8s.io/kustomize/api v0.21.1
 	sigs.k8s.io/kustomize/kyaml v0.21.1
 	sigs.k8s.io/yaml v1.6.0
