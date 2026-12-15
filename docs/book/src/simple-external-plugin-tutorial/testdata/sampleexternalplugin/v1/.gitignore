@@ -13,8 +13,9 @@ bin/
 # Output of the go coverage tool, specifically when used with LiteIDE
 *.out
 
-# Go workspace file
+# Go workspace files
 go.work
+go.work.sum
 
 # Temporary test directories
 testdata/testplugin/

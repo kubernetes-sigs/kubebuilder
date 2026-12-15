@@ -279,6 +279,9 @@ test-docker-build-context: ## Check the scaffolded .dockerignore ships only the 
 
 .PHONY: test-external-plugin
 test-external-plugin: install  ## Run tests for external plugin
+	# The sample go.mod requires a released Kubebuilder. A Go workspace, which git ignores,
+	# makes the sample build and test against the source code of this repository instead.
+	cd $(EXTERNAL_PLUGIN_SAMPLE) && rm -f go.work go.work.sum && go work init . $(CURDIR)
 	make -C $(EXTERNAL_PLUGIN_SAMPLE) install
 	make -C $(EXTERNAL_PLUGIN_SAMPLE) test-plugin
 
