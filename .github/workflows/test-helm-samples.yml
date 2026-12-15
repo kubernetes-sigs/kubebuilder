@@ -116,8 +116,8 @@ jobs:
         run: |
           kind delete cluster || true
 
-  # Test scenario: 
-  # - scaffold project without creating webhooks, 
+  # Test scenario:
+  # - scaffold project without creating webhooks,
   # - deploy helm chart without installing cert manager;
   # - check that deployment has been deployed;
   #

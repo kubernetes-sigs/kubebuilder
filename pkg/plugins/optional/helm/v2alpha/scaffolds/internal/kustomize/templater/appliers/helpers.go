@@ -17,7 +17,6 @@ limitations under the License.
 package appliers
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -149,25 +148,15 @@ func IsManagerDeployment(resource *unstructured.Unstructured) bool {
 }
 
 // wrapWebhookCertificateBlock wraps a webhook certificate block with its feature conditions.
-// Shifts by 2 spaces to align with the child indent used by appendToListFromValues.
 func wrapWebhookCertificateBlock(match string) string {
 	return wrapBlock(match, "{{- if and .Values.certManager.enabled .Values.webhook.enabled }}")
 }
 
 // wrapBlock wraps a YAML block match with the given Helm conditional string.
+// The block keeps its indentation, and the conditional takes it.
 func wrapBlock(match, condition string) string {
-	lines := strings.Split(match, "\n")
-	indent, _ := LeadingWhitespace(lines[0])
-	childIndent := indent + "  "
-	var result strings.Builder
-	fmt.Fprintf(&result, "%s%s\n", childIndent, condition)
-	for _, line := range lines {
-		result.WriteString("  ")
-		result.WriteString(line)
-		result.WriteByte('\n')
-	}
-	fmt.Fprintf(&result, "%s{{- end }}", childIndent)
-	return result.String()
+	indent, _ := LeadingWhitespace(match)
+	return indent + condition + "\n" + match + "\n" + indent + "{{- end }}"
 }
 
 const (

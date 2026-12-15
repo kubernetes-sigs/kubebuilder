@@ -58,14 +58,14 @@ spec:
       control-plane: controller-manager
       app.kubernetes.io/name: {{ .ProjectName }}
   policyTypes:
-    - Ingress
+  - Ingress
   ingress:
-    # Allow pods in namespaces labeled 'metrics: enabled' to scrape metrics.
-    - from:
-      - namespaceSelector:
-          matchLabels:
-            metrics: enabled  # Only from namespaces with this label
-      ports:
-        - port: 8443
-          protocol: TCP
+  # Allow pods in namespaces labeled 'metrics: enabled' to scrape metrics.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          metrics: enabled # Only from namespaces with this label
+    ports:
+    - port: 8443
+      protocol: TCP
 `

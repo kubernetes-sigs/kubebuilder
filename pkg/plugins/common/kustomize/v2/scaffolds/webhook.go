@@ -21,7 +21,9 @@ import (
 	"fmt"
 	log "log/slog"
 	"os"
+	"strings"
 
+	"sigs.k8s.io/kubebuilder/v4/internal/yamledit"
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
@@ -40,6 +42,8 @@ var _ plugins.Scaffolder = &webhookScaffolder{}
 const (
 	kustomizeFilePath    = "config/default/kustomization.yaml"
 	kustomizeCRDFilePath = "config/crd/kustomization.yaml"
+
+	networkPolicyKustomizeFilePath = "config/network-policy/kustomization.yaml"
 )
 
 type webhookScaffolder struct {
@@ -100,7 +104,13 @@ func (s *webhookScaffolder) Scaffold() error {
 	// Only scaffold the following patches if is a conversion webhook
 	if s.resource.Webhooks.Conversion {
 		buildScaffold = append(buildScaffold, &patches.EnableWebhookPatch{})
-		buildScaffold = append(buildScaffold, &kdefault.KustomizationCAConversionUpdater{})
+		// The targets are added as comments and uncommented later. A CRD that has them
+		// enabled, from an earlier webhook of the resource, must not get them again.
+		if !hasCAInjectionTargets(s.resource) {
+			buildScaffold = append(buildScaffold, &kdefault.KustomizationCAConversionUpdater{
+				LegacyLayout: hasLegacyReplacements(),
+			})
+		}
 	}
 
 	if !s.resource.External && !s.resource.Core {
@@ -119,22 +129,11 @@ func (s *webhookScaffolder) Scaffold() error {
 
 	// Apply project-specific customizations:
 	// - Add reference to allow-webhook-traffic.yaml in network policy configuration.
-	// - Enable all webhook-related sections in config/default/kustomization.yaml.
-	addNetworkPoliciesForWebhooks()
-	// enableWebhookDefaults ensures all necessary components for webhook functionality
-	// are enabled in config/default/kustomization.yaml, including:
-	// - webhook and cert-manager directories
-	// - manager patches
-	// - replacements for certificate injection
-	enableWebhookDefaults()
-	if s.resource.HasValidationWebhook() {
-		uncommentCodeForValidationWebhooks()
-	}
-	if s.resource.HasDefaultingWebhook() {
-		uncommentCodeForDefaultWebhooks()
-	}
-	if s.resource.HasConversionWebhook() {
-		uncommentCodeForConversionWebhooks(s.resource)
+	// - Enable what webhooks need in config/default/kustomization.yaml and config/crd/kustomization.yaml:
+	//   the webhook and cert-manager directories, the manager patch and the replacements that inject the CA.
+	addNetworkPolicyForWebhooks()
+	if err := enableWebhookBlocks(s.resource); err != nil {
+		return err
 	}
 
 	const helmPluginKey = "helm.kubebuilder.io/v2-alpha"
@@ -172,294 +171,186 @@ func enableCertManagerInChartWorkflow(testChartPath string) {
 		"file", testChartPath)
 }
 
-// uncommentCodeForConversionWebhooks enables CA injection logic in Kustomize manifests
-// for ConversionWebhooks by uncommenting certificate sources and CRD annotation targets.
-// This is required to make cert-manager correctly inject the CA bundle into CRDs.
-func uncommentCodeForConversionWebhooks(r resource.Resource) {
-	crdName := fmt.Sprintf("%s.%s", r.Plural, r.QualifiedGroup())
-	err := pluginutil.UncommentCode(
-		kustomizeFilePath,
-		fmt.Sprintf(`# - source: # Uncomment the following block if you have a ConversionWebhook (--conversion)
-#     kind: Certificate
-#     group: cert-manager.io
-#     version: v1
-#     name: serving-cert
-#     fieldPath: .metadata.namespace # Namespace of the certificate CR
-#   targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
-#     - select:
-#         kind: CustomResourceDefinition
-#         name: %s
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 0
-#         create: true`, crdName),
-		"#",
-	)
-	if err != nil {
-		log.Warn("Unable to find the certificate namespace replacement for "+
-			"CRD to uncomment in the file. Conversion webhooks require this replacement "+
-			"to inject the CA properly.",
-			"crdName", crdName, "file", kustomizeFilePath)
-	}
-	err = pluginutil.UncommentCode(
-		kustomizeFilePath,
-		fmt.Sprintf(`# - source:
-#     kind: Certificate
-#     group: cert-manager.io
-#     version: v1
-#     name: serving-cert
-#     fieldPath: .metadata.name
-#   targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
-#     - select:
-#         kind: CustomResourceDefinition
-#         name: %s
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 1
-#         create: true`, crdName),
-		"#",
-	)
-	if err != nil {
-		log.Warn("Unable to find the certificate name replacement for CRD "+
-			"to uncomment in the file. Conversion webhooks require this replacement to inject "+
-			"the CA properly.",
-			"crdName", crdName, "file", kustomizeFilePath)
-	}
-
-	err = pluginutil.UncommentCode(kustomizeCRDFilePath, `#configurations:
-#- kustomizeconfig.yaml`, `#`)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeCRDFilePath,
-			`configurations:
-- kustomizeconfig.yaml`)
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("unable to find the target configurations with kustomizeconfig.yaml "+
-				"to uncomment in the file; conversion webhooks require this configuration "+
-				"to be uncommented to inject CA", "file", kustomizeCRDFilePath)
-		}
-	}
+// commentedBlock is text that the kustomize manifests have as comments until a webhook needs it
+type commentedBlock struct {
+	// file is the manifest that has the block
+	file string
+	// layouts holds the block as each release scaffolded it, the current layout first, so that
+	// projects scaffolded by older releases keep working
+	layouts []string
+	// purpose tells users what the block is for when it must be enabled manually
+	purpose string
 }
 
-func uncommentCodeForDefaultWebhooks() {
-	err := pluginutil.UncommentCode(
-		kustomizeFilePath,
-		`# - source: # Uncomment the following block if you have a DefaultingWebhook (--defaulting )
-#     kind: Certificate
-#     group: cert-manager.io
-#     version: v1
-#     name: serving-cert
-#     fieldPath: .metadata.namespace # Namespace of the certificate CR
-#   targets:
-#     - select:
-#         kind: MutatingWebhookConfiguration
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 0
-#         create: true
-# - source:
-#     kind: Certificate
-#     group: cert-manager.io
-#     version: v1
-#     name: serving-cert
-#     fieldPath: .metadata.name
-#   targets:
-#     - select:
-#         kind: MutatingWebhookConfiguration
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 1
-#         create: true`,
-		"#",
-	)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath,
-			`   targets:
-     - select:
-         kind: MutatingWebhookConfiguration`)
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("unable to find the MutatingWebhookConfiguration section "+
-				"to uncomment in the file. Webhooks scaffolded with '--defaulting' require "+
-				"this configuration for CA injection",
-				"file", kustomizeFilePath)
-		}
-	}
-}
-
-func uncommentCodeForValidationWebhooks() {
-	err := pluginutil.UncommentCode(
-		kustomizeFilePath,
-		`# - source: # Uncomment the following block if you have a ValidatingWebhook (--programmatic-validation)
-#     kind: Certificate
-#     group: cert-manager.io
-#     version: v1
-#     name: serving-cert # This name should match the one in certificate.yaml
-#     fieldPath: .metadata.namespace # Namespace of the certificate CR
-#   targets:
-#     - select:
-#         kind: ValidatingWebhookConfiguration
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 0
-#         create: true
-# - source:
-#     kind: Certificate
-#     group: cert-manager.io
-#     version: v1
-#     name: serving-cert
-#     fieldPath: .metadata.name
-#   targets:
-#     - select:
-#         kind: ValidatingWebhookConfiguration
-#       fieldPaths:
-#         - .metadata.annotations.[cert-manager.io/inject-ca-from]
-#       options:
-#         delimiter: '/'
-#         index: 1
-#         create: true`,
-		"#",
-	)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath,
-			`   targets:
-     - select:
-         kind: ValidatingWebhookConfiguration`)
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("unable to find the ValidatingWebhookConfiguration section "+
-				"to uncomment in the file. Webhooks scaffolded with '--programmatic-validation' "+
-				"require this configuration for CA injection",
-				"file", kustomizeFilePath)
-		}
-	}
-}
-
-func enableWebhookDefaults() {
-	err := pluginutil.UncommentCode(kustomizeFilePath, "#- ../webhook", `#`)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath, "- ../webhook")
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("unable to find the target #- ../webhook to uncomment in the file",
-				"file", kustomizeFilePath)
-		}
+// webhookBlocks returns the blocks that the webhooks of the resource need, in the order to
+// uncomment them: a key such as "replacements:" comes before the items under it.
+func webhookBlocks(res resource.Resource) []commentedBlock {
+	inDefault := func(purpose string, layouts ...string) commentedBlock {
+		return commentedBlock{file: kustomizeFilePath, layouts: layouts, purpose: purpose}
 	}
 
-	err = pluginutil.UncommentCode(kustomizeFilePath, "#patches:", `#`)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath, "patches:")
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("unable to find the line '#patches:' to uncomment in the file",
-				"file", kustomizeFilePath)
-		}
-	}
-
-	err = pluginutil.UncommentCode(kustomizeFilePath, `#- path: manager_webhook_patch.yaml
+	blocks := []commentedBlock{
+		inDefault("webhook manifests", "#- ../webhook"),
+		inDefault("patches of the manager", "#patches:"),
+		inDefault("webhook patch of the manager", `#- path: manager_webhook_patch.yaml
 #  target:
-#    kind: Deployment`, `#`)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath,
-			"- path: manager_webhook_patch.yaml")
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("unable to find the target #- path: manager_webhook_patch.yaml to uncomment in the file",
-				"file", kustomizeFilePath)
+#    kind: Deployment`),
+		inDefault("cert-manager manifests", "#- ../certmanager"),
+		inDefault("cert-manager CA injection", "#replacements:"),
+		inDefault("DNS names of the webhook certificate",
+			kdefault.WebhookServiceReplacements, kdefault.LegacyWebhookServiceReplacements),
+	}
+	if res.HasValidationWebhook() {
+		blocks = append(blocks, inDefault("CA injection for the ValidatingWebhookConfiguration",
+			kdefault.ValidatingWebhookReplacements, kdefault.LegacyValidatingWebhookReplacements))
+	}
+	if res.HasDefaultingWebhook() {
+		blocks = append(blocks, inDefault("CA injection for the MutatingWebhookConfiguration",
+			kdefault.DefaultingWebhookReplacements, kdefault.LegacyDefaultingWebhookReplacements))
+	}
+	if res.HasConversionWebhook() {
+		crdName := conversionCRDName(res)
+		blocks = append(blocks,
+			inDefault("certificate namespace of the CA injection for CRDs",
+				kdefault.ConversionNamespaceReplacement, kdefault.LegacyConversionNamespaceReplacement),
+			inDefault("certificate namespace of the CA injection for the CRD "+crdName,
+				kdefault.CAInjectionTarget(crdName, 0), kdefault.LegacyCAInjectionTarget(crdName, 0)),
+			inDefault("certificate name of the CA injection for CRDs",
+				kdefault.ConversionNameReplacement, kdefault.LegacyConversionNameReplacement),
+			inDefault("certificate name of the CA injection for the CRD "+crdName,
+				kdefault.CAInjectionTarget(crdName, 1), kdefault.LegacyCAInjectionTarget(crdName, 1)),
+			commentedBlock{
+				file:    kustomizeCRDFilePath,
+				purpose: "kustomize configuration of the CA injection for CRDs",
+				layouts: []string{"#configurations:\n#- kustomizeconfig.yaml"},
+			},
+		)
+	}
+	return blocks
+}
+
+// enableWebhookBlocks uncomments in the kustomize manifests the blocks that the webhooks of
+// the resource need. A block that the project no longer has is reported with a warning,
+// because users may have changed their manifests. An edit that would break a manifest is an
+// error. Every block is tried, so that the error tells all that is left to enable manually.
+func enableWebhookBlocks(res resource.Resource) error {
+	var failures []error
+	for _, block := range webhookBlocks(res) {
+		enabled, err := enableBlock(block)
+		if err != nil {
+			failures = append(failures,
+				fmt.Errorf("failed to enable the %s in %q: %w", block.purpose, block.file, err))
+			continue
+		}
+		if !enabled {
+			log.Warn("unable to find the block to uncomment in the file. Webhooks require it, so add it manually",
+				"file", block.file, "purpose", block.purpose, "block", firstLine(block.layouts[0]))
 		}
 	}
+	return errors.Join(failures...)
+}
 
-	err = pluginutil.UncommentCode(kustomizeFilePath, `#- ../certmanager`, `#`)
+// enableBlock uncomments the block in its file and reports whether the file has it enabled:
+// uncommented now, or before.
+func enableBlock(block commentedBlock) (bool, error) {
+	content, err := os.ReadFile(block.file)
 	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath,
-			"../certmanager")
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("unable to find the '../certmanager' section to uncomment in the file. "+
-				"Projects that use webhooks must enable certificate management; "+
-				"Please ensure cert-manager integration is enabled",
-				"file", kustomizeFilePath)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
 		}
+		return false, fmt.Errorf("failed to read file: %w", err)
 	}
 
-	err = pluginutil.UncommentCode(kustomizeFilePath, `#replacements:`, `#`)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath,
-			"replacements:")
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("Unable to find the '#replacements:' section to uncomment in the file"+
-				"Projects using webhooks must enable cert-manager CA injection by uncommenting"+
-				"the required replacements.",
-				"file", kustomizeFilePath)
+	for _, layout := range block.layouts {
+		if _, _, found := yamledit.Find(block.file, string(content), layout); found {
+			if err = pluginutil.UncommentCode(block.file, layout, "#"); err != nil {
+				return false, fmt.Errorf("failed to uncomment: %w", err)
+			}
+			return true, nil
 		}
 	}
-
-	err = pluginutil.UncommentCode(
-		kustomizeFilePath,
-		`# - source: # Uncomment the following block if you have any webhook
-#     kind: Service
-#     version: v1
-#     name: webhook-service
-#     fieldPath: .metadata.name # Name of the service
-#   targets:
-#     - select:
-#         kind: Certificate
-#         group: cert-manager.io
-#         version: v1
-#         name: serving-cert
-#       fieldPaths:
-#         - .spec.dnsNames.0
-#         - .spec.dnsNames.1
-#       options:
-#         delimiter: '.'
-#         index: 0
-#         create: true
-# - source:
-#     kind: Service
-#     version: v1
-#     name: webhook-service
-#     fieldPath: .metadata.namespace # Namespace of the service
-#   targets:
-#     - select:
-#         kind: Certificate
-#         group: cert-manager.io
-#         version: v1
-#         name: serving-cert
-#       fieldPaths:
-#         - .spec.dnsNames.0
-#         - .spec.dnsNames.1
-#       options:
-#         delimiter: '.'
-#         index: 1
-#         create: true`,
-		"#",
-	)
-	if err != nil {
-		hasWebHookUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath,
-			`     kind: Service
-     version: v1
-     name: webhook-service
-     fieldPath: .metadata.name`)
-		if !hasWebHookUncommented || errCheck != nil {
-			log.Warn("Unable to find the '#- source: # Uncomment the following block if you have any webhook' "+
-				"section to uncomment in the file. "+
-				"Projects with webhooks must enable certificates via cert-manager.",
-				"file", kustomizeFilePath)
+	for _, layout := range block.layouts {
+		if hasLines(string(content), uncommented(layout)) {
+			return true, nil
 		}
+	}
+	return false, nil
+}
+
+// uncommented returns the block without the "#" that starts each of its lines
+func uncommented(block string) string {
+	lines := strings.Split(block, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimPrefix(line, "#")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// hasLines reports whether the content has the lines of the text, one after the other.
+// Indentation, blank lines and comments are ignored, so that a block is still found after a
+// formatter re-indented it or moved comments into it.
+func hasLines(content, text string) bool {
+	return strings.Contains("\n"+normalized(content)+"\n", "\n"+normalized(text)+"\n")
+}
+
+// normalized returns the lines of the text that hold YAML content, without the spaces
+// that start them and without the "\r" that ends them in files with CRLF line endings
+func normalized(text string) string {
+	var lines []string
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimRight(strings.TrimLeft(line, " "), "\r")
+		if line != "" && !strings.HasPrefix(line, "#") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// firstLine returns the first line of the text
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	return line
+}
+
+// addNetworkPolicyForWebhooks adds the policy that allows traffic to the webhook server
+// to config/network-policy/kustomization.yaml
+func addNetworkPolicyForWebhooks() {
+	err := pluginutil.InsertCodeIfNotExist(networkPolicyKustomizeFilePath,
+		"resources:", "\n- allow-webhook-traffic.yaml")
+	if err != nil {
+		log.Error("failed to add the line '- allow-webhook-traffic.yaml' to allow webhook traffic",
+			"file", networkPolicyKustomizeFilePath, "error", err)
 	}
 }
 
-func addNetworkPoliciesForWebhooks() {
-	policyKustomizeFilePath := "config/network-policy/kustomization.yaml"
-	err := pluginutil.InsertCodeIfNotExist(policyKustomizeFilePath,
-		"resources:", allowWebhookTrafficFragment)
+// hasCAInjectionTargets reports whether config/default/kustomization.yaml has the CA injection
+// targets of the CRD of the resource enabled, in the current layout or in the legacy one
+func hasCAInjectionTargets(res resource.Resource) bool {
+	content, err := os.ReadFile(kustomizeFilePath)
 	if err != nil {
-		log.Error("failed to add the line '- allow-webhook-traffic.yaml' at the end of the file "+
-			"to allow webhook traffic", "file", policyKustomizeFilePath)
+		return false
 	}
+	crdName := conversionCRDName(res)
+	return hasLines(string(content), uncommented(kdefault.CAInjectionTarget(crdName, 0))) ||
+		hasLines(string(content), uncommented(kdefault.LegacyCAInjectionTarget(crdName, 0)))
+}
+
+// conversionCRDName returns the name of the CRD of the resource, which the CA injection targets select
+func conversionCRDName(res resource.Resource) string {
+	return fmt.Sprintf("%s.%s", res.Plural, res.QualifiedGroup())
+}
+
+// hasLegacyReplacements reports whether config/default/kustomization.yaml has the conversion
+// replacements as older releases scaffolded them, commented or not
+func hasLegacyReplacements() bool {
+	content, err := os.ReadFile(kustomizeFilePath)
+	if err != nil {
+		return false
+	}
+	// Only the legacy layout has the key three columns after the start of the line, or after its "#"
+	const legacyTargets = "   targets: # Do not remove or uncomment the following scaffold marker"
+	return strings.Contains(string(content), "\n#"+legacyTargets) ||
+		strings.Contains(string(content), "\n"+legacyTargets)
 }
 
 // Deprecated: remove it when go/v4 and/or kustomize/v2 be removed
@@ -490,21 +381,21 @@ func validateScaffoldedProject() {
    - +kubebuilder:scaffold:crdkustomizecainjectionns
    - +kubebuilder:scaffold:crdkustomizecainjectioname
 
-   # - source: # Uncomment the following block if you have a ConversionWebhook (--conversion)
-   #     kind: Certificate
-   #     group: cert-manager.io
-   #     version: v1
-   #     name: serving-cert # This name should match the one in certificate.yaml
-   #     fieldPath: .metadata.namespace # Namespace of the certificate CR
-   #   targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
+   #- source: # Uncomment the following block if you have a ConversionWebhook (--conversion)
+   #    kind: Certificate
+   #    group: cert-manager.io
+   #    version: v1
+   #    name: serving-cert # This name should match the one in certificate.yaml
+   #    fieldPath: .metadata.namespace # Namespace of the certificate CR
+   #  targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
    # +kubebuilder:scaffold:crdkustomizecainjectionns
-   # - source:
-   #     kind: Certificate
-   #     group: cert-manager.io
-   #     version: v1
-   #     name: serving-cert # This name should match the one in certificate.yaml
-   #     fieldPath: .metadata.name
-   #   targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
+   #- source:
+   #    kind: Certificate
+   #    group: cert-manager.io
+   #    version: v1
+   #    name: serving-cert # This name should match the one in certificate.yaml
+   #    fieldPath: .metadata.name
+   #  targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
    # +kubebuilder:scaffold:crdkustomizecainjectioname
 
 3. **Ensure Only Conversion Webhook Patches in config/crd/patches:**
@@ -522,9 +413,6 @@ the latest bug fixes and enhancements.
 `)
 	}
 }
-
-const allowWebhookTrafficFragment = `
-- allow-webhook-traffic.yaml`
 
 // certManagerChartWorkflowStep is the commented cert-manager install step in test-chart.yml.
 const certManagerChartWorkflowStep = `#      - name: Install cert-manager via Helm (wait for readiness)

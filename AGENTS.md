@@ -354,6 +354,14 @@ log.Error(err, "Failed to create Pod", "name", name)
 - Use markers for extensibility
 - Follow existing template patterns in `pkg/machinery`
 
+### Scaffolded YAML
+- Kubernetes manifests (`config/`, the templates of the Helm chart): put list items at the column of their key (`resources:\n- manager.yaml`), as `kubectl`, `kustomize` and `controller-gen` write them. The scaffolded `.yamlfmt` and `PROJECT` files use this style too. `.yamllint` rejects indented list items there, in the samples and in the rendered charts.
+- `Chart.yaml` and `values.yaml` of the Helm chart, GitHub workflows and tool configuration (`*.yml`): indent list items under their key, as most Helm charts and the GitHub documentation do. `.yamllint-indented` enforces it.
+- `make yamllint` runs both checks, and `make yamlfmt-samples` checks that the samples follow the `.yamlfmt` scaffolded in them.
+- Edit an existing YAML file with the machinery `Inserter` of a marker it already has, or with the text helpers of `pkg/plugin/util` (`InsertCode`, `UncommentCode`, ...). Both keep the indentation that the file has.
+- Keep text that is both scaffolded and looked up later in one constant shared by the template and the code that edits it (see `kdefault/replacements.go`).
+- `internal/yamledit` keeps those edits working in files that a formatter re-indented: it finds blocks that were moved to the indentation of their list, indents the code with the list it lands in, at any depth, and refuses an edit that leaves invalid YAML. Put fixes to that behaviour there, not in the callers.
+
 ## Search Tips
 
 ```bash

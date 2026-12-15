@@ -40,7 +40,7 @@ jobs:
 
       - name: Install Syft to generate SBOMs
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-          
+
       - name: Run GoReleaser in mock mode using tag
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

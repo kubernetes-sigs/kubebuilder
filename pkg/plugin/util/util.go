@@ -17,7 +17,6 @@ limitations under the License.
 package util
 
 import (
-	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -25,6 +24,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"sigs.k8s.io/kubebuilder/v4/internal/yamledit"
 )
 
 const (
@@ -62,23 +63,20 @@ func GetNonEmptyLines(output string) []string {
 }
 
 // InsertCode searches target content in the file and insert `toInsert` after the target.
+// In YAML files, code inserted in a list that a formatter indented is indented with it.
 func InsertCode(filename, target, code string) error {
 	//nolint:gosec // false positive
 	contents, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Errorf("failed to read file %q: %w", filename, err)
 	}
-	idx := strings.Index(string(contents), target)
-	if idx == -1 {
+	_, end, found := yamledit.Find(filename, string(contents), target)
+	if !found {
 		return fmt.Errorf("string %s not found in %s", target, string(contents))
 	}
-	out := string(contents[:idx+len(target)]) + code + string(contents[idx+len(target):])
-	//nolint:gosec // false positive
-	if errWriteFile := os.WriteFile(filename, []byte(out), 0o644); errWriteFile != nil {
-		return fmt.Errorf("failed to write file %q: %w", filename, errWriteFile)
-	}
+	code = yamledit.AlignWithList(filename, string(contents), end, code)
 
-	return nil
+	return writeEdit(filename, string(contents), string(contents[:end])+code+string(contents[end:]))
 }
 
 // InsertCodeIfNotExist insert code if it does not already exist
@@ -88,9 +86,7 @@ func InsertCodeIfNotExist(filename, target, code string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read file %q: %w", filename, err)
 	}
-
-	idx := strings.Index(string(contents), code)
-	if idx != -1 {
+	if hasCode(filename, string(contents), code) {
 		return nil
 	}
 
@@ -98,17 +94,39 @@ func InsertCodeIfNotExist(filename, target, code string) error {
 }
 
 // AppendCodeIfNotExist checks if the code does not already exist in the file, and if not, appends it to the end.
+// In YAML files, code appended to a list that a formatter indented is indented with it.
 func AppendCodeIfNotExist(filename, code string) error {
 	contents, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Errorf("failed to read file %q: %w", filename, err)
 	}
-
-	if strings.Contains(string(contents), code) {
+	if hasCode(filename, string(contents), code) {
 		return nil // Code already exists, no need to append.
 	}
 
-	return AppendCodeAtTheEnd(filename, code)
+	written := yamledit.AlignWithList(filename, string(contents), len(contents), code)
+	return writeEdit(filename, string(contents), string(contents)+written)
+}
+
+// hasCode reports whether the content of the file has the code. In YAML files the code
+// may be there with the indentation of the list that it is in.
+func hasCode(filename, contents, code string) bool {
+	_, _, found := yamledit.Find(filename, contents, code)
+	return found
+}
+
+// writeEdit writes the edited content of the file. It returns an error, and leaves
+// the file as it is, when the edit would turn a valid YAML file into an invalid one.
+func writeEdit(filename, before, after string) error {
+	if err := yamledit.Check(filename, before, after); err != nil {
+		return fmt.Errorf("failed to edit file: %w", err)
+	}
+	//nolint:gosec // false positive
+	if err := os.WriteFile(filename, []byte(after), 0o644); err != nil {
+		return fmt.Errorf("failed to write file %q: %w", filename, err)
+	}
+
+	return nil
 }
 
 // AppendCodeAtTheEnd appends the given code at the end of the file.
@@ -132,6 +150,7 @@ func AppendCodeAtTheEnd(filename, code string) error {
 
 // UncommentCode searches for target in the file and remove the comment prefix
 // of the target content. The target content may span multiple lines.
+// In YAML files, code uncommented in a list that a formatter indented is indented with it.
 func UncommentCode(filename, target, prefix string) error {
 	//nolint:gosec // false positive
 	content, err := os.ReadFile(filename)
@@ -140,15 +159,9 @@ func UncommentCode(filename, target, prefix string) error {
 	}
 	strContent := string(content)
 
-	idx := strings.Index(strContent, target)
-	if idx < 0 {
+	start, end, found := yamledit.Find(filename, strContent, target)
+	if !found {
 		return fmt.Errorf("unable to find the code %q to be uncommented", target)
-	}
-
-	out := new(bytes.Buffer)
-	_, err = out.Write(content[:idx])
-	if err != nil {
-		return fmt.Errorf("failed to write to file %q: %w", filename, err)
 	}
 
 	// Split on "\n" instead of scanning lines so that a newline at the end
@@ -157,23 +170,15 @@ func UncommentCode(filename, target, prefix string) error {
 	for i, line := range lines {
 		lines[i] = strings.TrimPrefix(line, prefix)
 	}
-	if _, err = out.WriteString(strings.Join(lines, "\n")); err != nil {
-		return fmt.Errorf("failed to write to file %q: %w", filename, err)
-	}
+	code := yamledit.AlignWithList(filename, strContent, start, strings.Join(lines, "\n"))
 
-	if _, err = out.Write(content[idx+len(target):]); err != nil {
-		return fmt.Errorf("failed to write to file %q: %w", filename, err)
-	}
-	//nolint:gosec // false positive
-	if err = os.WriteFile(filename, out.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("failed to write file %q: %w", filename, err)
-	}
-
-	return nil
+	return writeEdit(filename, strContent, strContent[:start]+code+strContent[end:])
 }
 
 // CommentCode searches for target in the file and adds the comment prefix
 // to the target content. The target content may span multiple lines.
+// In YAML files, the target is also found with the indentation that a formatter
+// gave to it, and the prefix goes after that indentation.
 func CommentCode(filename, target, prefix string) error {
 	// Read the file content
 	content, err := os.ReadFile(filename)
@@ -183,41 +188,28 @@ func CommentCode(filename, target, prefix string) error {
 	strContent := string(content)
 
 	// Find the target code to be commented
-	idx := strings.Index(strContent, target)
-	if idx < 0 {
+	start, end, found := yamledit.Find(filename, strContent, target)
+	if !found {
 		return fmt.Errorf("failed to find the code %q to be commented", target)
 	}
 
-	// Create a buffer to hold the modified content
-	out := new(bytes.Buffer)
-	if _, err = out.Write(content[:idx]); err != nil {
-		return fmt.Errorf("failed to write to file %q: %w", filename, err)
-	}
-
-	// Add the comment prefix to each line of the target code, keeping its
-	// line endings: a newline is only written where target has one.
-	lines := strings.Split(target, "\n")
+	// Add the comment prefix to each line of the code, after its indentation
+	// when the file has more than target does. Line endings are kept: a
+	// newline is only written where the code has one.
+	lines := strings.Split(strContent[start:end], "\n")
+	targetLines := strings.Split(target, "\n")
 	for i, line := range lines {
 		if i == len(lines)-1 && line == "" {
 			break
 		}
-		lines[i] = prefix + line
-	}
-	if _, err = out.WriteString(strings.Join(lines, "\n")); err != nil {
-		return fmt.Errorf("failed to write to file %q: %w", filename, err)
-	}
-
-	// Write the rest of the file content
-	if _, err = out.Write(content[idx+len(target):]); err != nil {
-		return fmt.Errorf("failed to write to file %q: %w", filename, err)
+		indent := ""
+		if i < len(targetLines) && len(line) > len(targetLines[i]) && strings.HasSuffix(line, targetLines[i]) {
+			indent = line[:len(line)-len(targetLines[i])]
+		}
+		lines[i] = indent + prefix + strings.TrimPrefix(line, indent)
 	}
 
-	// Write the modified content back to the file
-	if err = os.WriteFile(filename, out.Bytes(), 0o644); err != nil {
-		return fmt.Errorf("failed to write file %q: %w", filename, err)
-	}
-
-	return nil
+	return writeEdit(filename, strContent, strContent[:start]+strings.Join(lines, "\n")+strContent[end:])
 }
 
 // EnsureExistAndReplace check if the content exists and then do the replacement

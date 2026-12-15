@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins"
+	roottemplates "sigs.k8s.io/kubebuilder/v4/pkg/plugins/common/kustomize/v2/scaffolds/internal/templates"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/common/kustomize/v2/scaffolds/internal/templates/config/kdefault"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/common/kustomize/v2/scaffolds/internal/templates/config/manager"
 	networkpolicy "sigs.k8s.io/kubebuilder/v4/pkg/plugins/common/kustomize/v2/scaffolds/internal/templates/config/network-policy"
@@ -65,6 +66,8 @@ func (s *initScaffolder) Scaffold() error {
 	)
 
 	templates := []machinery.Builder{
+		&roottemplates.YAMLFmt{},
+		&roottemplates.PrettierIgnore{},
 		&rbac.Kustomization{},
 		&kdefault.MetricsService{},
 		&rbac.MetricsAuthRole{},

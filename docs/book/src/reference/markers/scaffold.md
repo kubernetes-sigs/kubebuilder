@@ -134,21 +134,21 @@ If you find this marker in your code please:
     - `+kubebuilder:scaffold:crdkustomizecainjectioname`
 
    ```yaml
-   # - source: # Uncomment the following block if you have a ConversionWebhook (--conversion)
-   #     kind: Certificate
-   #     group: cert-manager.io
-   #     version: v1
-   #     name: serving-cert # This name should match the one in certificate.yaml
-   #     fieldPath: .metadata.namespace # Namespace of the certificate CR
-   #   targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
+   #- source: # Uncomment the following block if you have a ConversionWebhook (--conversion)
+   #    kind: Certificate
+   #    group: cert-manager.io
+   #    version: v1
+   #    name: serving-cert # This name should match the one in certificate.yaml
+   #    fieldPath: .metadata.namespace # Namespace of the certificate CR
+   #  targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
    # +kubebuilder:scaffold:crdkustomizecainjectionns
-   # - source:
-   #     kind: Certificate
-   #     group: cert-manager.io
-   #     version: v1
-   #     name: serving-cert # This name should match the one in certificate.yaml
-   #     fieldPath: .metadata.name
-   #   targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
+   #- source:
+   #    kind: Certificate
+   #    group: cert-manager.io
+   #    version: v1
+   #    name: serving-cert # This name should match the one in certificate.yaml
+   #    fieldPath: .metadata.name
+   #  targets: # Do not remove or uncomment the following scaffold marker; required to generate code for target CRD.
    # +kubebuilder:scaffold:crdkustomizecainjectioname
    ```
 

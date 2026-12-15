@@ -67,45 +67,45 @@ jobs:
 
     # Checkout the repository.
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      with:
-        token: {{ "${{ secrets.GITHUB_TOKEN }}" }}
-        fetch-depth: 0
-        persist-credentials: false
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          token: {{ "${{ secrets.GITHUB_TOKEN }}" }}
+          fetch-depth: 0
+          persist-credentials: false
 
-    # Configure Git to create commits with the GitHub Actions bot.
-    - name: Configure Git
-      run: |
-        git config --global user.name "github-actions[bot]"
-        git config --global user.email "github-actions[bot]@users.noreply.github.com"
+      # Configure Git to create commits with the GitHub Actions bot.
+      - name: Configure Git
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
-    # Set up Go environment.
-    - name: Set up Go
-      uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
-      with:
-        go-version: stable
+      # Set up Go environment.
+      - name: Set up Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: stable
 
-    # Install Kubebuilder.
-    - name: Install Kubebuilder
-      run: |
-        curl -L -o kubebuilder "https://go.kubebuilder.io/dl/latest/$(go env GOOS)/$(go env GOARCH)"
-        chmod +x kubebuilder
-        sudo mv kubebuilder /usr/local/bin/
-        kubebuilder version
+      # Install Kubebuilder.
+      - name: Install Kubebuilder
+        run: |
+          curl -L -o kubebuilder "https://go.kubebuilder.io/dl/latest/$(go env GOOS)/$(go env GOARCH)"
+          chmod +x kubebuilder
+          sudo mv kubebuilder /usr/local/bin/
+          kubebuilder version
 
-    # Run the Kubebuilder alpha update command.
-    # More info: https://kubebuilder.io/reference/commands/alpha_update
-    - name: Run kubebuilder alpha update
-      # Executes the update command with specified flags.
-      # --force: Completes the merge even if conflicts occur, leaving conflict markers.
-      # --push: Automatically pushes the resulting output branch to the 'origin' remote.
-      # --restore-path: Preserves specified paths (e.g., CI workflow files) when squashing.
-      # --open-gh-issue: Creates a GitHub Issue with a link for opening a PR for review.
-      run: |
-        kubebuilder alpha update \
-          --force \
-          --push \
-          --restore-path .github/workflows \
-          --open-gh-issue
+      # Run the Kubebuilder alpha update command.
+      # More info: https://kubebuilder.io/reference/commands/alpha_update
+      - name: Run kubebuilder alpha update
+        # Executes the update command with specified flags.
+        # --force: Completes the merge even if conflicts occur, leaving conflict markers.
+        # --push: Automatically pushes the resulting output branch to the 'origin' remote.
+        # --restore-path: Preserves specified paths (e.g., CI workflow files) when squashing.
+        # --open-gh-issue: Creates a GitHub Issue with a link for opening a PR for review.
+        run: |
+          kubebuilder alpha update \
+            --force \
+            --push \
+            --restore-path .github/workflows \
+            --open-gh-issue
 `
