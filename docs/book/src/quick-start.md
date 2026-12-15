@@ -35,7 +35,7 @@ chmod +x kubebuilder && sudo mv kubebuilder /usr/local/bin/
 <p class="note-title">Using the Master Branch</p>
 
 You can work with the master branch by cloning the repository and running `make install` to generate the binary.
-Please follow the steps in the section **How to Build Kubebuilder Locally** from the [Contributing Guide](https://github.com/kubernetes-sigs/kubebuilder/blob/master/CONTRIBUTING.md#how-to-build-kubebuilder-locally).
+Please follow the steps in the section **How to Build Kubebuilder Locally** from the [Contributing Guide](https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/CONTRIBUTING.md#how-to-build-kubebuilder-locally).
 
 </aside>
 
@@ -83,7 +83,7 @@ and the `internal/controller/guestbook_controller.go` where you implement the re
 </aside>
 
 **OPTIONAL:** Edit the API definition and the reconciliation business
-logic. For more info see [Designing an API](/cronjob-tutorial/api-design.md) and [What's in
+logic. For more info see [Designing an API](./cronjob-tutorial/api-design.md) and [What's in
 a Controller](cronjob-tutorial/controller-overview.md).
 
 If you are editing the API definitions, generate the manifests such as Custom Resources (CRs) or Custom Resource Definitions (CRDs) using

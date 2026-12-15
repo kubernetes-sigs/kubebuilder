@@ -69,7 +69,7 @@ Read the [Go modules blogpost][go-modules-blogpost] if unfamiliar with the modul
 
 </aside>
 
-[tutorial-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/cronjob-tutorial/testdata
-[tutorial-project-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/cronjob-tutorial/testdata/project
+[tutorial-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/docs/book/src/cronjob-tutorial/testdata
+[tutorial-project-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/docs/book/src/cronjob-tutorial/testdata/project
 [GOPATH-golang-docs]: https://golang.org/doc/code.html#GOPATH
 [go-modules-blogpost]: https://blog.golang.org/using-go-modules
