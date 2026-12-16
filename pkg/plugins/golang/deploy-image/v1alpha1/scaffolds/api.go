@@ -363,6 +363,8 @@ const portTemplate = `
 const recorderTemplate = `
 		Recorder: mgr.GetEventRecorder("%s-controller"),`
 
+// envVarTemplate writes the image as a quoted string, so that YAML does not read an image such as
+// [fd00::1]:5000/busybox:v1 as a list.
 const envVarTemplate = `
         - name: %s_IMAGE
-          value: %s`
+          value: %q`

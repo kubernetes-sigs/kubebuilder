@@ -17,12 +17,14 @@ limitations under the License.
 package scaffolds
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/afero"
+	"sigs.k8s.io/yaml"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	cfgv3 "sigs.k8s.io/kubebuilder/v4/pkg/config/v3"
@@ -113,4 +115,68 @@ var _ = Describe("hasSSAInPackage", func() {
 
 		Expect(s.hasSSAInPackage()).To(BeFalse())
 	})
+})
+
+var _ = Describe("addEnvVarIntoManager", func() {
+	const managerYAML = `spec:
+  template:
+    spec:
+      containers:
+      - image: controller:latest
+        name: manager
+`
+
+	var managerFile string
+
+	BeforeEach(func() {
+		projectDir := GinkgoT().TempDir()
+		managerDir := filepath.Join(projectDir, "config", "manager")
+		managerFile = filepath.Join(managerDir, "manager.yaml")
+		Expect(os.MkdirAll(managerDir, 0o755)).To(Succeed())
+		Expect(os.WriteFile(managerFile, []byte(managerYAML), 0o644)).To(Succeed())
+
+		previousDir, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(projectDir)).To(Succeed())
+		DeferCleanup(func() {
+			Expect(os.Chdir(previousDir)).To(Succeed())
+		})
+	})
+
+	DescribeTable("should write the image as a string in config/manager/manager.yaml",
+		func(image string) {
+			scaffolder := &apiScaffolder{
+				resource: resource.Resource{GVK: resource.GVK{Kind: "Busybox"}},
+				image:    image,
+			}
+			Expect(scaffolder.addEnvVarIntoManager()).To(Succeed())
+
+			content, err := os.ReadFile(managerFile)
+			Expect(err).NotTo(HaveOccurred())
+
+			var manager struct {
+				Spec struct {
+					Template struct {
+						Spec struct {
+							Containers []struct {
+								Env []struct {
+									Name  string `json:"name"`
+									Value any    `json:"value"`
+								} `json:"env"`
+							} `json:"containers"`
+						} `json:"spec"`
+					} `json:"template"`
+				} `json:"spec"`
+			}
+			Expect(yaml.Unmarshal(content, &manager)).To(Succeed())
+			Expect(manager.Spec.Template.Spec.Containers).To(HaveLen(1))
+			env := manager.Spec.Template.Spec.Containers[0].Env
+			Expect(env).To(HaveLen(1))
+			Expect(env[0].Name).To(Equal("BUSYBOX_IMAGE"))
+			Expect(env[0].Value).To(Equal(image))
+		},
+		Entry("an image with a tag", "busybox:1.36.1"),
+		Entry("an image with a registry port", "localhost:5000/busybox:v1"),
+		Entry("an image with an IPv6 registry", "[fd00::1]:5000/busybox:v1"),
+	)
 })

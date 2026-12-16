@@ -361,18 +361,16 @@ func (p *createAPISubcommand) PostScaffold() error {
 // More info: https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests
 var imageTagRegexp = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
 
-// imageTag returns the tag of the image, as versionLabelFor<Kind> in the scaffolded controller reads it.
+// imageTag returns the tag of the image.
 // It returns false when the image has no tag, such as busybox or busybox@sha256:<digest>.
 func imageTag(image string) (string, bool) {
 	// Remove the digest, such as @sha256:<digest>
 	if i := strings.LastIndex(image, "@"); i >= 0 {
 		image = image[:i]
 	}
-	// The tag is after the last ":" of the image name. In localhost:5000/busybox, 5000 is a port.
+	// The tag is all that comes after the first ":" of the last part of the path. In localhost:5000/busybox,
+	// 5000 is a port. In busybox:busybox:1.36.1 the tag is busybox:1.36.1, which no registry accepts.
 	name := image[strings.LastIndex(image, "/")+1:]
-	i := strings.LastIndex(name, ":")
-	if i < 0 {
-		return "", false
-	}
-	return name[i+1:], true
+	_, tag, found := strings.Cut(name, ":")
+	return tag, found
 }
