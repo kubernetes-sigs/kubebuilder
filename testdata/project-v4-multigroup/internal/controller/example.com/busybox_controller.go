@@ -413,9 +413,8 @@ func labelsForBusybox(name string) map[string]string {
 		name = fmt.Sprintf("%s_%08x", name[:54], hash.Sum32())
 	}
 	return map[string]string{
-		"app.kubernetes.io/name":       "project-v4-multigroup",
-		"app.kubernetes.io/instance":   name,
-		"app.kubernetes.io/managed-by": "BusyboxController",
+		"app.kubernetes.io/name":     "project-v4-multigroup",
+		"app.kubernetes.io/instance": name,
 	}
 }
 

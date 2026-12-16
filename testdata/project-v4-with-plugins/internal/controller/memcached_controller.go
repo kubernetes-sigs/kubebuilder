@@ -419,9 +419,8 @@ func labelsForMemcached(name string) map[string]string {
 		name = fmt.Sprintf("%s_%08x", name[:54], hash.Sum32())
 	}
 	return map[string]string{
-		"app.kubernetes.io/name":       "project-v4-with-plugins",
-		"app.kubernetes.io/instance":   name,
-		"app.kubernetes.io/managed-by": "MemcachedController",
+		"app.kubernetes.io/name":     "project-v4-with-plugins",
+		"app.kubernetes.io/instance": name,
 	}
 }
 
