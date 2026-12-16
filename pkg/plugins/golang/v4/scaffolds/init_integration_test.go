@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -79,6 +80,172 @@ var _ = Describe("Init Scaffolding Integration Test", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(output)).To(ContainSubstring("-webhook-port int"))
 			Expect(string(output)).To(ContainSubstring("Set -1 to disable the webhook server"))
+		})
+	})
+
+	Context("golangci-lint target", func() {
+		// fakeGolangciLint stands in for golangci-lint so the specs need no network. It logs each
+		// call and, for "custom", copies itself to the requested name like the real command does.
+		// When $FAKE_LINT_LOG.fail exists, "custom" fails before it writes anything, like a real
+		// build that fails.
+		const fakeGolangciLint = `#!/bin/sh
+echo "$(basename "$0") $*" >> "$FAKE_LINT_LOG"
+if [ "$1" = custom ]; then
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --destination) dest="$2"; shift ;;
+      --name) name="$2"; shift ;;
+    esac
+    shift
+  done
+  if [ -f "$FAKE_LINT_LOG.fail" ]; then
+    exit 1
+  fi
+  cp "$0" "$dest/$name"
+fi
+`
+		const fakeVersion = "v0.0.0-fake"
+		var callsLog, binDir string
+
+		makeTargetWith := func(target, version string) string {
+			command := exec.Command("make", "--no-print-directory", target, "GOLANGCI_LINT_VERSION="+version)
+			output, err := kbc.Run(command)
+			Expect(string(output)).NotTo(ContainSubstring("Downloading"))
+			Expect(err).NotTo(HaveOccurred())
+			return string(output)
+		}
+		makeTarget := func(target string) string { return makeTargetWith(target, fakeVersion) }
+
+		calls := func() []string {
+			content, err := os.ReadFile(callsLog)
+			Expect(err).NotTo(HaveOccurred())
+			return strings.Split(strings.TrimSpace(string(content)), "\n")
+		}
+
+		// customBuild matches the call that builds the custom binary for version and returns the
+		// name it builds.
+		customBuild := func(call, version string) string {
+			Expect(call).To(MatchRegexp(`^golangci-lint custom --version ` + version +
+				` --destination \S+ --name golangci-lint-custom-` + version + `$`))
+			return strings.Fields(call)[7]
+		}
+
+		// installFake puts the fake at bin/golangci-lint-<version> and points bin/golangci-lint at
+		// it, as go-install-tool leaves them after installing that version.
+		installFake := func(version string) {
+			versioned := filepath.Join(binDir, "golangci-lint-"+version)
+			Expect(os.WriteFile(versioned, []byte(fakeGolangciLint), 0o755)).To(Succeed())
+			// As after a real install, the binary is older than the bin directory.
+			past := time.Now().Add(-time.Hour)
+			Expect(os.Chtimes(versioned, past, past)).To(Succeed())
+			link := filepath.Join(binDir, "golangci-lint")
+			Expect(os.RemoveAll(link)).To(Succeed())
+			Expect(os.Symlink(versioned, link)).To(Succeed())
+		}
+
+		BeforeEach(func() {
+			By("initializing a project")
+			Expect(kbc.Init(
+				"--plugins", "go/v4",
+				"--domain", kbc.Domain,
+				"--repo", "test.io/lint",
+			)).To(Succeed())
+
+			By("placing a fake golangci-lint where go-install-tool looks for it")
+			dir, err := filepath.EvalSymlinks(kbc.Dir)
+			Expect(err).NotTo(HaveOccurred())
+			binDir = filepath.Join(dir, "bin")
+			Expect(os.MkdirAll(binDir, 0o755)).To(Succeed())
+			installFake(fakeVersion)
+
+			callsLog = filepath.Join(GinkgoT().TempDir(), "calls.log")
+			kbc.Env = append(kbc.Env, "FAKE_LINT_LOG="+callsLog, "GOPROXY=off")
+		})
+
+		It("should build the custom binary once and again only when .custom-gcl.yml changes", func() {
+			By("running lint for the first time")
+			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+
+			By("running lint and lint-config again without reinstalling or rebuilding")
+			Expect(makeTarget("lint")).NotTo(ContainSubstring("Building custom golangci-lint"))
+			Expect(makeTarget("lint-config")).NotTo(ContainSubstring("Building custom golangci-lint"))
+			got := calls()
+			Expect(got).To(HaveLen(4))
+			custom := customBuild(got[0], fakeVersion)
+			Expect(got[1:]).To(Equal([]string{custom + " run", custom + " run", custom + " config verify"}))
+
+			By("changing .custom-gcl.yml")
+			// As when the file is edited later, the binary is older than the edit.
+			past := time.Now().Add(-time.Hour)
+			Expect(os.Chtimes(filepath.Join(binDir, custom), past, past)).To(Succeed())
+			gcl := filepath.Join(kbc.Dir, ".custom-gcl.yml")
+			content, err := os.ReadFile(gcl)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(gcl, append(content, "# changed\n"...), 0o644)).To(Succeed())
+			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+			Expect(makeTarget("lint")).NotTo(ContainSubstring("Building custom golangci-lint"))
+			got = calls()
+			Expect(got).To(HaveLen(7))
+			Expect(got[4:]).To(Equal([]string{got[0], custom + " run", custom + " run"}))
+		})
+
+		It("should build the custom binary for the version in GOLANGCI_LINT_VERSION", func() {
+			By("running lint with the first version")
+			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+
+			By("changing GOLANGCI_LINT_VERSION")
+			const otherVersion = "v0.0.1-fake"
+			installFake(otherVersion)
+			Expect(makeTargetWith("lint", otherVersion)).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+			Expect(makeTargetWith("lint", otherVersion)).NotTo(ContainSubstring("Building custom golangci-lint"))
+			got := calls()
+			Expect(got).To(HaveLen(5))
+			first := customBuild(got[0], fakeVersion)
+			second := customBuild(got[2], otherVersion)
+			Expect(got).To(Equal([]string{got[0], first + " run", got[2], second + " run", second + " run"}))
+		})
+
+		It("should build the custom binary again after a failed build", func() {
+			By("failing the build")
+			Expect(os.WriteFile(callsLog+".fail", nil, 0o644)).To(Succeed())
+			command := exec.Command("make", "--no-print-directory", "lint", "GOLANGCI_LINT_VERSION="+fakeVersion)
+			output, err := kbc.Run(command)
+			Expect(err).To(HaveOccurred(), string(output))
+			Expect(filepath.Glob(filepath.Join(binDir, "golangci-lint-custom*"))).To(BeEmpty())
+
+			By("building it again on the next run")
+			Expect(os.Remove(callsLog + ".fail")).To(Succeed())
+			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+			got := calls()
+			Expect(got).To(HaveLen(3))
+			custom := customBuild(got[0], fakeVersion)
+			Expect(got[1:]).To(Equal([]string{got[0], custom + " run"}))
+		})
+
+		It("should build the custom binary again for a local plugin once it is deleted", func() {
+			By("using a plugin from a local directory")
+			gcl := "version: v2.15.0\nplugins:\n  - module: example.com/localplugin\n    path: ./hack/localplugin\n"
+			Expect(os.WriteFile(filepath.Join(kbc.Dir, ".custom-gcl.yml"), []byte(gcl), 0o644)).To(Succeed())
+			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+			Expect(makeTarget("lint")).NotTo(ContainSubstring("Building custom golangci-lint"))
+
+			By("deleting the custom binary, as the Makefile comment says")
+			built, err := filepath.Glob(filepath.Join(binDir, "golangci-lint-custom-*"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(built).To(HaveLen(1))
+			Expect(os.Remove(built[0])).To(Succeed())
+			Expect(makeTarget("lint")).To(ContainSubstring("Building custom golangci-lint with plugins..."))
+			got := calls()
+			Expect(got).To(HaveLen(5))
+			run := customBuild(got[0], fakeVersion) + " run"
+			Expect(got).To(Equal([]string{got[0], run, run, got[0], run}))
+		})
+
+		It("should run the plain binary when there is no .custom-gcl.yml", func() {
+			Expect(os.Remove(filepath.Join(kbc.Dir, ".custom-gcl.yml"))).To(Succeed())
+			Expect(makeTarget("lint")).NotTo(ContainSubstring("Building custom golangci-lint"))
+			Expect(makeTarget("lint")).NotTo(ContainSubstring("Building custom golangci-lint"))
+			Expect(calls()).To(Equal([]string{"golangci-lint run", "golangci-lint run"}))
 		})
 	})
 
