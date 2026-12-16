@@ -81,7 +81,7 @@ var _ = Describe("deploy-image options", func() {
 
 		By("checking that the manager has the image")
 		Expect(readFile("config", "manager", "manager.yaml")).To(ContainSubstring(
-			"        - name: CAPTAIN_IMAGE\n          value: memcached:1.6.26-alpine3.19"))
+			"        - name: CAPTAIN_IMAGE\n          value: \"memcached:1.6.26-alpine3.19\""))
 	})
 
 	It("should scaffold no command, no port and no user when their flags are not set", func() {
@@ -99,6 +99,6 @@ var _ = Describe("deploy-image options", func() {
 
 		By("checking that the manager has the image")
 		Expect(readFile("config", "manager", "manager.yaml")).To(ContainSubstring(
-			"        - name: CAPTAIN_IMAGE\n          value: memcached:1.6.26-alpine3.19"))
+			"        - name: CAPTAIN_IMAGE\n          value: \"memcached:1.6.26-alpine3.19\""))
 	})
 })
