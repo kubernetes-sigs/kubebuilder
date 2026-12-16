@@ -38,6 +38,8 @@ type MemcachedSpec struct {
 	Size *int32 `json:"size,omitempty"`
 
 	// containerPort defines the port that will be used to init the container with the image
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
 	// +required
 	ContainerPort int32 `json:"containerPort"`
 }
