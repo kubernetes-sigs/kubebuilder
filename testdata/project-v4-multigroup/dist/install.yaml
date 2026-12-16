@@ -1313,6 +1313,8 @@ spec:
                 description: containerPort defines the port that will be used to init
                   the container with the image
                 format: int32
+                maximum: 65535
+                minimum: 1
                 type: integer
               size:
                 default: 1
