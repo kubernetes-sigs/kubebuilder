@@ -464,7 +464,6 @@ func labelsFor{{ .Resource.Kind }}(name string) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/name": "{{ .ProjectName }}",
 		"app.kubernetes.io/instance": name,
-		"app.kubernetes.io/managed-by": "{{ .Resource.Kind }}Controller",
 	}
 }
 
