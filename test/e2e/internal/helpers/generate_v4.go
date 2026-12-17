@@ -389,73 +389,73 @@ func scaffoldConversionWebhook(kbc *utils.TestContext) {
 }
 
 const monitorTLSPatch = `#patches:
-#  - path: monitor_tls_patch.yaml
-#    target:
-#      kind: ServiceMonitor`
+#- path: monitor_tls_patch.yaml
+#  target:
+#    kind: ServiceMonitor`
 
 const metricsCertPatch = `#- path: cert_metrics_manager_patch.yaml
 #  target:
 #    kind: Deployment`
 
-const metricsCertReplaces = `# - source: # Uncomment the following block to enable certificates for metrics
-#     kind: Service
-#     version: v1
-#     name: controller-manager-metrics-service
-#     fieldPath: metadata.name
-#   targets:
-#     - select:
-#         kind: Certificate
-#         group: cert-manager.io
-#         version: v1
-#         name: metrics-certs
-#       fieldPaths:
-#         - spec.dnsNames.0
-#         - spec.dnsNames.1
-#       options:
-#         delimiter: '.'
-#         index: 0
-#         create: true
-#     - select: # Uncomment the following to set the Service name for TLS config in Prometheus ServiceMonitor
-#         kind: ServiceMonitor
-#         group: monitoring.coreos.com
-#         version: v1
-#         name: controller-manager-metrics-monitor
-#       fieldPaths:
-#         - spec.endpoints.0.tlsConfig.serverName
-#       options:
-#         delimiter: '.'
-#         index: 0
-#         create: true
+const metricsCertReplaces = `#- source: # Uncomment the following block to enable certificates for metrics
+#    kind: Service
+#    version: v1
+#    name: controller-manager-metrics-service
+#    fieldPath: metadata.name
+#  targets:
+#  - select:
+#      kind: Certificate
+#      group: cert-manager.io
+#      version: v1
+#      name: metrics-certs
+#    fieldPaths:
+#    - spec.dnsNames.0
+#    - spec.dnsNames.1
+#    options:
+#      delimiter: '.'
+#      index: 0
+#      create: true
+#  - select: # Uncomment the following to set the Service name for TLS config in Prometheus ServiceMonitor
+#      kind: ServiceMonitor
+#      group: monitoring.coreos.com
+#      version: v1
+#      name: controller-manager-metrics-monitor
+#    fieldPaths:
+#    - spec.endpoints.0.tlsConfig.serverName
+#    options:
+#      delimiter: '.'
+#      index: 0
+#      create: true
 
-# - source:
-#     kind: Service
-#     version: v1
-#     name: controller-manager-metrics-service
-#     fieldPath: metadata.namespace
-#   targets:
-#     - select:
-#         kind: Certificate
-#         group: cert-manager.io
-#         version: v1
-#         name: metrics-certs
-#       fieldPaths:
-#         - spec.dnsNames.0
-#         - spec.dnsNames.1
-#       options:
-#         delimiter: '.'
-#         index: 1
-#         create: true
-#     - select: # Uncomment the following to set the Service namespace for TLS in Prometheus ServiceMonitor
-#         kind: ServiceMonitor
-#         group: monitoring.coreos.com
-#         version: v1
-#         name: controller-manager-metrics-monitor
-#       fieldPaths:
-#         - spec.endpoints.0.tlsConfig.serverName
-#       options:
-#         delimiter: '.'
-#         index: 1
-#         create: true`
+#- source:
+#    kind: Service
+#    version: v1
+#    name: controller-manager-metrics-service
+#    fieldPath: metadata.namespace
+#  targets:
+#  - select:
+#      kind: Certificate
+#      group: cert-manager.io
+#      version: v1
+#      name: metrics-certs
+#    fieldPaths:
+#    - spec.dnsNames.0
+#    - spec.dnsNames.1
+#    options:
+#      delimiter: '.'
+#      index: 1
+#      create: true
+#  - select: # Uncomment the following to set the Service namespace for TLS in Prometheus ServiceMonitor
+#      kind: ServiceMonitor
+#      group: monitoring.coreos.com
+#      version: v1
+#      name: controller-manager-metrics-monitor
+#    fieldPaths:
+#    - spec.endpoints.0.tlsConfig.serverName
+#    options:
+#      delimiter: '.'
+#      index: 1
+#      create: true`
 
 // GenerateV4Namespaced implements a go/v4 plugin namespace-scoped project defined by a TestContext.
 func GenerateV4Namespaced(kbc *utils.TestContext) {

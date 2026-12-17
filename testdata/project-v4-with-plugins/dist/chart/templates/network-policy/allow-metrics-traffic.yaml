@@ -12,13 +12,13 @@ spec:
       app.kubernetes.io/name: {{ include "project-v4-with-plugins.name" . | quote }}
       control-plane: controller-manager
   policyTypes:
-    - Ingress
+  - Ingress
   ingress:
-    - from:
-      - namespaceSelector:
-          matchLabels:
-            metrics: enabled
-      ports:
-        - port: {{ .Values.metrics.port }}
-          protocol: TCP
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          metrics: enabled
+    ports:
+    - port: {{ .Values.metrics.port }}
+      protocol: TCP
 {{- end }}

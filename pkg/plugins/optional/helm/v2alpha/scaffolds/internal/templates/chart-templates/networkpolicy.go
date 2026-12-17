@@ -126,15 +126,15 @@ metadata:
 spec:
   podSelector:
 %[2]s  policyTypes:
-    - Ingress
+  - Ingress
   ingress:
-    - from:
-      - namespaceSelector:
-          matchLabels:
-            metrics: enabled
-      ports:
-        - port: {{ "{{ .Values.metrics.port }}" }}
-          protocol: TCP
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          metrics: enabled
+    ports:
+    - port: {{ "{{ .Values.metrics.port }}" }}
+      protocol: TCP
 {{` + "`" + `{{- end }}` + "`" + `}}
 `
 
@@ -154,10 +154,10 @@ metadata:
 spec:
   podSelector:
 %[2]s  policyTypes:
-    - Ingress
+  - Ingress
   ingress:
-    - ports:
-        - port: {{ "{{ .Values.webhook.port }}" }}
-          protocol: TCP
+  - ports:
+    - port: {{ "{{ .Values.webhook.port }}" }}
+      protocol: TCP
 {{` + "`" + `{{- end }}` + "`" + `}}
 `

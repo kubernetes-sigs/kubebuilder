@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 
+	yamlv3 "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
@@ -348,7 +349,7 @@ func (f *HelmValues) addSecurityContextSection(buf *bytes.Buffer) {
 		buf.WriteString("  #   allowPrivilegeEscalation: false\n")
 		buf.WriteString("  #   capabilities:\n")
 		buf.WriteString("  #     drop:\n")
-		buf.WriteString("  #     - ALL\n\n")
+		buf.WriteString("  #       - ALL\n\n")
 	}
 }
 
@@ -666,11 +667,38 @@ func (f *HelmValues) indentYAML(buf *bytes.Buffer, yamlContent []byte) {
 
 // marshalAndIndent marshals the value to YAML, logs errors, and indents the output
 func (f *HelmValues) marshalAndIndent(buf *bytes.Buffer, value any, fieldName string) {
-	yamlContent, err := yaml.Marshal(value)
+	yamlContent, err := marshalHelmStyle(value)
 	if err != nil {
-		slog.Warn("Failed to marshal field for values.yaml", "field", fieldName, "error", err)
+		slog.Warn("failed to marshal field for values.yaml", "field", fieldName, "error", err)
 		buf.WriteString("    # Error: failed to marshal " + fieldName + "\n")
 		return
 	}
 	f.indentYAML(buf, yamlContent)
+}
+
+// marshalHelmStyle marshals the value with the items of every list indented under their key,
+// so that values.yaml has one style. Helm has no rule for it: charts commonly indent them. sigs.k8s.io/yaml decides
+// how each value is written, and the encoder of go.yaml.in/yaml/v3 lays the result out, as
+// the yamlfmt of Kubernetes does (sigs.k8s.io/yaml/yamlfmt).
+func marshalHelmStyle(value any) ([]byte, error) {
+	compact, err := yaml.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal: %w", err)
+	}
+
+	var node yamlv3.Node
+	if err = yamlv3.Unmarshal(compact, &node); err != nil {
+		return nil, fmt.Errorf("failed to read the marshaled value: %w", err)
+	}
+
+	var indented bytes.Buffer
+	encoder := yamlv3.NewEncoder(&indented)
+	encoder.SetIndent(2)
+	if err = encoder.Encode(&node); err != nil {
+		return nil, fmt.Errorf("failed to indent the marshaled value: %w", err)
+	}
+	if err = encoder.Close(); err != nil {
+		return nil, fmt.Errorf("failed to indent the marshaled value: %w", err)
+	}
+	return indented.Bytes(), nil
 }

@@ -222,8 +222,8 @@ func templateEnvironmentVariables(yamlContent, containerName string) string {
 			return yamlContent
 		}
 
-		childIndent := indentStr + "  "
-		childIndentWidth := strconv.Itoa(len(childIndent))
+		// The items go at the indentation of the key, as in the rest of the manifest
+		indentWidth := strconv.Itoa(indentLen)
 		// Env list + envOverrides (CLI --set). Secret refs go in env list.
 		hasEnv := `{{- if or .Values.manager.env (and (kindIs "map" .Values.manager.envOverrides) ` +
 			`(not (empty .Values.manager.envOverrides))) }}`
@@ -231,18 +231,18 @@ func templateEnvironmentVariables(yamlContent, containerName string) string {
 		block = append(block,
 			indentStr+"env:",
 			indentStr+hasEnv,
-			childIndent+`{{- if .Values.manager.env }}`,
-			childIndent+"{{- toYaml .Values.manager.env | nindent "+childIndentWidth+" }}",
-			childIndent+`{{- end }}`,
-			childIndent+`{{- if kindIs "map" .Values.manager.envOverrides }}`,
-			childIndent+`{{- range $name, $value := .Values.manager.envOverrides }}`,
-			childIndent+`- name: {{ $name }}`,
-			childIndent+`  value: {{ $value | quote }}`,
-			childIndent+`{{ end }}`,
-			childIndent+`{{- end }}`,
-			childIndent+`{{- else }}`,
-			childIndent+"[]",
-			childIndent+`{{- end }}`,
+			indentStr+`{{- if .Values.manager.env }}`,
+			indentStr+"{{- toYaml .Values.manager.env | nindent "+indentWidth+" }}",
+			indentStr+`{{- end }}`,
+			indentStr+`{{- if kindIs "map" .Values.manager.envOverrides }}`,
+			indentStr+`{{- range $name, $value := .Values.manager.envOverrides }}`,
+			indentStr+`- name: {{ $name }}`,
+			indentStr+`  value: {{ $value | quote }}`,
+			indentStr+`{{ end }}`,
+			indentStr+`{{- end }}`,
+			indentStr+`{{- else }}`,
+			indentStr+"  []",
+			indentStr+`{{- end }}`,
 		)
 
 		newLines := append([]string{}, lines[:i]...)
@@ -345,17 +345,17 @@ func appendToListFromValues(yamlContent string, keyColon string, valuesPath stri
 	for i := range lines {
 		trimmed := strings.TrimSpace(lines[i])
 		indentStr, indentLen := LeadingWhitespace(lines[i])
-		childIndent := indentStr + "  "
-		childIndentWidth := strconv.Itoa(len(childIndent))
+		// The items go at the indentation of the key, as in the rest of the manifest
+		indentWidth := strconv.Itoa(indentLen)
 
 		if trimmed == keyEmpty {
 			block := []string{
 				indentStr + keyColon,
-				childIndent + "{{- if " + valuesPath + " }}",
-				childIndent + "{{- toYaml " + valuesPath + " | nindent " + childIndentWidth + " }}",
-				childIndent + "{{- else }}",
-				childIndent + "[]",
-				childIndent + "{{- end }}",
+				indentStr + "{{- if " + valuesPath + " }}",
+				indentStr + "{{- toYaml " + valuesPath + " | nindent " + indentWidth + " }}",
+				indentStr + "{{- else }}",
+				indentStr + "  []",
+				indentStr + "{{- end }}",
 			}
 			newLines := append([]string{}, lines[:i]...)
 			newLines = append(newLines, block...)
@@ -380,9 +380,9 @@ func appendToListFromValues(yamlContent string, keyColon string, valuesPath stri
 		}
 
 		block := []string{
-			childIndent + "{{- if " + valuesPath + " }}",
-			childIndent + "{{- toYaml " + valuesPath + " | nindent " + childIndentWidth + " }}",
-			childIndent + "{{- end }}",
+			indentStr + "{{- if " + valuesPath + " }}",
+			indentStr + "{{- toYaml " + valuesPath + " | nindent " + indentWidth + " }}",
+			indentStr + "{{- end }}",
 		}
 		newLines := append([]string{}, lines[:end]...)
 		newLines = append(newLines, block...)
@@ -422,18 +422,8 @@ func templateImagePullSecrets(yamlContent string) string {
 				}
 			}
 
-			childIndent := indentStr + "  "
-			childIndentWidth := strconv.Itoa(len(childIndent))
-
-			block := []string{
-				indentStr + "{{- with .Values.manager.imagePullSecrets }}",
-				indentStr + "imagePullSecrets:",
-				childIndent + "{{- toYaml . | nindent " + childIndentWidth + " }}",
-				indentStr + "{{- end }}",
-			}
-
 			newLines := append([]string{}, lines[:i]...)
-			newLines = append(newLines, block...)
+			newLines = append(newLines, imagePullSecretsBlock(indentStr)...)
 			newLines = append(newLines, lines[end:]...)
 			return strings.Join(newLines, "\n")
 		}
@@ -459,20 +449,22 @@ func templateImagePullSecrets(yamlContent string) string {
 
 	_, indentLen := LeadingWhitespace(lines[insertAt])
 	indentStr := strings.Repeat(" ", indentLen)
-	childIndent := indentStr + "  "
-	childIndentWidth := strconv.Itoa(len(childIndent))
-
-	block := []string{
-		indentStr + "{{- with .Values.manager.imagePullSecrets }}",
-		indentStr + "imagePullSecrets:",
-		childIndent + "{{- toYaml . | nindent " + childIndentWidth + " }}",
-		indentStr + "{{- end }}",
-	}
 
 	newLines := append([]string{}, lines[:insertAt]...)
-	newLines = append(newLines, block...)
+	newLines = append(newLines, imagePullSecretsBlock(indentStr)...)
 	newLines = append(newLines, lines[insertAt:]...)
 	return strings.Join(newLines, "\n")
+}
+
+// imagePullSecretsBlock returns the lines that render imagePullSecrets from the values, with
+// the items at the indentation of the key, as in the rest of the manifest.
+func imagePullSecretsBlock(indentStr string) []string {
+	return []string{
+		indentStr + "{{- with .Values.manager.imagePullSecrets }}",
+		indentStr + "imagePullSecrets:",
+		indentStr + "{{- toYaml . | nindent " + strconv.Itoa(len(indentStr)) + " }}",
+		indentStr + "{{- end }}",
+	}
 }
 
 func templatePodSecurityContext(yamlContent string) string {
@@ -871,6 +863,22 @@ func templateImageReference(yamlContent, containerName string) string {
 	return yamlContent
 }
 
+// listFields are the fields templated by templateBasicWithStatement whose value is a list
+var listFields = map[string]struct{}{
+	"tolerations":               {},
+	"topologySpreadConstraints": {},
+}
+
+// valueIndent returns the indentation of the value of a field whose key is at keyIndent: the
+// items of a list go at the indentation of the key, as in the rest of the manifest, and the
+// keys of a map two spaces after it.
+func valueIndent(key string, keyIndent int) int {
+	if _, isList := listFields[key]; isList {
+		return keyIndent
+	}
+	return keyIndent + 2
+}
+
 func templateBasicWithStatement(
 	yamlContent string,
 	key string,
@@ -948,7 +956,7 @@ func templateBasicWithStatement(
 	builder.WriteString(indentStr)
 	builder.WriteString(yamlKey)
 	builder.WriteString(" {{ toYaml . | nindent ")
-	builder.WriteString(strconv.Itoa(indentLen + 4))
+	builder.WriteString(strconv.Itoa(valueIndent(key, indentLen)))
 	builder.WriteString(" }}\n")
 	builder.WriteString(indentStr)
 	builder.WriteString("{{- end }}\n")

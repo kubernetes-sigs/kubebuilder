@@ -48,7 +48,7 @@ const kustomizationTemplate = `resources:
 # Additionally, ensure that you uncomment the [METRICS WITH CERTMANAGER] patch under config/default/kustomization.yaml
 # to mount the "metrics-server-cert" secret in the Manager Deployment.
 #patches:
-#  - path: monitor_tls_patch.yaml
-#    target:
-#      kind: ServiceMonitor
+#- path: monitor_tls_patch.yaml
+#  target:
+#    kind: ServiceMonitor
 `

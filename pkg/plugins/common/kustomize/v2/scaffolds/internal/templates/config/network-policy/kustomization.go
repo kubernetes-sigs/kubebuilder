@@ -24,7 +24,7 @@ import (
 
 var _ machinery.Template = &Kustomization{}
 
-// Kustomization scaffolds a file that defines the kustomization scheme for the prometheus folder
+// Kustomization scaffolds a file that defines the kustomization scheme for the network-policy folder
 type Kustomization struct {
 	machinery.TemplateMixin
 }

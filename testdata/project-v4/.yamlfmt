@@ -1,0 +1,25 @@
+# Configuration for yamlfmt (https://github.com/google/yamlfmt).
+#
+# It keeps the manifests in config/ in the style used by kubectl, kustomize and controller-gen:
+# list items at the same column as their key.
+#
+#   resources:
+#   - manager.yaml
+#
+# Kubebuilder scaffolds the manifests in this style and edits them when you create APIs and webhooks.
+# Formatters that indent list items, such as Prettier, change the layout that those edits expect.
+# If you use one, exclude config/ from it.
+doublestar: true
+include:
+- config/**/*.yaml
+exclude:
+# Written by controller-gen when you run "make manifests"
+- config/crd/bases/**
+- config/rbac/role.yaml
+- config/webhook/manifests.yaml
+# Samples of your APIs, which Kubebuilder does not edit
+- config/samples/*_*.yaml
+formatter:
+  type: basic
+  indentless_arrays: true
+  retain_line_breaks: true

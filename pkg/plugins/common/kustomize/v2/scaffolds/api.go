@@ -90,48 +90,48 @@ func (s *apiScaffolder) Scaffold() error {
 			}
 		}
 
-		err := pluginutil.UncommentCode(kustomizeFilePath, "#- ../crd", `#`)
+		enabled, err := enableBlock(commentedBlock{file: kustomizeFilePath, layouts: []string{"#- ../crd"}})
 		if err != nil {
-			hasCRUncommented, errCheck := pluginutil.HasFileContentWith(kustomizeFilePath, "- ../crd")
-			if !hasCRUncommented || errCheck != nil {
-				log.Error("unable to find the target #- ../crd to uncomment in the file",
-					"file_path", kustomizeFilePath)
-			}
+			return fmt.Errorf("failed to enable the CRDs in %q: %w", kustomizeFilePath, err)
+		}
+		if !enabled {
+			log.Error("unable to find the target #- ../crd to uncomment in the file",
+				"file_path", kustomizeFilePath)
 		}
 
-		comment := fmt.Sprintf(adminEditViewRulesCommentFragment, s.config.GetProjectName())
-
-		// Add scaffolded CRD Admin, Editor and Viewer roles in config/rbac/kustomization.yaml
-		rbacKustomizeFilePath := "config/rbac/kustomization.yaml"
-		err = pluginutil.AppendCodeIfNotExist(rbacKustomizeFilePath,
-			comment)
-		if err != nil {
-			log.Error("failed to append the admin/edit/view roles comment in the file",
-				"file_path", rbacKustomizeFilePath)
-		}
-		crdName := strings.ToLower(s.resource.Kind)
-		if s.config.IsMultiGroup() && s.resource.Group != "" {
-			crdName = strings.ToLower(s.resource.Group) + "_" + crdName
-		}
-		err = pluginutil.InsertCodeIfNotExist(rbacKustomizeFilePath, comment,
-			fmt.Sprintf("\n- %[1]s_admin_role.yaml\n- %[1]s_editor_role.yaml\n- %[1]s_viewer_role.yaml", crdName))
-		if err != nil {
-			log.Error("failed to add admin, editor and viewer roles in the file",
-				"file_path", rbacKustomizeFilePath)
-		}
-		// Add an empty line at the end of the file
-		err = pluginutil.AppendCodeIfNotExist(rbacKustomizeFilePath,
-			`
-
-`)
-		if err != nil {
-			log.Error("failed to append empty line at the end of the file",
-				"file_path", rbacKustomizeFilePath)
-		}
+		s.addCRDRoles()
 	}
 
 	return nil
 }
+
+// addCRDRoles adds the admin, editor and viewer roles of the resource to
+// config/rbac/kustomization.yaml, after the comment that introduces them
+func (s *apiScaffolder) addCRDRoles() {
+	comment := fmt.Sprintf(adminEditViewRulesCommentFragment, s.config.GetProjectName())
+	if err := pluginutil.AppendCodeIfNotExist(rbacKustomizeFilePath, comment); err != nil {
+		log.Error("failed to append the admin/edit/view roles comment in the file",
+			"file_path", rbacKustomizeFilePath, "error", err)
+	}
+
+	crdName := strings.ToLower(s.resource.Kind)
+	if s.config.IsMultiGroup() && s.resource.Group != "" {
+		crdName = strings.ToLower(s.resource.Group) + "_" + crdName
+	}
+	roles := fmt.Sprintf("\n- %[1]s_admin_role.yaml\n- %[1]s_editor_role.yaml\n- %[1]s_viewer_role.yaml", crdName)
+	if err := pluginutil.InsertCodeIfNotExist(rbacKustomizeFilePath, comment, roles); err != nil {
+		log.Error("failed to add admin, editor and viewer roles in the file",
+			"file_path", rbacKustomizeFilePath, "error", err)
+	}
+
+	// Add an empty line at the end of the file
+	if err := pluginutil.AppendCodeIfNotExist(rbacKustomizeFilePath, "\n\n"); err != nil {
+		log.Error("failed to append empty line at the end of the file",
+			"file_path", rbacKustomizeFilePath, "error", err)
+	}
+}
+
+const rbacKustomizeFilePath = "config/rbac/kustomization.yaml"
 
 const adminEditViewRulesCommentFragment = `# For each CRD, "Admin", "Editor" and "Viewer" roles are scaffolded by
 # default, aiding admins in cluster management. Those roles are

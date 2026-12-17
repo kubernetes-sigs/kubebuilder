@@ -19,7 +19,7 @@ on:
       - '.github/workflows/test-book.yml'
 
 permissions: {}
-      
+
 jobs:
   e2e:
     permissions:

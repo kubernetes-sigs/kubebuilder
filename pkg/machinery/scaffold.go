@@ -34,6 +34,7 @@ import (
 	"github.com/spf13/afero"
 	"golang.org/x/tools/imports"
 
+	"sigs.k8s.io/kubebuilder/v4/internal/yamledit"
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
 )
@@ -282,8 +283,11 @@ func (s Scaffold) updateFileModel(i Inserter, models map[string]*File) error {
 		return nil
 	}
 
-	content, err := insertStrings(m.Contents, codeFragments)
+	content, err := insertStrings(i.GetPath(), m.Contents, codeFragments)
 	if err != nil {
+		return fmt.Errorf("failed to insert values: %w", err)
+	}
+	if err = yamledit.Check(i.GetPath(), m.Contents, string(content)); err != nil {
 		return fmt.Errorf("failed to insert values: %w", err)
 	}
 
@@ -495,9 +499,13 @@ func scanMultiline(content string, scanLines int, scanFunc func(contentGroup str
 	return nil
 }
 
-func insertStrings(content string, codeFragmentsMap CodeFragmentsMap) ([]byte, error) {
+// insertStrings inserts the code fragments before the line of their marker in the content of the file at path.
+// In YAML files, code inserted in a list that a formatter indented is indented with it.
+func insertStrings(path, content string, codeFragmentsMap CodeFragmentsMap) ([]byte, error) {
 	out := new(bytes.Buffer)
 
+	// lineStart is the offset in content of the line being scanned
+	lineStart := 0
 	scanner := newContentScanner(content)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -505,12 +513,19 @@ func insertStrings(content string, codeFragmentsMap CodeFragmentsMap) ([]byte, e
 		for marker, codeFragments := range codeFragmentsMap {
 			if marker.EqualsLine(line) {
 				for _, codeFragment := range codeFragments {
+					codeFragment = yamledit.AlignWithList(path, content, lineStart, codeFragment)
 					_, _ = out.WriteString(codeFragment) // bytes.Buffer.WriteString always returns nil errors
 				}
 			}
 		}
 
 		_, _ = out.WriteString(line + "\n") // bytes.Buffer.WriteString always returns nil errors
+
+		// The scanner drops the end of the line, which is "\n" or "\r\n"
+		lineStart += len(line) + 1
+		if strings.HasPrefix(content[lineStart-1:], "\r\n") {
+			lineStart++
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("failed to scan content: %w", err)

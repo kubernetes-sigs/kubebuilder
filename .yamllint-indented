@@ -1,0 +1,11 @@
+# yamllint config for the YAML whose convention is to indent list items under their key:
+# - GitHub workflows and the configuration of tools such as golangci-lint (*.yml), as the
+#   documentation of GitHub and of those tools writes them
+# - Chart.yaml and values.yaml of the Helm charts. Helm has no rule for them: charts commonly
+#   indent list items, and one style is kept here
+# Extends repo .yamllint, which holds the rules for the Kubernetes manifests.
+extends: .yamllint
+rules:
+  indentation:
+    spaces: 2
+    indent-sequences: true
