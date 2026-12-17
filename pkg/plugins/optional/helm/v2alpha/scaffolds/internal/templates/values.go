@@ -648,7 +648,15 @@ webhook:
 `)
 	fmt.Fprintf(buf, "  enabled: %t\n", enabled)
 	buf.WriteString("  # Webhook server port\n")
-	fmt.Fprintf(buf, "  port: %d\n\n", port)
+	fmt.Fprintf(buf, "  port: %d\n", port)
+	if f.Extraction != nil && f.Extraction.Features.HasAdmissionWebhooks {
+		buf.WriteString(`
+  ## Webhook call timeout in seconds (integer from 1 to 30). Unset preserves the timeout from config/ or Kubernetes.
+  ## Setting a Helm timeout when a matching webhook already defines one in config/ fails rendering.
+  # timeoutSeconds: 10
+`)
+	}
+	buf.WriteString("\n")
 }
 
 // indentYAML indents YAML content by 4 spaces

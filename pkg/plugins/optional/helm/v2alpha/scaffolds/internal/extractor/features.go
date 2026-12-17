@@ -32,6 +32,7 @@ type FeaturesExtractor struct{}
 type FeatureSet struct {
 	HasCRDs                 bool
 	HasWebhooks             bool
+	HasAdmissionWebhooks    bool
 	HasMetrics              bool
 	HasPrometheus           bool
 	HasCertManager          bool
@@ -59,6 +60,16 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 	}
 
 	features.HasCRDs = len(resources.CustomResourceDefinitions) > 0
+	for _, webhook := range resources.WebhookConfigurations {
+		if webhook.GetAPIVersion() != "admissionregistration.k8s.io/v1" ||
+			(webhook.GetKind() != "ValidatingWebhookConfiguration" && webhook.GetKind() != "MutatingWebhookConfiguration") {
+			continue
+		}
+		if webhooks, ok := webhook.Object["webhooks"].([]any); ok && len(webhooks) > 0 {
+			features.HasAdmissionWebhooks = true
+			break
+		}
+	}
 	features.HasWebhooks = len(resources.WebhookConfigurations) > 0 ||
 		hasConversionWebhooks(resources.CustomResourceDefinitions)
 

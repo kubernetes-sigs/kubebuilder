@@ -188,6 +188,10 @@ webhook:
   # Webhook server port
   port: 9443
 
+  ## Webhook call timeout in seconds (integer from 1 to 30). Unset preserves the timeout from config/ or Kubernetes.
+  ## Setting a Helm timeout when a matching webhook already defines one in config/ fails rendering.
+  # timeoutSeconds: 10
+
 ## Prometheus ServiceMonitor for metrics scraping.
 ## Requires prometheus-operator to be installed in the cluster and metrics.enabled set to true.
 ##
