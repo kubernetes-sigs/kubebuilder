@@ -62,6 +62,13 @@ func NewChartConverter(
 		if resources.ServiceAccount != nil || len(resources.ExtraServiceAccounts) > 0 {
 			t.SetManagerServiceAccount(managerAccount)
 		}
+		// One lookup says which Services are webhook Services, for the directory, the condition, the
+		// port and the names.
+		for _, found := range extractor.FindWebhookServices(resources.Services, resources.WebhookConfigurations,
+			resources.CustomResourceDefinitions, resources.Deployment, detectedPrefix, managerNamespace) {
+			categorizer.AddWebhookService(found.Service)
+			t.AddWebhookService(found.Service, found.CalledPorts)
+		}
 	}
 	chartGenerator := NewChartGenerator(t, detectedPrefix)
 
