@@ -29,9 +29,10 @@ import (
 
 // AddConditionalWrappers wraps resources with appropriate {{- if .Values.* }} conditionals.
 // Each resource type gets wrapped based on its purpose and dependencies. isManager tells whether
-// resource is the manager Deployment, which manager.enabled turns off.
+// resource is the manager Deployment, which manager.enabled turns off. isMetricsService says that
+// the resource is the metrics Service of the manager.
 func AddConditionalWrappers(
-	yamlContent string, resource *unstructured.Unstructured, detectedPrefix string, isManager bool,
+	yamlContent string, resource *unstructured.Unstructured, detectedPrefix string, isManager, isMetricsService bool,
 ) string {
 	kind := resource.GetKind()
 	apiVersion := resource.GetAPIVersion()
@@ -85,7 +86,7 @@ func AddConditionalWrappers(
 		yamlContent = MakeWebhookAnnotationsConditional(yamlContent)
 		return fmt.Sprintf("{{- if .Values.webhook.enabled }}\n%s{{- end }}\n", yamlContent)
 	case kind == common.KindService:
-		return HandleServiceConditionalWrappers(yamlContent, name)
+		return HandleServiceConditionalWrappers(yamlContent, name, isMetricsService)
 	case kind == common.KindDeployment:
 		// Manager deployment conditional allows backward compatibility:
 		// enabled when manager.enabled key is absent OR when explicitly true
@@ -109,8 +110,7 @@ func hasWebhookConversion(resource *unstructured.Unstructured) bool {
 // HandleCertificateConditionalWrappers handles conditional logic for Certificate resources.
 // It identifies the scaffolded webhook certificate by its exact generated name.
 func HandleCertificateConditionalWrappers(yamlContent, name, detectedPrefix string) string {
-	isMetricsCert := strings.HasSuffix(name, "-metrics-certs") || strings.HasSuffix(name, "-metrics-cert")
-	if isMetricsCert {
+	if isMetricsCertificate(name) {
 		// Metrics certificates require certManager AND metrics.secure=true (TLS enabled)
 		return fmt.Sprintf(
 			"{{- if and .Values.certManager.enabled .Values.metrics.enabled .Values.metrics.secure }}\n%s{{- end }}\n",
@@ -125,9 +125,10 @@ func HandleCertificateConditionalWrappers(yamlContent, name, detectedPrefix stri
 }
 
 // HandleServiceConditionalWrappers handles conditional logic for Service resources.
-// Uses suffix matching to avoid false positives when project name contains service types.
-func HandleServiceConditionalWrappers(yamlContent, name string) string {
-	if strings.HasSuffix(name, "-metrics-service") || strings.HasSuffix(name, "-controller-manager-metrics-service") {
+// isMetricsService says that the Service is the metrics Service of the manager. The webhook Service
+// is found by the end of its name.
+func HandleServiceConditionalWrappers(yamlContent, name string, isMetricsService bool) string {
+	if isMetricsService {
 		return fmt.Sprintf("{{- if .Values.metrics.enabled }}\n%s{{- end }}\n", yamlContent)
 	}
 	if strings.HasSuffix(name, "-webhook-service") {

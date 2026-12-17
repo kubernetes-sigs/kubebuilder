@@ -210,6 +210,9 @@ var _ = Describe("ChartConverter", func() {
 
 			// Add both to resources; organizer will place them into the metrics group
 			resources.Services = append(resources.Services, metricsSvc1, metricsSvc2)
+			converter = NewChartConverter(
+				resources, testProjectName, testProjectName, testNamespaceTestSystem, "dist", make(map[string]string),
+			)
 
 			// Write chart files
 			builders := converter.GetChartBuilders()
@@ -1157,6 +1160,9 @@ var _ = Describe("ChartConverter", func() {
 			}
 
 			resources.Services = []*unstructured.Unstructured{webhookService, metricsService}
+			converter = NewChartConverter(
+				resources, testProjectName, testProjectName, testNamespaceTestSystem, "dist", make(map[string]string),
+			)
 
 			builders := converter.GetChartBuilders()
 			scaffold := machinery.NewScaffold(fs)

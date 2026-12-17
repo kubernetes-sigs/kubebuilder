@@ -142,6 +142,35 @@ var _ = Describe("kubebuilder", func() {
 			helpers.ValidateHelmUpgradeOfPodLabel(kbc, "custom-operator")
 		})
 
+		// The chart finds the metrics Service by the pods it selects and the port it sends traffic
+		// to, so a project can give it any name.
+		It("serves the metrics and runs the webhooks with a metrics Service that config/ renamed", func() {
+			By("generating a project with webhooks, metrics certificates and the ServiceMonitor")
+			helpers.GenerateV4(kbc)
+
+			By("renaming the metrics Service in config/")
+			for _, file := range []string{"metrics_service.yaml", "kustomization.yaml"} {
+				Expect(pluginutil.ReplaceInFile(filepath.Join(kbc.Dir, "config", "default", file),
+					"name: controller-manager-metrics-service", "name: my-metrics")).To(Succeed())
+			}
+
+			By("building installer and generating helm chart")
+			Expect(kbc.Make("build-installer")).To(Succeed())
+			Expect(kbc.EditHelmPlugin()).To(Succeed())
+
+			By("checking that the chart has the renamed Service as its metrics Service")
+			Expect(filepath.Join(kbc.Dir, "dist", "chart", "templates", "metrics", "my-metrics.yaml")).
+				To(BeAnExistingFile())
+
+			helpers.Run(kbc, helpers.RunOptions{
+				HasWebhook:           true,
+				HasMetrics:           true,
+				InstallMethod:        helpers.InstallMethodHelm,
+				SkipChartGeneration:  true, // Chart already generated above
+				MetricsServiceSuffix: "my-metrics",
+			})
+		})
+
 		It("should not run the webhook server when installed with webhook.enabled=false", func() {
 			By("generating a project with admission webhooks and no conversion webhook")
 			helpers.GenerateV4WithoutConversionWebhook(kbc)
