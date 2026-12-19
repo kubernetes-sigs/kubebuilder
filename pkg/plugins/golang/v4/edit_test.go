@@ -19,6 +19,7 @@ package v4
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -508,6 +509,45 @@ generate: controller-gen
 				content, err := os.ReadFile(makefilePath)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(content)).To(Equal(makefileWithHeader))
+			})
+
+			editBoilerplate := func(makefile, licenseFile string) string {
+				Expect(os.WriteFile(makefilePath, []byte(makefile), 0o644)).To(Succeed())
+				const defaultLicense = "apache2"
+				license := defaultLicense
+				if licenseFile != "" {
+					license = ""
+				}
+				scaffolder := scaffolds.NewEditScaffolder(cfgv3.New(), false, false, false, license, "Acme", licenseFile)
+				scaffolder.InjectFS(fs)
+				Expect(scaffolder.Scaffold()).To(Succeed())
+				content, err := os.ReadFile(boilerplatePath)
+				Expect(err).NotTo(HaveOccurred())
+				return string(content)
+			}
+			const oldMakefile = "generate: controller-gen\n" +
+				"\t\"$(CONTROLLER_GEN)\" object:headerFile=\"hack/boilerplate.go.txt\" paths=\"./...\"\n"
+
+			It("should write the year when an old Makefile does not pass year", func() {
+				Expect(editBoilerplate(oldMakefile, "")).
+					To(ContainSubstring("Copyright " + strconv.Itoa(time.Now().Year()) + " Acme."))
+			})
+
+			It("should keep the YEAR placeholder when the Makefile passes year", func() {
+				Expect(editBoilerplate(makefileWithHeader, "")).To(ContainSubstring("Copyright YEAR Acme."))
+			})
+
+			It("should leave a boilerplate without YEAR unchanged", func() {
+				licensePath := filepath.Join(tmpDir, "no-year.txt")
+				Expect(os.WriteFile(licensePath, []byte("/*\nCustom header\n*/"), 0o644)).To(Succeed())
+				Expect(editBoilerplate(oldMakefile, licensePath)).To(Equal("/*\nCustom header\n*/"))
+			})
+
+			It("should finish the edit when the Makefile cannot be read", func() {
+				Expect(os.Mkdir(makefilePath, 0o755)).To(Succeed())
+				scaffolder := scaffolds.NewEditScaffolder(cfgv3.New(), false, false, false, "apache2", "Acme", "")
+				scaffolder.InjectFS(fs)
+				Expect(scaffolder.Scaffold()).To(Succeed())
 			})
 
 			It("should not change the Makefile when no license flag is set", func() {
