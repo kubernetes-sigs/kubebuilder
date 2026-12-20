@@ -187,6 +187,32 @@ func (m *mockValidFlagOutputGetter) GetExecOutput(_ []byte, _ string) ([]byte, e
 	return marshaledResponse, nil
 }
 
+// mockFlagsResponseGetter answers every request with the given response.
+type mockFlagsResponseGetter struct {
+	response external.PluginResponse
+}
+
+var _ ExecOutputGetter = &mockFlagsResponseGetter{}
+
+func (m *mockFlagsResponseGetter) GetExecOutput(_ []byte, _ string) ([]byte, error) {
+	marshaledResponse, err := json.Marshal(m.response)
+	if err != nil {
+		return nil, fmt.Errorf("error marshalling response: %w", err)
+	}
+
+	return marshaledResponse, nil
+}
+
+// mockEmptyFlagsOutputGetter answers with an explicit empty list of flags. It is written as JSON
+// because external.PluginResponse omits an empty list.
+type mockEmptyFlagsOutputGetter struct{}
+
+var _ ExecOutputGetter = &mockEmptyFlagsOutputGetter{}
+
+func (m *mockEmptyFlagsOutputGetter) GetExecOutput(_ []byte, _ string) ([]byte, error) {
+	return []byte(`{"command": "flags", "universe": {}, "flags": []}`), nil
+}
+
 type mockValidMEOutputGetter struct{}
 
 func (m *mockValidMEOutputGetter) GetExecOutput(_ []byte, _ string) ([]byte, error) {
@@ -554,6 +580,67 @@ var _ = Describe("Run external plugin using Scaffold", func() {
 			sc.BindFlags(flagset)
 
 			checkFlagset()
+		})
+	})
+
+	Context("with a flags response that declares no flags or fails", func() {
+		var (
+			captain external.Flag
+			sail    external.Flag
+			args    []string
+			flagset *pflag.FlagSet
+			usage   string
+		)
+
+		BeforeEach(func() {
+			currentDirGetter = &mockValidOsWdGetter{}
+			captain = getFlags()[0]
+			sail = getFlags()[1]
+			args = []string{"--" + captain.Name, captain.Default, "--" + sail.Name}
+			flagset = pflag.NewFlagSet("test", pflag.ContinueOnError)
+			usage = "Kubebuilder could not validate this flag with the external plugin. " +
+				"Consult the external plugin documentation for more information."
+		})
+
+		bind := func() {
+			sc := createAPISubcommand{
+				Path: externalPlugin,
+				Args: args,
+			}
+			sc.BindFlags(flagset)
+		}
+
+		It("should not guess flags when the plugin answers with an empty list of flags", func() {
+			outputGetter = &mockEmptyFlagsOutputGetter{}
+
+			bind()
+
+			Expect(flagset.HasFlags()).To(BeFalse())
+		})
+
+		It("should not guess flags when the plugin answers with no flags field", func() {
+			outputGetter = &mockFlagsResponseGetter{response: external.PluginResponse{Command: "flags"}}
+
+			bind()
+
+			Expect(flagset.HasFlags()).To(BeFalse())
+		})
+
+		It("should guess the user flags when the plugin answers with an error", func() {
+			outputGetter = &mockFlagsResponseGetter{response: external.PluginResponse{
+				Command:   "flags",
+				Error:     true,
+				ErrorMsgs: []string{"unknown command flags"},
+			}}
+
+			bind()
+
+			Expect(flagset.Lookup(captain.Name)).NotTo(BeNil())
+			Expect(flagset.Lookup(captain.Name).Value.Type()).To(Equal(flagTypeString))
+			Expect(flagset.Lookup(captain.Name).Usage).To(Equal(usage))
+			Expect(flagset.Lookup(sail.Name)).NotTo(BeNil())
+			Expect(flagset.Lookup(sail.Name).Value.Type()).To(Equal(flagTypeBool))
+			Expect(flagset.Lookup(sail.Name).Usage).To(Equal(usage))
 		})
 	})
 
