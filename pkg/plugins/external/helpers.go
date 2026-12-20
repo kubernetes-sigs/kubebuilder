@@ -310,6 +310,10 @@ func bindAllFlags(fs *pflag.FlagSet, args []string, argFilters []argFilterFunc) 
 func bindSpecificFlags(fs *pflag.FlagSet, flags []external.Flag) {
 	// Only bind flags returned by the external plugin
 	for _, flag := range flags {
+		// pflag panics when a flag is defined twice, so when a plugin lists a flag more than once, the first entry wins.
+		if fs.Lookup(flag.Name) != nil {
+			continue
+		}
 		switch flag.Type {
 		case flagTypeBool:
 			defaultValue, _ := strconv.ParseBool(flag.Default)
