@@ -74,31 +74,29 @@ func (p *createAPISubcommand) UpdateMetadata(cliMeta plugin.CLIMetadata, subcmdM
 	This plugin will work as the common behaviour of the flag --force and will scaffold the API and controller always. It scaffolds each API once: it refuses to run again for an API that it already scaffolded. Use core types or external APIs is not officially support by default with.
 `
 	//nolint:lll
-	subcmdMeta.Examples = fmt.Sprintf(`  # Create a frigates API with Group: ship, Version: v1beta1, Kind: Frigate to represent the
-	Image: example.com/frigate:v0.0.1 and its controller with a code to deploy and manage this Operand.
-
-	Note that in the following example we are also adding the optional options to let you inform the command which should be used to create the container and initialize itvia the flag --image-container-command as the Port that should be used
-
-	- By informing the command (--image-container-command="memcached,--memory-limit=64,-o,modern,-v") your deployment will be scaffold with, i.e.:
-
-		Command: []string{"memcached","--memory-limit=64","-o","modern","-v"},
-
-	- By informing the Port (--image-container-port) will deployment will be scaffold with, i.e:
-
-		Ports: []corev1.ContainerPort{
-			ContainerPort: Memcached.Spec.ContainerPort,
-			Name:          "Memcached",
-		},
-
-	Therefore, the default values informed will be used to scaffold specs for the API.
-
-  %[1]s create api --group example.com --version v1alpha1 --kind Memcached --image=memcached:1.6.15-alpine --image-container-command="memcached --memory-limit=64 modern -v" --image-container-port="11211" --plugins="%[2]s" --make=false --namespaced=false
+	subcmdMeta.Examples = fmt.Sprintf(`  # Create a Memcached API with Group: example.com, Version: v1alpha1, Kind: Memcached and a
+  # controller that deploys and manages the image memcached:1.6.15-alpine.
+  #
+  # The optional flags set the container of the scaffolded Deployment:
+  # - --image-container-command takes the arguments separated by commas, and scaffolds:
+  #     Command: []string{"memcached", "--memory-limit=64", "-o", "modern", "-v"},
+  # - --image-container-port adds a containerPort field to the API, with this value in the sample, and scaffolds:
+  #     Ports: []corev1.ContainerPort{{
+  #         ContainerPort: crMemcached.Spec.ContainerPort,
+  #         Name:          memcachedContainerName,
+  #         Protocol:      corev1.ProtocolTCP,
+  #     }},
+  # - --run-as-user sets securityContext.runAsUser of the container.
+  %[1]s create api --group example.com --version v1alpha1 --kind Memcached --image=memcached:1.6.15-alpine --image-container-command="memcached,--memory-limit=64,-o,modern,-v" --image-container-port="11211" --run-as-user="1001" --plugins="%[2]s"
 
   # Generate the manifests
   make manifests
 
   # Install CRDs into the Kubernetes cluster using kubectl apply
   make install
+
+  # Set the image that the manager deploys: make run does not read config/manager/manager.yaml
+  export MEMCACHED_IMAGE=memcached:1.6.15-alpine
 
   # Regenerate code and run against the Kubernetes cluster configured by ~/.kube/config
   make run
