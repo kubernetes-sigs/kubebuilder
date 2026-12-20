@@ -226,6 +226,13 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 			"'_', '.' or '-', and must not start with '.' or '-'", tag)
 	}
 
+	// The digest, which follows the "@", must be one that a registry accepts. In busybox@ it is empty,
+	// which is what --image=busybox@$DIGEST gives when the variable is not set.
+	if _, digest, ok := strings.Cut(p.image, "@"); ok && !validImageDigest(digest) {
+		return fmt.Errorf("the digest %q of --image must be an algorithm, a ':' and a value, "+
+			"such as sha256:<64 lowercase hexadecimal characters>", digest)
+	}
+
 	// Validate imageContainerPort is a valid integer if provided
 	if len(p.imageContainerPort) > 0 {
 		port, err := strconv.Atoi(p.imageContainerPort)
@@ -358,6 +365,27 @@ func (p *createAPISubcommand) PostScaffold() error {
 // imageTagRegexp is the grammar of a tag in the OCI Distribution Specification.
 // More info: https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests
 var imageTagRegexp = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
+
+// imageDigestRegexp is the grammar of a digest in the OCI Image Specification.
+// More info: https://github.com/opencontainers/image-spec/blob/main/descriptor.md#digests
+var imageDigestRegexp = regexp.MustCompile(`^[a-z0-9]+(?:[+._-][a-z0-9]+)*:[a-zA-Z0-9=_-]+$`)
+
+// imageDigestHexLengths has, for each algorithm that the OCI Image Specification registers, the number of
+// lowercase hexadecimal characters of its value.
+var imageDigestHexLengths = map[string]int{"sha256": 64, "sha512": 128}
+
+// validImageDigest reports whether the digest follows the OCI Image Specification: an algorithm, a ":"
+// and a value. The value of sha256 and of sha512 is also checked for its length and its characters.
+func validImageDigest(digest string) bool {
+	if !imageDigestRegexp.MatchString(digest) {
+		return false
+	}
+	algorithm, value, _ := strings.Cut(digest, ":")
+	if length, registered := imageDigestHexLengths[algorithm]; registered {
+		return len(value) == length && strings.Trim(value, "0123456789abcdef") == ""
+	}
+	return true
+}
 
 // imageTag returns the tag of the image.
 // It returns false when the image has no tag, such as busybox or busybox@sha256:<digest>.
