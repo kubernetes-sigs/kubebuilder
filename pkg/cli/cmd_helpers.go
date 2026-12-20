@@ -492,8 +492,8 @@ func equalStringSlices(a, b []string) bool {
 	return true
 }
 
-// preRunEFunc returns a cobra RunE function that loads the configuration, refuses positional
-// arguments, creates the resource, and executes inject config, inject resource, and pre-scaffold hooks.
+// preRunEFunc returns a cobra RunE function that loads the configuration, creates the resource,
+// refuses positional arguments, and executes inject config, inject resource, and pre-scaffold hooks.
 func (factory *executionHooksFactory) preRunEFunc(
 	options *resourceOptions,
 	createConfig bool,
@@ -528,12 +528,6 @@ func (factory *executionHooksFactory) preRunEFunc(
 			}
 		}
 
-		// The command takes flags only. A positional argument is refused here and not through the
-		// Args of the command, which cobra checks first, so a missing project is still reported first.
-		if err := cobra.NoArgs(cmd, args); err != nil {
-			return fmt.Errorf("%s: %w: the command takes no positional arguments, "+
-				"pass the value of a boolean flag as --name=value", factory.errorMessage, err)
-		}
 		cfg := factory.store.Config()
 
 		// Set the CLI version if creating a new project configuration.
@@ -556,6 +550,15 @@ func (factory *executionHooksFactory) preRunEFunc(
 				return fmt.Errorf("%s: failed to create resource: %w", factory.errorMessage, err)
 			}
 			res = options.newResource()
+		}
+
+		// The command takes flags only. A positional argument is refused here and not through the
+		// Args of the command, which cobra checks first, so a missing project is still reported first.
+		// It runs after the resource flags are validated: a flag that took the next flag as its
+		// value leaves that value behind as an argument, and the resource error names the cause.
+		if err := cobra.NoArgs(cmd, args); err != nil {
+			return fmt.Errorf("%s: %w: the command takes no positional arguments, "+
+				"pass the value of a boolean flag as --name=value", factory.errorMessage, err)
 		}
 
 		// Inject config hook.
