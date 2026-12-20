@@ -3672,4 +3672,19 @@ var _ = Describe("a positional argument", func() {
 		Entry("for create webhook", createSubcommand, webhookSubcommand),
 		Entry("for edit", editSubcommand),
 	)
+
+	// A resource flag typed without its value takes the next flag as its value and leaves the value
+	// of that flag behind as an argument. The resource error names the cause.
+	DescribeTable("should not hide a resource flag typed without its value",
+		func(want string, command ...string) {
+			err := executeCLI(filesystemWithResolvableProject(), command...)
+			Expect(err).To(MatchError(ContainSubstring(want)))
+		},
+		Entry("for --group", groupPresent,
+			createSubcommand, apiSubcommand, "--group", "--version", "v1", "--kind", "Captain"),
+		Entry("for --kind", kindPresent,
+			createSubcommand, apiSubcommand, "--group", "crew", "--kind", "--version", "v1"),
+		Entry("for create webhook", groupPresent,
+			createSubcommand, webhookSubcommand, "--group", "--version", "v1", "--kind", "Captain"),
+	)
 })
