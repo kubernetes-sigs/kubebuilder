@@ -18,171 +18,34 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"os"
 	"strings"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	examplecomv1alpha1 "sigs.k8s.io/kubebuilder/testdata/project-v4-with-plugins/api/v1alpha1"
 )
 
+// These specs call Reconcile against a real API server started by envtest (see suite_test.go),
+// and check the Deployment and the conditions of the Memcached. envtest has no Deployment controller
+// and no garbage collector: the specs set the Deployment status themselves, and the specs of a
+// Context share one Memcached and run in order.
+// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
 var _ = Describe("Memcached controller", func() {
-	Context("Memcached controller test", func() {
-
+	Context("when reconciling a Memcached", Ordered, func() {
 		const MemcachedName = "test-memcached"
-
-		ctx := context.Background()
-
-		namespace := &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      MemcachedName,
-				Namespace: MemcachedName,
-			},
-		}
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      MemcachedName,
-			Namespace: MemcachedName,
-		}
-		memcached := &examplecomv1alpha1.Memcached{}
-
-		SetDefaultEventuallyTimeout(2 * time.Minute)
-		SetDefaultEventuallyPollingInterval(time.Second)
-
-		BeforeEach(func() {
-			By("Creating the Namespace to perform the tests")
-			err := k8sClient.Create(ctx, namespace)
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Setting the Image ENV VAR which stores the Operand image")
-			previousImage, imageWasSet := os.LookupEnv("MEMCACHED_IMAGE")
-			DeferCleanup(func() {
-				By("Restoring the Image ENV VAR to its previous value")
-				if imageWasSet {
-					Expect(os.Setenv("MEMCACHED_IMAGE", previousImage)).To(Succeed())
-					return
-				}
-				Expect(os.Unsetenv("MEMCACHED_IMAGE")).To(Succeed())
-			})
-			err = os.Setenv("MEMCACHED_IMAGE", "example.com/image:test")
-			Expect(err).NotTo(HaveOccurred())
-
-			By("creating the custom resource for the Kind Memcached")
-			err = k8sClient.Get(ctx, typeNamespacedName, memcached)
-			if err != nil && errors.IsNotFound(err) {
-				// Let's mock our custom resource at the same way that we would
-				// apply on the cluster the manifest under config/samples
-				memcached = &examplecomv1alpha1.Memcached{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      MemcachedName,
-						Namespace: namespace.Name,
-					},
-					Spec: examplecomv1alpha1.MemcachedSpec{
-						Size:          new(int32(1)),
-						ContainerPort: 11211,
-					},
-				}
-
-				err = k8sClient.Create(ctx, memcached)
-				Expect(err).NotTo(HaveOccurred())
-			}
-		})
-
-		AfterEach(func() {
-			By("removing the custom resource for the Kind Memcached")
-			found := &examplecomv1alpha1.Memcached{}
-			err := k8sClient.Get(ctx, typeNamespacedName, found)
-			Expect(err).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
-			if err == nil {
-				By("Removing the finalizer, because envtest runs no controller to remove it")
-				found.Finalizers = nil
-				Expect(k8sClient.Update(ctx, found)).To(Succeed())
-				Expect(k8sClient.Delete(ctx, found)).To(Succeed())
-			}
-
-			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
-			By("Deleting the Deployment, because envtest has no garbage collector to delete it")
-			deployment := &appsv1.Deployment{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      MemcachedName,
-					Namespace: namespace.Name,
-				},
-			}
-			Expect(k8sClient.Delete(ctx, deployment)).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
-
-			// TODO(user): Attention if you improve this code by adding other context test you MUST
-			// be aware of the current delete namespace limitations.
-			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
-			By("Deleting the Namespace to perform the tests")
-			_ = k8sClient.Delete(ctx, namespace)
-		})
-
-		It("should successfully reconcile a custom resource for Memcached", func() {
-			By("Checking if the custom resource was successfully created")
-			Eventually(func(g Gomega) {
-				found := &examplecomv1alpha1.Memcached{}
-				g.Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
-			}).Should(Succeed())
-
-			By("Reconciling the custom resource created")
-			memcachedReconciler := &MemcachedReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-
-			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Checking if Deployment was successfully created in the reconciliation")
-			Eventually(func(g Gomega) {
-				found := &appsv1.Deployment{}
-				g.Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
-			}).Should(Succeed())
-
-			// The Pods have the version label. The selector does not, because it cannot change after
-			// the Deployment is created, and it has the instance label, so that the Pods of two Memcacheds
-			// in the same namespace are kept apart.
-			By("Checking the labels of the Deployment")
-			deployment := &appsv1.Deployment{}
-			Expect(k8sClient.Get(ctx, typeNamespacedName, deployment)).To(Succeed())
-			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "test"))
-			Expect(deployment.Spec.Selector.MatchLabels).NotTo(HaveKey("app.kubernetes.io/version"))
-			Expect(deployment.Spec.Selector.MatchLabels).To(
-				HaveKeyWithValue("app.kubernetes.io/instance", MemcachedName))
-
-			By("Reconciling the custom resource again")
-			_, err = memcachedReconciler.Reconcile(ctx, reconcile.Request{
-				NamespacedName: typeNamespacedName,
-			})
-			Expect(err).NotTo(HaveOccurred())
-
-			By("Checking the latest Status Condition added to the Memcached instance")
-			Expect(k8sClient.Get(ctx, typeNamespacedName, memcached)).To(Succeed())
-			var conditions []metav1.Condition
-			Expect(memcached.Status.Conditions).To(ContainElement(
-				HaveField("Type", Equal(typeAvailableMemcached)), &conditions))
-			Expect(conditions).To(HaveLen(1), "Multiple conditions of type %s", typeAvailableMemcached)
-			Expect(conditions[0].Status).To(Equal(metav1.ConditionTrue), "condition %s", typeAvailableMemcached)
-			Expect(conditions[0].Reason).To(Equal(reasonReconciling), "condition %s", typeAvailableMemcached)
-		})
-
-	})
-
-	// This Context uses its own Namespace and Memcached, which another finalizer keeps until the spec ends
-	Context("when the Memcached is already being deleted", func() {
-		const MemcachedName = "test-memcached-deleting"
 
 		ctx := context.Background()
 
@@ -197,15 +60,488 @@ var _ = Describe("Memcached controller", func() {
 			Namespace: MemcachedName,
 		}
 
-		It("should not add the finalizer, because the API server rejects it", func() {
-			By("Creating the Namespace to perform the tests")
+		var memcachedReconciler *MemcachedReconciler
+
+		// recorder keeps the Events raised by the controller
+		var recorder *events.FakeRecorder
+
+		// reconcileMemcached runs one reconcile, as the manager does after each change. A reconcile is
+		// idempotent, so the specs can run it as many times as they need.
+		reconcileMemcached := func() {
+			GinkgoHelper()
+			By("Reconciling the Memcached")
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		// getDeployment returns the Deployment of the Memcached
+		getDeployment := func() *appsv1.Deployment {
+			GinkgoHelper()
+			deployment := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, deployment)).To(Succeed())
+			return deployment
+		}
+
+		// portAddedByHand is a port that someone adds to the container by hand, such as one for metrics
+		portAddedByHand := corev1.ContainerPort{Name: "example-metrics", ContainerPort: 9100, Protocol: corev1.ProtocolTCP}
+
+		// setDeploymentStatus sets the status that the Deployment controller reports in a cluster
+		// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status
+		setDeploymentStatus := func(available, progressing corev1.ConditionStatus, progressingReason string) {
+			GinkgoHelper()
+			deployment := getDeployment()
+			deployment.Status.ObservedGeneration = deployment.Generation
+			// Every replica is updated, as when the last rollout is complete
+			deployment.Status.Replicas = *deployment.Spec.Replicas
+			deployment.Status.UpdatedReplicas = *deployment.Spec.Replicas
+			deployment.Status.Conditions = []appsv1.DeploymentCondition{
+				{Type: appsv1.DeploymentAvailable, Status: available, Reason: "SetByTest"},
+				{Type: appsv1.DeploymentProgressing, Status: progressing, Reason: progressingReason},
+			}
+			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+		}
+
+		// expectCondition checks a condition of the Memcached, including that it was set from the latest
+		// generation of the Memcached
+		expectCondition := func(conditionType string, status metav1.ConditionStatus, reason string) {
+			GinkgoHelper()
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			condition := meta.FindStatusCondition(crMemcached.Status.Conditions, conditionType)
+			Expect(condition).NotTo(BeNil())
+			Expect(condition.Status).To(Equal(status))
+			Expect(condition.Reason).To(Equal(reason))
+			Expect(condition.ObservedGeneration).To(Equal(crMemcached.Generation))
+		}
+
+		BeforeAll(func() {
+			By("Creating the Namespace")
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
-			By("Creating a Memcached with another finalizer, and deleting it")
-			memcached := &examplecomv1alpha1.Memcached{
+			// The controller reads the Operand image from this environment variable, which
+			// config/manager/manager.yaml sets on the manager
+			By("Setting the MEMCACHED_IMAGE environment variable with the Operand image")
+			setMemcachedImageEnv("example.com/image:test")
+
+			By("Creating the Memcached, as config/samples does")
+			crMemcached := &examplecomv1alpha1.Memcached{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:       MemcachedName,
-					Namespace:  namespace.Name,
+					Name:      MemcachedName,
+					Namespace: namespace.Name,
+				},
+				Spec: examplecomv1alpha1.MemcachedSpec{
+					Size:          new(int32(1)),
+					ContainerPort: 11211,
+				},
+			}
+			Expect(k8sClient.Create(ctx, crMemcached)).To(Succeed())
+
+			// The fake recorder replaces the Event recorder of the manager
+			recorder = events.NewFakeRecorder(10)
+			memcachedReconciler = &MemcachedReconciler{
+				Client:   k8sClient,
+				Scheme:   k8sClient.Scheme(),
+				Recorder: recorder,
+			}
+		})
+
+		AfterAll(func() {
+			// The last spec deletes the Memcached. Delete it here if a spec failed before.
+			By("Deleting the Memcached and its Deployment")
+			deleteMemcachedAndDeployment(ctx, typeNamespacedName)
+
+			// TODO(user): Use a Namespace of its own for each Context that you add. envtest does not
+			// remove a deleted Namespace, which stays in the Terminating phase.
+			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
+			By("Deleting the Namespace")
+			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
+		})
+
+		It("should create a Deployment that runs the Operand image", func() {
+			// The first reconcile adds the finalizer, creates the Deployment and reports its status.
+			// The selector has no version label, because a selector cannot change.
+			reconcileMemcached()
+
+			deployment := getDeployment()
+			Expect(deployment.Spec.Replicas).To(HaveValue(Equal(int32(1))))
+			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:test"))
+			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "test"))
+			Expect(deployment.Spec.Selector.MatchLabels).NotTo(HaveKey("app.kubernetes.io/version"))
+			Expect(deployment.Spec.Selector.MatchLabels).To(HaveKeyWithValue("app.kubernetes.io/instance", MemcachedName))
+
+			By("Checking that Available and Progressing are Unknown, as the new Deployment has no status yet")
+			expectCondition(typeAvailable, metav1.ConditionUnknown, reasonReconciling)
+			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+		})
+
+		It("should report Available as False while the Deployment is not available", func() {
+			By("Setting the Deployment as not available, as when its Pods cannot pull the image")
+			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
+			reconcileMemcached()
+
+			expectCondition(typeAvailable, metav1.ConditionFalse, reasonDeploymentUnavailable)
+		})
+
+		It("should report Available as True once the Deployment is available", func() {
+			By("Setting the Deployment as available, as when its Pods are running")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+
+			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+		})
+
+		It("should not report a complete rollout while the Pods of a new rollout are not updated", func() {
+			// After a rollback to an earlier image, the Deployment controller observes the new spec but keeps
+			// NewReplicaSetAvailable from the last rollout until it updates the Pods
+			By("Setting the Deployment as observed, with NewReplicaSetAvailable and no updated replica")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			deployment := getDeployment()
+			deployment.Status.UpdatedReplicas = 0
+			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+
+			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonReconciling)
+
+			By("Setting every replica as updated, as when the rollout is complete")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+
+			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+		})
+
+		It("should not update the Deployment when nothing changed", func() {
+			// A reconcile without changes does not update the Deployment, and keeps the fields that the
+			// controller does not set, such as a node selector added by hand
+			By("Setting a field that the controller does not set")
+			deployment := getDeployment()
+			deployment.Spec.Template.Spec.NodeSelector = map[string]string{"example.com/test": "kept"}
+			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
+			resourceVersion := getDeployment().ResourceVersion
+			reconcileMemcached()
+
+			deployment = getDeployment()
+			Expect(deployment.ResourceVersion).To(Equal(resourceVersion))
+			Expect(deployment.Spec.Template.Spec.NodeSelector).To(HaveKeyWithValue("example.com/test", "kept"))
+		})
+
+		It("should report Degraded as True and keep the Deployment while the Operand image is empty", func() {
+			// An empty value sets no image, so the Deployment cannot be updated. Its Pods keep running, and
+			// Degraded reports the failure until the environment variable is set again.
+			image := getDeployment().Spec.Template.Spec.Containers[0].Image
+			By("Setting the MEMCACHED_IMAGE environment variable to an empty value")
+			Expect(os.Setenv("MEMCACHED_IMAGE", "")).To(Succeed())
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).To(HaveOccurred())
+			Expect(getDeployment().Spec.Template.Spec.Containers[0].Image).To(Equal(image))
+			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentUpdateFailed)
+
+			By("Setting the MEMCACHED_IMAGE environment variable with the Operand image again")
+			Expect(os.Setenv("MEMCACHED_IMAGE", image)).To(Succeed())
+			reconcileMemcached()
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+		})
+
+		It("should roll out the new image when the Operand image changes", func() {
+			// A new release of the Operator changes the Operand image, and the Deployment rolls out
+			// new Pods
+			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment
+			By("Changing the MEMCACHED_IMAGE environment variable, as a new release of the Operator does")
+			Expect(os.Setenv("MEMCACHED_IMAGE", "example.com/image:v2")).To(Succeed())
+			reconcileMemcached()
+
+			deployment := getDeployment()
+			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:v2"))
+			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v2"))
+			Expect(deployment.Spec.Selector.MatchLabels).NotTo(HaveKey("app.kubernetes.io/version"))
+		})
+
+		It("should remove the version label when the tag of the new image is not a valid label value", func() {
+			// A registry accepts tags that are not valid label values, such as _dev
+			// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
+			By("Changing the MEMCACHED_IMAGE environment variable to an image whose tag is not a valid label value")
+			Expect(os.Setenv("MEMCACHED_IMAGE", "example.com/image:_dev")).To(Succeed())
+			reconcileMemcached()
+
+			deployment := getDeployment()
+			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:_dev"))
+			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
+		})
+
+		It("should remove the version label when the new image has no tag", func() {
+			// An image without a tag, such as example.com/image, has no version
+			By("Changing the MEMCACHED_IMAGE environment variable to an image with a tag")
+			Expect(os.Setenv("MEMCACHED_IMAGE", "example.com/image:v3")).To(Succeed())
+			reconcileMemcached()
+			Expect(getDeployment().Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v3"))
+
+			By("Changing the MEMCACHED_IMAGE environment variable to an image without a tag")
+			Expect(os.Setenv("MEMCACHED_IMAGE", "example.com/image")).To(Succeed())
+			reconcileMemcached()
+
+			deployment := getDeployment()
+			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image"))
+			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
+		})
+
+		It("should report Progressing as Unknown until the Deployment controller observes the new image", func() {
+			// Until the Deployment controller observes the new spec, Progressing is Unknown. The old Pods
+			// keep running, so the Memcached stays Available.
+			By("Setting the Deployment as available, as when the previous rollout is complete")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+
+			By("Changing the MEMCACHED_IMAGE environment variable to a new image")
+			Expect(os.Setenv("MEMCACHED_IMAGE", "example.com/image:v4")).To(Succeed())
+			reconcileMemcached()
+
+			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+		})
+
+		It("should report Progressing as False when the new image cannot roll out in time", func() {
+			// When the new Pods are not ready within progressDeadlineSeconds, the Deployment reports
+			// Progressing as False with the reason ProgressDeadlineExceeded
+			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
+			By("Setting the Deployment as still available but not progressing, as when the old Pods keep " +
+				"running and the new Pods cannot pull the image")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionFalse, "ProgressDeadlineExceeded")
+			reconcileMemcached()
+
+			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(typeProgressing, metav1.ConditionFalse, "ProgressDeadlineExceeded")
+		})
+
+		It("should report Progressing as Unknown while the rollout of the Deployment is paused", func() {
+			// kubectl rollout pause makes the Deployment report Progressing as Unknown with the reason
+			// DeploymentPaused, and the Memcached reports it the same way
+			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-deployment
+			By("Setting the Deployment as paused")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionUnknown, "DeploymentPaused")
+			reconcileMemcached()
+			expectCondition(typeProgressing, metav1.ConditionUnknown, "DeploymentPaused")
+
+			By("Setting the Deployment as resumed, with its rollout complete")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+		})
+
+		It("should report Degraded as True while the Deployment cannot create its Pods", func() {
+			// The Deployment reports ReplicaFailure when its Pods cannot be created, for example when a
+			// ResourceQuota refuses them
+			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
+			By("Setting the Deployment as unable to create its Pods")
+			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
+			deployment := getDeployment()
+			deployment.Status.Conditions = append(deployment.Status.Conditions, appsv1.DeploymentCondition{
+				Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
+				Message: "pods \"example\" is forbidden: exceeded quota",
+			})
+			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
+
+			By("Setting the Deployment as available, once its Pods can be created")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+		})
+
+		It("should set back the fields it owns and keep the others", func() {
+			// The Memcached owns its container, its labels of the Pod and the security settings of the Pod
+			// that the controller sets, so a change made by hand to them, for example with kubectl edit, is
+			// set back. The environment variables of the container, the other security settings of the Pod,
+			// another container, and labels and annotations added by hand are kept.
+			By("Changing the Deployment directly")
+			deployment := getDeployment()
+			owned := deployment.Spec.Template.Spec.Containers[0].DeepCopy()
+			container := &deployment.Spec.Template.Spec.Containers[0]
+			container.Image = "example.com/image:changed"
+			container.ImagePullPolicy = corev1.PullAlways
+			container.Command = append(append([]string{}, container.Command...), "--example-changed")
+			container.SecurityContext.ReadOnlyRootFilesystem = new(true)
+			container.Ports = append(container.Ports, portAddedByHand)
+			container.Resources.Limits = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")}
+			envVar := corev1.EnvVar{Name: "EXAMPLE_DEBUG", Value: "true"}
+			container.Env = append(container.Env, envVar)
+			podSecurity := deployment.Spec.Template.Spec.SecurityContext
+			podSecurity.RunAsNonRoot = new(false)
+			podSecurity.SeccompProfile = &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}
+			podSecurity.FSGroup = new(int64(2000))
+			deployment.Spec.Template.Labels["example.com/team"] = "operand"
+			// The labels of the Pod that the reconcile must leave: its own ones and the one added by hand
+			podLabels := maps.Clone(deployment.Spec.Template.Labels)
+			deployment.Spec.Template.Labels["app.kubernetes.io/version"] = "changed"
+			sidecar := corev1.Container{Name: "example-sidecar", Image: "example.com/sidecar:1"}
+			deployment.Spec.Template.Spec.Containers = append(deployment.Spec.Template.Spec.Containers, sidecar)
+			deployment.Spec.Template.Annotations = map[string]string{"example.com/restartedAt": "now"}
+			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+
+			By("Checking that the container is set back and keeps only the new environment variable")
+			deployment = getDeployment()
+			owned.Env = append(owned.Env, envVar)
+			Expect(deployment.Spec.Template.Spec.Containers[0]).To(Equal(*owned))
+
+			By("Checking that the security settings of the Pod are set back and fsGroup is kept")
+			podSecurity = deployment.Spec.Template.Spec.SecurityContext
+			Expect(podSecurity.RunAsNonRoot).To(HaveValue(BeTrue()))
+			Expect(podSecurity.SeccompProfile).To(HaveValue(HaveField("Type", corev1.SeccompProfileTypeRuntimeDefault)))
+			Expect(podSecurity.FSGroup).To(HaveValue(Equal(int64(2000))))
+
+			By("Checking that the other container is kept")
+			Expect(deployment.Spec.Template.Spec.Containers).To(HaveLen(2))
+			Expect(deployment.Spec.Template.Spec.Containers[1].Name).To(Equal(sidecar.Name))
+
+			By("Checking that the labels of the Pod are set back, and the label and annotation added by hand are kept")
+			Expect(deployment.Spec.Template.Labels).To(Equal(podLabels))
+			Expect(deployment.Spec.Template.Annotations).To(HaveKeyWithValue("example.com/restartedAt", "now"))
+		})
+
+		It("should find its container by name, also after another container is put first or its own is removed", func() {
+			// findContainer returns the container of the Deployment with the given name, or nil
+			findContainer := func(deployment *appsv1.Deployment, name string) *corev1.Container {
+				for i := range deployment.Spec.Template.Spec.Containers {
+					if deployment.Spec.Template.Spec.Containers[i].Name == name {
+						return &deployment.Spec.Template.Spec.Containers[i]
+					}
+				}
+				return nil
+			}
+
+			// The previous spec added a sidecar after the container of the Memcached
+			deployment := getDeployment()
+			Expect(deployment.Spec.Template.Spec.Containers).To(HaveLen(2))
+			owned := deployment.Spec.Template.Spec.Containers[0].DeepCopy()
+			sidecar := deployment.Spec.Template.Spec.Containers[1]
+
+			By("Putting the sidecar first and changing the image of the container of the Memcached by hand")
+			changed := owned.DeepCopy()
+			changed.Image = "example.com/image:moved"
+			deployment.Spec.Template.Spec.Containers = []corev1.Container{sidecar, *changed}
+			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+
+			By("Checking that only the container of the Memcached is set back")
+			deployment = getDeployment()
+			Expect(findContainer(deployment, owned.Name)).To(HaveValue(Equal(*owned)))
+			Expect(findContainer(deployment, sidecar.Name)).To(HaveValue(Equal(sidecar)))
+
+			By("Removing the container of the Memcached by hand")
+			deployment.Spec.Template.Spec.Containers = []corev1.Container{sidecar}
+			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+
+			By("Checking that the container of the Memcached is added again and the sidecar is kept")
+			deployment = getDeployment()
+			restored := findContainer(deployment, owned.Name)
+			Expect(restored).NotTo(BeNil())
+			Expect(restored.Image).To(Equal(owned.Image))
+			Expect(findContainer(deployment, sidecar.Name)).To(HaveValue(Equal(sidecar)))
+
+			By("Putting the container of the Memcached first again, as the next specs read it there")
+			deployment.Spec.Template.Spec.Containers = []corev1.Container{*restored, sidecar}
+			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+		})
+
+		It("should scale the Deployment and report the new generation when the size changes", func() {
+			// A change of the spec raises the generation of the Memcached, and the conditions record it
+			By("Setting the Deployment as observed and available, as when the previous rollout is complete")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+
+			By("Changing the size of the Memcached")
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			crMemcached.Spec.Size = new(int32(2))
+			Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
+			reconcileMemcached()
+
+			Expect(getDeployment().Spec.Replicas).To(HaveValue(Equal(int32(2))))
+
+			// The Deployment still reports the previous rollout, which must not be reported for the new size
+			By("Checking that Progressing is Unknown until the Deployment controller observes the new size")
+			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+
+			By("Setting the Deployment as available with the new size")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+
+			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+		})
+
+		It("should apply a new container port of the Memcached over a port changed by hand", func() {
+			By("Changing the port of the container by hand and adding another port")
+			deployment := getDeployment()
+			deployment.Spec.Template.Spec.Containers[0].Ports[0].ContainerPort = 1234
+			deployment.Spec.Template.Spec.Containers[0].Ports = append(deployment.Spec.Template.Spec.Containers[0].Ports,
+				portAddedByHand)
+			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
+
+			By("Changing the container port of the Memcached")
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			// Use the next port, or the previous one when the port is the highest valid port
+			newPort := crMemcached.Spec.ContainerPort + 1
+			if newPort > 65535 {
+				newPort = crMemcached.Spec.ContainerPort - 1
+			}
+			crMemcached.Spec.ContainerPort = newPort
+			Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
+			reconcileMemcached()
+
+			// The ports of the container come from the Memcached, so the port changed by hand and the
+			// port added by hand are gone
+			ports := getDeployment().Spec.Template.Spec.Containers[0].Ports
+			Expect(ports).To(HaveLen(1))
+			Expect(ports[0].ContainerPort).To(Equal(newPort))
+		})
+
+		It("should keep apart the Pods of two Memcacheds whose long names differ after 63 characters", func() {
+			// A label value has at most 63 characters, but the name of a Memcached can be longer
+			instances := map[string]string{}
+			for _, suffix := range []string{"primary", "replica"} {
+				By("Creating and reconciling a Memcached with a long name that ends with " + suffix)
+				longName := types.NamespacedName{Name: strings.Repeat("a", 63) + "-" + suffix, Namespace: namespace.Name}
+				crMemcached := &examplecomv1alpha1.Memcached{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:      longName.Name,
+						Namespace: longName.Namespace,
+					},
+					Spec: examplecomv1alpha1.MemcachedSpec{
+						Size:          new(int32(1)),
+						ContainerPort: 11211,
+					},
+				}
+				Expect(k8sClient.Create(ctx, crMemcached)).To(Succeed())
+				DeferCleanup(deleteMemcachedAndDeployment, ctx, longName)
+
+				_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: longName})
+				Expect(err).NotTo(HaveOccurred())
+
+				deployment := &appsv1.Deployment{}
+				Expect(k8sClient.Get(ctx, longName, deployment)).To(Succeed())
+				Expect(deployment.Spec.Selector.MatchLabels).To(HaveKey("app.kubernetes.io/instance"))
+				instances[suffix] = deployment.Spec.Selector.MatchLabels["app.kubernetes.io/instance"]
+			}
+
+			Expect(instances["primary"]).NotTo(Equal(instances["replica"]))
+		})
+
+		It("should not add the finalizer to a Memcached that is already being deleted", func() {
+			// The API server rejects a new finalizer on an object that is being deleted. Another
+			// finalizer keeps this Memcached until the end of the spec.
+			By("Creating and deleting a Memcached that has another finalizer")
+			deletedName := types.NamespacedName{Name: MemcachedName + "-deleted", Namespace: namespace.Name}
+			crMemcached := &examplecomv1alpha1.Memcached{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       deletedName.Name,
+					Namespace:  deletedName.Namespace,
 					Finalizers: []string{"example.com/hold"},
 				},
 				Spec: examplecomv1alpha1.MemcachedSpec{
@@ -213,89 +549,442 @@ var _ = Describe("Memcached controller", func() {
 					ContainerPort: 11211,
 				},
 			}
-			Expect(k8sClient.Create(ctx, memcached)).To(Succeed())
-			DeferCleanup(func() {
-				By("Removing the other finalizer, so that the Memcached is deleted")
-				found := &examplecomv1alpha1.Memcached{}
-				Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
-				found.Finalizers = nil
-				Expect(k8sClient.Update(ctx, found)).To(Succeed())
-				_ = k8sClient.Delete(ctx, namespace)
-			})
-			Expect(k8sClient.Delete(ctx, memcached)).To(Succeed())
+			Expect(k8sClient.Create(ctx, crMemcached)).To(Succeed())
+			DeferCleanup(deleteMemcachedAndDeployment, ctx, deletedName)
+			Expect(k8sClient.Delete(ctx, crMemcached)).To(Succeed())
 
-			By("Reconciling the Memcached")
-			memcachedReconciler := &MemcachedReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: deletedName})
 			Expect(err).NotTo(HaveOccurred())
 
-			By("Checking that the controller did not add its finalizer")
-			found := &examplecomv1alpha1.Memcached{}
-			Expect(k8sClient.Get(ctx, typeNamespacedName, found)).To(Succeed())
-			Expect(found.Finalizers).To(ConsistOf("example.com/hold"))
+			Expect(k8sClient.Get(ctx, deletedName, crMemcached)).To(Succeed())
+			Expect(crMemcached.Finalizers).To(ConsistOf("example.com/hold"))
+		})
+
+		It("should run the finalizer operations and let the Memcached be deleted", func() {
+			// Deleting the Memcached sets its deletionTimestamp. The API server keeps the Memcached until the
+			// controller runs the finalizer operations and removes the finalizer.
+			// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+			By("Adding another finalizer, so that the Memcached can be checked after the controller removes its own")
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			Expect(crMemcached.Finalizers).To(ContainElement(memcachedFinalizer))
+			crMemcached.Finalizers = append(crMemcached.Finalizers, "example.com/hold")
+			Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
+
+			By("Deleting the Memcached")
+			Expect(k8sClient.Delete(ctx, crMemcached)).To(Succeed())
+			reconcileMemcached()
+
+			By("Checking the Event raised by the finalizer operations")
+			Expect(recorder.Events).To(Receive(ContainSubstring(reasonFinalizing)))
+
+			By("Checking that the finalizer of the controller is removed and Degraded is False")
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			Expect(crMemcached.Finalizers).To(ConsistOf("example.com/hold"))
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+
+			By("Removing the other finalizer, so that the Memcached is deleted")
+			crMemcached.Finalizers = nil
+			Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
+			err := k8sClient.Get(ctx, typeNamespacedName, crMemcached)
+			Expect(err).To(Satisfy(apierrors.IsNotFound))
+
+			// A reconcile for a Memcached that no longer exists does nothing
+			reconcileMemcached()
+
+			// The garbage collector deletes the Deployment, because the Memcached owns it. envtest has no
+			// garbage collector, so the spec checks the owner instead.
+			// More info: https://kubernetes.io/docs/concepts/architecture/garbage-collection/#cascading-deletion
+			By("Checking that the Memcached owns the Deployment, so that Kubernetes deletes it")
+			ownerReference := metav1.GetControllerOf(getDeployment())
+			Expect(ownerReference).NotTo(BeNil())
+			Expect(ownerReference.Kind).To(Equal("Memcached"))
+			Expect(ownerReference.Name).To(Equal(MemcachedName))
 		})
 	})
 
-	Context("when building the Deployment of a Memcached", func() {
-		It("should leave the version label out when the image has no tag", func() {
-			GinkgoT().Setenv("MEMCACHED_IMAGE", "example.com/image")
+	// This Context uses its own Namespace, because the Deployment must not exist yet
+	Context("when the Deployment cannot be created", Ordered, func() {
+		const MemcachedName = "test-memcached-not-created"
 
-			memcachedReconciler := &MemcachedReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
-			}
-			memcached := &examplecomv1alpha1.Memcached{
+		ctx := context.Background()
+
+		namespace := &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: MemcachedName,
+			},
+		}
+
+		typeNamespacedName := types.NamespacedName{
+			Name:      MemcachedName,
+			Namespace: MemcachedName,
+		}
+
+		BeforeAll(func() {
+			By("Creating the Namespace")
+			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
+
+			By("Removing the MEMCACHED_IMAGE environment variable, so the Deployment cannot be defined")
+			setMemcachedImageEnv("")
+
+			By("Creating the Memcached, as config/samples does")
+			crMemcached := &examplecomv1alpha1.Memcached{
 				ObjectMeta: metav1.ObjectMeta{
-					Name: "test-memcached",
+					Name:      MemcachedName,
+					Namespace: namespace.Name,
 				},
 				Spec: examplecomv1alpha1.MemcachedSpec{
 					Size:          new(int32(1)),
 					ContainerPort: 11211,
 				},
 			}
-			deployment, err := memcachedReconciler.deploymentForMemcached(memcached)
+			Expect(k8sClient.Create(ctx, crMemcached)).To(Succeed())
+		})
 
+		AfterAll(func() {
+			By("Deleting the Memcached")
+			deleteMemcachedAndDeployment(ctx, typeNamespacedName)
+
+			// TODO(user): Use a Namespace of its own for each Context that you add. envtest does not
+			// remove a deleted Namespace, which stays in the Terminating phase.
+			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
+			By("Deleting the Namespace")
+			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
+		})
+
+		It("should report Available and Progressing as False when the MEMCACHED_IMAGE environment variable is not set", func() {
+			// Without the Operand image, the Deployment cannot be defined. The returned error runs the
+			// reconcile again with a backoff.
+			By("Reconciling the Memcached")
+			memcachedReconciler := &MemcachedReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).To(HaveOccurred())
+
+			err = k8sClient.Get(ctx, typeNamespacedName, &appsv1.Deployment{})
+			Expect(err).To(Satisfy(apierrors.IsNotFound))
+
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			for _, conditionType := range []string{typeAvailable, typeProgressing} {
+				condition := meta.FindStatusCondition(crMemcached.Status.Conditions, conditionType)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				Expect(condition.Reason).To(Equal(reasonDeploymentCreateFailed))
+				Expect(condition.ObservedGeneration).To(Equal(crMemcached.Generation))
+			}
+
+			By("Checking that Degraded is True, because the reconcile failed")
+			degraded := meta.FindStatusCondition(crMemcached.Status.Conditions, typeDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal(reasonDeploymentCreateFailed))
+			Expect(degraded.ObservedGeneration).To(Equal(crMemcached.Generation))
+		})
+
+		It("should report Available and Progressing as False when the MEMCACHED_IMAGE environment variable is empty", func() {
+			// An empty value sets no image, the same as a variable that is not set
+			By("Setting the MEMCACHED_IMAGE environment variable to an empty value")
+			Expect(os.Setenv("MEMCACHED_IMAGE", "")).To(Succeed())
+			DeferCleanup(func() {
+				Expect(os.Unsetenv("MEMCACHED_IMAGE")).To(Succeed())
+			})
+
+			// A Memcached of its own, so its conditions come from this reconcile only
+			By("Creating a Memcached of its own")
+			emptyImageName := types.NamespacedName{Name: MemcachedName + "-empty", Namespace: namespace.Name}
+			Expect(k8sClient.Create(ctx, &examplecomv1alpha1.Memcached{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      emptyImageName.Name,
+					Namespace: emptyImageName.Namespace,
+				},
+				Spec: examplecomv1alpha1.MemcachedSpec{
+					Size:          new(int32(1)),
+					ContainerPort: 11211,
+				},
+			})).To(Succeed())
+			DeferCleanup(func() {
+				deleteMemcachedAndDeployment(ctx, emptyImageName)
+			})
+
+			By("Reconciling the Memcached")
+			memcachedReconciler := &MemcachedReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: emptyImageName})
+			// The error names the environment variable, so the controller logs say what to fix
+			Expect(err).To(MatchError(ContainSubstring("MEMCACHED_IMAGE")))
+			err = k8sClient.Get(ctx, emptyImageName, &appsv1.Deployment{})
+			Expect(err).To(Satisfy(apierrors.IsNotFound))
+
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, emptyImageName, crMemcached)).To(Succeed())
+			for _, conditionType := range []string{typeAvailable, typeProgressing} {
+				condition := meta.FindStatusCondition(crMemcached.Status.Conditions, conditionType)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				Expect(condition.Reason).To(Equal(reasonDeploymentCreateFailed))
+			}
+		})
+
+		It("should report Degraded as False again once the Deployment can be created", func() {
+			memcachedReconciler := &MemcachedReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			crMemcached := &examplecomv1alpha1.Memcached{}
+
+			// A reconcile that fails again in the same way does not write the status again
+			By("Reconciling the Memcached while the Deployment still cannot be created")
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).To(HaveOccurred())
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			resourceVersion := crMemcached.ResourceVersion
+			_, err = memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).To(HaveOccurred())
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			Expect(crMemcached.ResourceVersion).To(Equal(resourceVersion))
+			degraded := meta.FindStatusCondition(crMemcached.Status.Conditions, typeDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal(reasonDeploymentCreateFailed))
+
+			By("Setting the MEMCACHED_IMAGE environment variable with the Operand image")
+			setMemcachedImageEnv("example.com/image:test")
+
+			// The reconcile creates the Deployment and reports its status
+			By("Reconciling the Memcached")
+			_, err = memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(deployment.Spec.Template.Spec.Containers).To(ContainElement(HaveField("Image", "example.com/image")))
-			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
+			Expect(k8sClient.Get(ctx, typeNamespacedName, &appsv1.Deployment{})).To(Succeed())
+
+			By("Checking that the failure is no longer reported")
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			for conditionType, status := range map[string]metav1.ConditionStatus{
+				typeAvailable:   metav1.ConditionUnknown,
+				typeProgressing: metav1.ConditionUnknown,
+				typeDegraded:    metav1.ConditionFalse,
+			} {
+				condition := meta.FindStatusCondition(crMemcached.Status.Conditions, conditionType)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(status), "condition %s", conditionType)
+				Expect(condition.Reason).NotTo(Equal(reasonDeploymentCreateFailed), "condition %s", conditionType)
+				Expect(condition.ObservedGeneration).To(Equal(crMemcached.Generation))
+			}
+			Expect(meta.FindStatusCondition(crMemcached.Status.Conditions, typeDegraded).Reason).To(Equal(reasonReconciled))
 		})
 
-		It("should give two Memcacheds with long names labels that do not match each other", func() {
-			// Both names are longer than the 63 characters of a label value, and they differ only after them
-			longName := "test-memcached-with-a-name-longer-than-the-63-characters-of-a-label-value"
-			primary := labelsForMemcached(longName + "-primary")
-			replica := labelsForMemcached(longName + "-replica")
+		It("should let the Memcached be deleted when the MEMCACHED_IMAGE environment variable is no longer set", func() {
+			// The cleanup does not need the Operand image, so a manager without it still lets a Memcached go
+			// setMemcachedImageEnv sets the variable back when the spec ends
+			By("Removing the MEMCACHED_IMAGE environment variable")
+			setMemcachedImageEnv("")
 
-			Expect(validation.IsValidLabelValue(primary["app.kubernetes.io/instance"])).To(BeEmpty())
-			Expect(validation.IsValidLabelValue(replica["app.kubernetes.io/instance"])).To(BeEmpty())
-			Expect(primary).NotTo(Equal(replica))
+			By("Adding another finalizer, so that the Memcached can be checked after the controller removes its own")
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			Expect(crMemcached.Finalizers).To(ContainElement(memcachedFinalizer))
+			crMemcached.Finalizers = append(crMemcached.Finalizers, "example.com/hold")
+			Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
+
+			By("Deleting the Memcached")
+			Expect(k8sClient.Delete(ctx, crMemcached)).To(Succeed())
+			memcachedReconciler := &MemcachedReconciler{
+				Client:   k8sClient,
+				Scheme:   k8sClient.Scheme(),
+				Recorder: events.NewFakeRecorder(10),
+			}
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("Checking that the finalizer of the controller is removed")
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			Expect(crMemcached.Finalizers).To(ConsistOf("example.com/hold"))
+
+			By("Removing the other finalizer, so that the Memcached is deleted")
+			crMemcached.Finalizers = nil
+			Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
 		})
-
-		// The Pods have the version label only when the image has a tag that is a valid label value
-		DescribeTable("should use the tag of the image as the version label",
-			func(image, tag string) {
-				version, found := versionLabelForMemcached(image)
-				Expect(found).To(BeTrue())
-				Expect(version).To(Equal(tag))
-			},
-			Entry("image with a tag", "example.com/image:test", "test"),
-			Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
-			Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
-		)
-
-		DescribeTable("should find no version label",
-			func(image string) {
-				_, found := versionLabelForMemcached(image)
-				Expect(found).To(BeFalse())
-			},
-			Entry("image without a tag", "example.com/image"),
-			Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64)),
-			Entry("registry with a port and no tag", "example.com:5000/image"),
-			Entry("tag that is not a valid label value", "example.com/image:_dev"),
-			Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64)),
-		)
 	})
+
+	// A Deployment with the name of the Memcached exists, for example created by hand. The controller
+	// must not change it.
+	Context("when a Deployment that the Memcached does not control has its name", Ordered, func() {
+		const MemcachedName = "test-memcached-not-controlled"
+
+		ctx := context.Background()
+
+		namespace := &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: MemcachedName,
+			},
+		}
+
+		typeNamespacedName := types.NamespacedName{
+			Name:      MemcachedName,
+			Namespace: MemcachedName,
+		}
+
+		BeforeAll(func() {
+			By("Creating the Namespace")
+			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
+
+			By("Setting the MEMCACHED_IMAGE environment variable with the Operand image")
+			setMemcachedImageEnv("example.com/image:test")
+
+			// The Deployment selects the Pods with the labels of the Memcached, so the API server accepts an
+			// update of it, and only the controller can keep it unchanged
+			By("Creating a Deployment with the name and the labels of the Memcached, without an ownerRef")
+			labels := labelsForMemcached(MemcachedName)
+			container := corev1.Container{Name: "memcached-created-by-hand", Image: "example.com/other:1"}
+			deployment := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      MemcachedName,
+					Namespace: namespace.Name,
+				},
+				Spec: appsv1.DeploymentSpec{
+					Selector: &metav1.LabelSelector{MatchLabels: labels},
+					Template: corev1.PodTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{Labels: labels},
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{container},
+						},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, deployment)).To(Succeed())
+
+			By("Setting the Deployment as available, so its status cannot pass for the status of the Memcached")
+			deployment.Status.ObservedGeneration = deployment.Generation
+			deployment.Status.Conditions = []appsv1.DeploymentCondition{
+				{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue, Reason: "MinimumReplicasAvailable"},
+			}
+			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+
+			By("Creating the Memcached, as config/samples does")
+			crMemcached := &examplecomv1alpha1.Memcached{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      MemcachedName,
+					Namespace: namespace.Name,
+				},
+				Spec: examplecomv1alpha1.MemcachedSpec{
+					Size:          new(int32(1)),
+					ContainerPort: 11211,
+				},
+			}
+			Expect(k8sClient.Create(ctx, crMemcached)).To(Succeed())
+		})
+
+		AfterAll(func() {
+			By("Deleting the Memcached and the Deployment")
+			deleteMemcachedAndDeployment(ctx, typeNamespacedName)
+
+			// TODO(user): Use a Namespace of its own for each Context that you add. envtest does not
+			// remove a deleted Namespace, which stays in the Terminating phase.
+			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
+			By("Deleting the Namespace")
+			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
+		})
+
+		It("should not change the Deployment and report Available and Progressing as False", func() {
+			By("Reconciling the Memcached")
+			memcachedReconciler := &MemcachedReconciler{
+				Client: k8sClient,
+				Scheme: k8sClient.Scheme(),
+			}
+			_, err := memcachedReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
+			Expect(err).To(HaveOccurred())
+
+			By("Checking that the Deployment was not changed")
+			deployment := &appsv1.Deployment{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, deployment)).To(Succeed())
+			Expect(deployment.Spec.Template.Spec.Containers).To(HaveLen(1))
+			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/other:1"))
+			Expect(deployment.OwnerReferences).To(BeEmpty())
+
+			// That Deployment does not run the Operand of the Memcached
+			By("Checking that the Memcached reports why the Deployment cannot be updated")
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			for _, conditionType := range []string{typeAvailable, typeProgressing} {
+				condition := meta.FindStatusCondition(crMemcached.Status.Conditions, conditionType)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				Expect(condition.Reason).To(Equal(reasonDeploymentUpdateFailed))
+				Expect(condition.ObservedGeneration).To(Equal(crMemcached.Generation))
+			}
+
+			By("Checking that Degraded is True, because the reconcile failed")
+			degraded := meta.FindStatusCondition(crMemcached.Status.Conditions, typeDegraded)
+			Expect(degraded).NotTo(BeNil())
+			Expect(degraded.Status).To(Equal(metav1.ConditionTrue))
+			Expect(degraded.Reason).To(Equal(reasonDeploymentUpdateFailed))
+			Expect(degraded.ObservedGeneration).To(Equal(crMemcached.Generation))
+		})
+	})
+
+	// The Pods have the version label only when the image has a tag that is a valid label value
+	DescribeTable("should use the tag of the image as the version label",
+		func(image, tag string) {
+			version, found := versionLabelForMemcached(image)
+			Expect(found).To(BeTrue())
+			Expect(version).To(Equal(tag))
+		},
+		Entry("image with a tag", "example.com/image:test", "test"),
+		Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
+		Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
+	)
+
+	DescribeTable("should find no version label",
+		func(image string) {
+			_, found := versionLabelForMemcached(image)
+			Expect(found).To(BeFalse())
+		},
+		Entry("image without a tag", "example.com/image"),
+		Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64)),
+		Entry("registry with a port and no tag", "example.com:5000/image"),
+		Entry("tag that is not a valid label value", "example.com/image:_dev"),
+		Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64)),
+	)
 })
+
+// setMemcachedImageEnv sets the MEMCACHED_IMAGE environment variable, from which the controller reads the
+// Operand image, or removes it when image is empty. The previous value is restored when the Context ends.
+func setMemcachedImageEnv(image string) {
+	GinkgoHelper()
+	previous, wasSet := os.LookupEnv("MEMCACHED_IMAGE")
+	DeferCleanup(func() {
+		if wasSet {
+			Expect(os.Setenv("MEMCACHED_IMAGE", previous)).To(Succeed())
+			return
+		}
+		Expect(os.Unsetenv("MEMCACHED_IMAGE")).To(Succeed())
+	})
+	if image == "" {
+		Expect(os.Unsetenv("MEMCACHED_IMAGE")).To(Succeed())
+		return
+	}
+	Expect(os.Setenv("MEMCACHED_IMAGE", image)).To(Succeed())
+}
+
+// deleteMemcachedAndDeployment deletes the Memcached and its Deployment. envtest runs no controller to remove
+// the finalizers and no garbage collector to delete the Deployment, so the test does both.
+func deleteMemcachedAndDeployment(ctx context.Context, namespacedName types.NamespacedName) {
+	GinkgoHelper()
+	crMemcached := &examplecomv1alpha1.Memcached{}
+	err := k8sClient.Get(ctx, namespacedName, crMemcached)
+	Expect(err).To(Or(Succeed(), Satisfy(apierrors.IsNotFound)))
+	if err == nil {
+		crMemcached.Finalizers = nil
+		Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
+		// A Memcached that was already being deleted is gone once its last finalizer is removed
+		Expect(k8sClient.Delete(ctx, crMemcached)).To(Or(Succeed(), Satisfy(apierrors.IsNotFound)))
+	}
+	deployment := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: namespacedName.Name, Namespace: namespacedName.Namespace},
+	}
+	Expect(k8sClient.Delete(ctx, deployment)).To(Or(Succeed(), Satisfy(apierrors.IsNotFound)))
+}

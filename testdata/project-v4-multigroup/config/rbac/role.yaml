@@ -5,14 +5,6 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
-  - ""
-  resources:
-  - pods
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
   - apps
   resources:
   - deployments
@@ -102,10 +94,7 @@ rules:
   resources:
   - busyboxes
   - memcacheds
-  - wordpresses
   verbs:
-  - create
-  - delete
   - get
   - list
   - patch
@@ -129,6 +118,18 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - example.com.testproject.org
+  resources:
+  - wordpresses
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - fiz.testproject.org
   - foo.testproject.org

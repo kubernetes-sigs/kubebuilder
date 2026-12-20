@@ -90,11 +90,11 @@ The `deploy-image` plugin includes the following subcommand:
 When using the `create api` command with this plugin, the following
 files are affected, in addition to the existing Kubebuilder scaffolding:
 
-- `controllers/*_controller_test.go`: Scaffolds tests for the controller.
-- `controllers/*_suite_test.go`: Scaffolds or updates the test suite.
+- `internal/controller/*_controller_test.go`: Scaffolds tests for the controller.
+- `internal/controller/suite_test.go`: Scaffolds or updates the test suite.
 - `api/<version>/*_types.go`: Scaffolds the API specs.
 - `config/samples/*_.yaml`: Scaffolds default values for the custom resource.
-- `main.go`: Updates the file to add the controller setup.
+- `cmd/main.go`: Updates the file to add the controller setup.
 - `config/manager/manager.yaml`: Updates to include environment variables for storing the image.
 
 ## Further resources
