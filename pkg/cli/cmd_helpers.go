@@ -60,7 +60,12 @@ func (e noAvailablePluginError) Error() string {
 func cmdErr(cmd *cobra.Command, err error) {
 	cmd.Long = fmt.Sprintf("%s\nNote: %v", cmd.Long, err)
 	cmd.RunE = errCmdFunc(err)
-	cmd.SetFlagErrorFunc(func(*cobra.Command, error) error {
+	cmd.SetFlagErrorFunc(func(c *cobra.Command, _ error) error {
+		// A flag with a type conflict can miss its value, as in --help --make. The command cannot
+		// run anyway, so show the help the user asked for.
+		if help, _ := c.Flags().GetBool("help"); help && hasConflictValue(c.Flags()) {
+			return pflag.ErrHelp
+		}
 		return err
 	})
 }
@@ -204,7 +209,9 @@ type initHooksResult struct {
 
 // mergeFlagSetInto merges flags from src into dest using AddFlagSet. If a flag name already exists,
 // the flag is not added again; it is stored in duplicateFlags for later sync and the existing
-// Usage is extended. Returns an error if the same flag name is used with a different value type.
+// Usage is extended. Returns an error for the first flag name used with a different value type;
+// the flags after it are still merged, and the conflicting flag then takes any value, so that
+// --help still shows the help.
 // A fallback flag of an external plugin is dropped when another plugin declared the flag
 // in dest. A flag declared after a fallback flag gets no such precedence, so callers merge
 // the fallback flag sets last.
@@ -224,9 +231,6 @@ func mergeFlagSetInto(
 
 	var err error
 	src.VisitAll(func(flag *pflag.Flag) {
-		if err != nil {
-			return
-		}
 		existing := dest.Lookup(flag.Name)
 		if _, wasInDest := destNames[flag.Name]; !wasInDest {
 			firstPluginByFlag[flag.Name] = pluginKey
@@ -244,11 +248,21 @@ func mergeFlagSetInto(
 			return
 		}
 		if existing.Value.Type() != flag.Value.Type() {
-			firstKey := firstPluginByFlag[flag.Name]
-			err = fmt.Errorf(
-				"plugins %q and %q use the same flag name %q but expect different value types: one %s, other %s",
-				firstKey, pluginKey, flag.Name, existing.Value.Type(), flag.Value.Type(),
-			)
+			// Keep the first conflict, and go on, so that the flags after it still get
+			// the plugin in their usage.
+			if err == nil {
+				firstKey := firstPluginByFlag[flag.Name]
+				err = fmt.Errorf(
+					"plugins %q and %q use the same flag name %q but expect different value types: one %s, other %s",
+					firstKey, pluginKey, flag.Name, existing.Value.Type(), flag.Value.Type(),
+				)
+			}
+			// The command fails with the conflict whatever the value is. Take any value, so that
+			// a value only the other type takes, as in --make=custom, does not stop --help.
+			if _, ok := existing.Value.(conflictValue); !ok {
+				keepStringDefault(existing)
+				existing.Value = conflictValue{Value: existing.Value, flags: dest, flag: existing}
+			}
 			return
 		}
 		duplicateFlags[flag.Name] = append(duplicateFlags[flag.Name], flag)
@@ -265,6 +279,75 @@ func mergeFlagSetInto(
 		existing.Usage += " AND for plugin (" + pluginKey + "): " + strings.TrimSpace(flag.Usage)
 	})
 	return err
+}
+
+// conflictValue is the value of a flag that 2 plugins declare with different value types.
+// It keeps the type and the default of the first declaration and takes any value.
+type conflictValue struct {
+	pflag.Value
+	flags *pflag.FlagSet
+	// flag is the flag that holds this value.
+	flag *pflag.Flag
+}
+
+// Set implements pflag.Value and takes any value. A flag that needs a value reads the next arg,
+// so in --make --help the value is --help: it then asks for the help, as the user meant. pflag
+// gives the same value for --make=--help, so that one asks for the help too.
+func (c conflictValue) Set(value string) error {
+	help := c.flags.Lookup("help")
+	if help == c.flag {
+		// The flag is the help flag itself, so it keeps what it is given, as --help gives true.
+		if err := c.Value.Set(value); err != nil {
+			return fmt.Errorf("failed to set the help flag: %w", err)
+		}
+		return nil
+	}
+	// A flag that takes no value, as a boolean, never reads the next arg: its value was given
+	// after an equals sign, as in --make=--help, so it is not a help request.
+	if help == nil || c.flag.NoOptDefVal != "" {
+		return nil
+	}
+	name, asked, hasValue := strings.Cut(value, "=")
+	if name != "--"+help.Name && (help.Shorthand == "" || name != "-"+help.Shorthand) {
+		return nil
+	}
+	if !hasValue {
+		asked = help.NoOptDefVal
+	}
+	if err := help.Value.Set(asked); err != nil {
+		return fmt.Errorf("failed to ask for the help: %w", err)
+	}
+	return nil
+}
+
+// IsBoolFlag keeps the [=true|false] hint of a boolean flag in the help.
+func (c conflictValue) IsBoolFlag() bool {
+	b, ok := c.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
+}
+
+// keepStringDefault adds the default of a string flag to its usage when pflag would no longer
+// show it: pflag hides a default such as "false" or "0" of a value that is not a string value.
+func keepStringDefault(flag *pflag.Flag) {
+	if flag.Value.Type() != "string" {
+		return
+	}
+	switch flag.DefValue {
+	case "false", "0", "<nil>":
+		flag.Usage += fmt.Sprintf(" (default %q)", flag.DefValue)
+	}
+}
+
+// hasConflictValue reports whether the set holds a flag that 2 plugins declare with different
+// value types.
+func hasConflictValue(fs *pflag.FlagSet) bool {
+	found := false
+	fs.VisitAll(func(flag *pflag.Flag) {
+		if _, ok := flag.Value.(conflictValue); ok {
+			found = true
+		}
+	})
+	return found
 }
 
 // isFallbackFlag reports whether the flag was bound by an external plugin
