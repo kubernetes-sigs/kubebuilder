@@ -132,6 +132,7 @@ var _ = Describe("createAPISubcommand", func() {
 				Entry("registry with a port and no tag", "localhost:5000/memcached"),
 				Entry("image with only a digest", "memcached@sha256:"+strings.Repeat("a", 64)),
 				Entry("registry with a port and a digest", "localhost:5000/memcached@sha256:"+strings.Repeat("a", 64)),
+				Entry("image with a sha512 digest", "memcached@sha512:"+strings.Repeat("a", 128)),
 				Entry("registry with an IPv6 address, a port and a tag", "[::1]:5000/memcached:1.6"),
 				Entry("image in a nested path with a tag", "ghcr.io/org/team/memcached:1.6"),
 				Entry("tag that is not a valid label value", "memcached:_dev"),
@@ -157,6 +158,16 @@ var _ = Describe("createAPISubcommand", func() {
 				Entry("tag longer than 128 characters", "memcached:"+strings.Repeat("a", 129)),
 				Entry("image with 2 tags", "memcached:memcached:1.6"),
 				Entry("registry with a port and an image with 2 tags", "localhost:5000/memcached:memcached:1.6"),
+				Entry("empty digest", "memcached@"),
+				Entry("tag and an empty digest", "memcached:1.6@"),
+				Entry("digest with no value", "memcached@sha256"),
+				Entry("digest with an empty value", "memcached@sha256:"),
+				Entry("2 digests", "memcached@sha256:"+strings.Repeat("a", 64)+"@sha256:"+strings.Repeat("b", 64)),
+				Entry("sha256 digest that is too short", "memcached@sha256:"+strings.Repeat("a", 63)),
+				Entry("sha256 digest that is too long", "memcached@sha256:"+strings.Repeat("a", 65)),
+				Entry("sha256 digest with upper-case characters", "memcached@sha256:"+strings.Repeat("A", 64)),
+				Entry("sha256 digest with a character that is not hexadecimal", "memcached@sha256:"+strings.Repeat("g", 64)),
+				Entry("sha512 digest with the length of sha256", "memcached@sha512:"+strings.Repeat("a", 64)),
 			)
 		})
 
