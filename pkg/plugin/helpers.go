@@ -46,16 +46,19 @@ func SplitKey(key string) (string, string) {
 // For example: "deploy-image.my-domain/v1-alpha" wraps "deploy-image.go.kubebuilder.io/v1-alpha".
 // Returns the plugin's own key if nothing matches.
 func GetPluginKeyForConfig(pluginChain []string, p Plugin) string {
-	pluginKey := KeyFor(p)
+	return GetKeyForConfig(pluginChain, KeyFor(p))
+}
 
+// GetKeyForConfig is GetPluginKeyForConfig for a plugin known by its key, such as one
+// the caller cannot import.
+func GetKeyForConfig(pluginChain []string, pluginKey string) string {
 	// Try exact match first
 	if slices.Contains(pluginChain, pluginKey) {
 		return pluginKey
 	}
 
 	// No exact match. Try matching by base name + version to find bundled plugins.
-	pluginName, _ := SplitKey(pluginKey)
-	pluginVersion := p.Version().String()
+	pluginName, pluginVersion := SplitKey(pluginKey)
 
 	// Get base name (part before first dot): "deploy-image.go.kubebuilder.io" -> "deploy-image"
 	baseName := pluginName

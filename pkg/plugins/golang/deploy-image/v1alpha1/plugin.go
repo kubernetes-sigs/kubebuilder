@@ -19,15 +19,14 @@ package v1alpha1
 import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	cfgv3 "sigs.k8s.io/kubebuilder/v4/pkg/config/v3"
-	"sigs.k8s.io/kubebuilder/v4/pkg/model/stage"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugin"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang"
 )
 
-const pluginName = "deploy-image." + golang.DefaultNameQualifier
+const pluginName = golang.DeployImagePluginName
 
 var (
-	pluginVersion            = plugin.Version{Number: 1, Stage: stage.Alpha}
+	pluginVersion            = golang.DeployImagePluginVersion
 	supportedProjectVersions = []config.Version{cfgv3.Version}
 )
 

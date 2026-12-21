@@ -217,6 +217,16 @@ func (p *createAPISubcommand) InjectResource(res *resource.Resource) error {
 		return fmt.Errorf("error validating resource: %w", err)
 	}
 
+	// deploy-image replaces the API and controller that go/v4 scaffolds and sets up its controller
+	// in cmd/main.go: scaffolding them again with go/v4 would replace them and break the build.
+	if p.force && p.scaffoldedByDeployImage() {
+		return fmt.Errorf("%s/%s/%s was scaffolded by the %q plugin: '--force' would replace its API "+
+			"and controller with the go/v4 scaffold and break the build. Edit the scaffolded files instead, "+
+			"or use '--resource=false --controller=true --controller-name=<name>' without '--force' "+
+			"to add another controller",
+			p.resource.Group, p.resource.Version, p.resource.Kind, goPlugin.DeployImagePluginKey())
+	}
+
 	// Options may change the external API domain, so validate the final GVK.
 	if err := p.validateAPI(); err != nil {
 		return err
@@ -281,16 +291,21 @@ func (p *createAPISubcommand) validateController() error {
 	}
 
 	// The resource already records this controller: only an unnamed request with --force
-	// scaffolds the default controller again.
+	// scaffolds the default controller again. InjectResource refuses --force for deploy-image.
 	if unnamed && p.force {
 		return nil
 	}
 	hint := ""
-	if unnamed {
+	if unnamed && !p.scaffoldedByDeployImage() {
 		hint = "; use '--force' to scaffold it again"
 	}
 	return fmt.Errorf("controller with name %q already exists for resource %s/%s/%s%s",
 		newName, p.resource.Group, p.resource.Version, p.resource.Kind, hint)
+}
+
+// scaffoldedByDeployImage reports whether the deploy-image plugin scaffolded the resource.
+func (p *createAPISubcommand) scaffoldedByDeployImage() bool {
+	return goPlugin.HasDeployImageResource(p.config, p.resource.GVK)
 }
 
 func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {

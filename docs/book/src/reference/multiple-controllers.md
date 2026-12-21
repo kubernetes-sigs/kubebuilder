@@ -132,6 +132,7 @@ reconcilers before saving the file again.
 
 **"controller with name ... already exists"**: Controller already exists for this resource. Use a different name.
 To scaffold the default controller again, run the request without `--controller-name` and with `--force`.
+This is refused for a kind that the [deploy-image plugin](../plugins/available/deploy-image-plugin-v1-alpha.md) scaffolded.
 
 **"resource already has controllers defined"**: An unnamed request with
 `--resource=false` asks for the default controller, which is only added along

@@ -97,6 +97,20 @@ files are affected, in addition to the existing Kubebuilder scaffolding:
 - `main.go`: Updates the file to add the controller setup.
 - `config/manager/manager.yaml`: Updates to include environment variables for storing the image.
 
+<aside class="note" role="note">
+<p class="note-title">Scaffolding a kind again</p>
+
+The plugin scaffolds each kind once. After that, the files above are yours to edit:
+
+- `create api --plugins=deploy-image/v1-alpha` for the same kind fails with
+  `the deploy-image plugin already scaffolded the API and controller of <group>/<version>/<kind>`.
+  The plugin has no `--force` flag.
+- `create api --force` for the same kind fails as well.
+- `create api --resource=false --controller=true --controller-name=<name>`, without
+  `--force`, still adds another controller for the kind.
+
+</aside>
+
 ## Further resources
 
 - Check out this [video][video] to see how it works.

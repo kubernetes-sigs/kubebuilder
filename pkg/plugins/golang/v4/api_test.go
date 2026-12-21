@@ -646,6 +646,91 @@ var _ = Describe("createAPISubcommand", func() {
 		Expect(err).To(MatchError(ContainSubstring("both generate FirstMateReconciler")))
 		Expect(cfg.GetResources()).To(Equal(before))
 	})
+
+	// The deploy-image plugin replaces the go/v4 API and controller and sets a Recorder in
+	// cmd/main.go. Scaffolding them again with go/v4 drops the Recorder field and the spec
+	// fields its controller uses, so the project no longer builds.
+	Context("when deploy-image scaffolded the resource", func() {
+		BeforeEach(func() {
+			Expect(cfg.AddResource(resource.Resource{
+				GVK:         resource.GVK{Group: crewGroup, Domain: testIO, Version: "v1", Kind: captainKind},
+				Plural:      captains,
+				API:         &resource.API{CRDVersion: "v1", Namespaced: true},
+				Controllers: &resource.Controllers{{Name: captainCtrl}},
+			})).To(Succeed())
+			// The deploy-image plugin records the resources it scaffolded, with their options
+			Expect(cfg.EncodePluginConfig("deploy-image.go.kubebuilder.io/v1-alpha", map[string]any{
+				"resources": []map[string]any{{
+					"group": crewGroup, "domain": testIO, "version": "v1", "kind": captainKind,
+					"options": map[string]any{"image": "memcached:1.6"},
+				}},
+			})).To(Succeed())
+		})
+
+		DescribeTable("should refuse --force before any file is written",
+			func(doAPI, doController bool, controllerName string) {
+				before, err := cfg.GetResources()
+				Expect(err).NotTo(HaveOccurred())
+
+				subCmd.options.DoAPI = doAPI
+				subCmd.options.DoController = doController
+				subCmd.options.ControllerName = controllerName
+				subCmd.force = true
+
+				err = subCmd.InjectResource(res)
+				Expect(err).To(MatchError(ContainSubstring(
+					`was scaffolded by the "deploy-image.go.kubebuilder.io/v1-alpha" plugin`)))
+				Expect(cfg.GetResources()).To(Equal(before))
+			},
+			Entry("for the controller", false, true, ""),
+			Entry("for the API", true, false, ""),
+			Entry("for the API and controller", true, true, ""),
+			Entry("for the API with a new named controller", true, true, captainBackup),
+			Entry("for a new named controller", false, true, captainBackup),
+		)
+
+		It("should not suggest --force when the default controller exists", func() {
+			subCmd.options.DoController = true
+
+			err := subCmd.InjectResource(res)
+			Expect(err).To(MatchError(ContainSubstring(`controller with name "captain" already exists`)))
+			Expect(err.Error()).NotTo(ContainSubstring("--force"))
+		})
+
+		It("should allow a new named controller without --force", func() {
+			subCmd.options.DoController = true
+			subCmd.options.ControllerName = captainBackup
+
+			Expect(subCmd.InjectResource(res)).To(Succeed())
+		})
+
+		It("should allow --force for an external API that shares the group, version and kind", func() {
+			subCmd.options.DoController = true
+			subCmd.options.ControllerName = "captain-external"
+			subCmd.options.ExternalAPIPath = "example.com/external/api/v1"
+			subCmd.options.ExternalAPIDomain = "external.io"
+			subCmd.force = true
+
+			Expect(subCmd.InjectResource(res)).To(Succeed())
+			Expect(res.Domain).To(Equal("external.io"))
+		})
+
+		It("should allow --force for a kind deploy-image did not scaffold", func() {
+			Expect(cfg.AddResource(resource.Resource{
+				GVK:         resource.GVK{Group: crewGroup, Domain: testIO, Version: "v1", Kind: frigateKind},
+				Plural:      frigates,
+				API:         &resource.API{CRDVersion: "v1", Namespaced: true},
+				Controllers: &resource.Controllers{{Name: "frigate"}},
+			})).To(Succeed())
+			subCmd.options.DoAPI = true
+			subCmd.options.DoController = true
+			subCmd.force = true
+			res.Kind = frigateKind
+			res.Plural = frigates
+
+			Expect(subCmd.InjectResource(res)).To(Succeed())
+		})
+	})
 })
 
 var _ = Describe("validateController", func() {

@@ -191,21 +191,7 @@ func (p *createAPISubcommand) InjectResource(res *resource.Resource) error {
 
 // scaffoldedBefore reports whether the plugin configuration of the project already lists the resource.
 func (p *createAPISubcommand) scaffoldedBefore() bool {
-	keys := []string{plugin.GetPluginKeyForConfig(p.config.GetPluginChain(), Plugin{}), plugin.KeyFor(Plugin{})}
-	for _, key := range keys {
-		cfg := PluginConfig{}
-		if err := p.config.DecodePluginConfig(key, &cfg); err != nil {
-			continue
-		}
-		for _, scaffolded := range cfg.Resources {
-			if scaffolded.Group == p.resource.Group && scaffolded.Version == p.resource.Version &&
-				scaffolded.Kind == p.resource.Kind {
-				return true
-			}
-		}
-	}
-
-	return false
+	return goPlugin.HasDeployImageResource(p.config, p.resource.GVK)
 }
 
 func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
@@ -323,7 +309,7 @@ func (p *createAPISubcommand) PostScaffold() error {
 	if p.runMake && p.resource.HasAPI() {
 		err = util.RunCmd("Running make", "make", "generate")
 		if err != nil {
-			return fmt.Errorf("ailed running make generate: %w", err)
+			return fmt.Errorf("failed running make generate: %w", err)
 		}
 	}
 
