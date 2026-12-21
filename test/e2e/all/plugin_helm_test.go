@@ -17,6 +17,7 @@ limitations under the License.
 package all
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -336,9 +337,13 @@ var _ = Describe("kubebuilder", func() {
 			expectHealthProbeServer(kbc, "", healthProbeServer{port: ownPort})
 		})
 
-		It("should generate a namespeced runnable project using webhooks and installed with the HelmChart, "+
-			"with labels and annotations set in the values", func() {
+		It("upgrades labels and manager environment variables in a namespaced project with webhooks", func() {
 			helpers.GenerateV4Namespaced(kbc)
+
+			By("adding an optional variable alongside the required WATCH_NAMESPACE")
+			Expect(pluginutil.ReplaceInFile(managerManifest(kbc), "        env:", `        env:
+        - name: LOG_LEVEL
+          value: info`)).To(Succeed())
 
 			By("building installer and generating helm chart")
 			Expect(kbc.Make("build-installer")).To(Succeed())
@@ -359,6 +364,7 @@ var _ = Describe("kubebuilder", func() {
 			namePrefix := "e2e-" + kbc.TestSuffix
 			helpers.ValidateHelmMetadataValues(kbc, namePrefix)
 			helpers.ValidateHelmUpgradeOfPodLabel(kbc, namePrefix)
+			checkManagerEnvUpgrades(kbc, namePrefix)
 		})
 
 		It("should delete CRDs on helm uninstall when crd.keep=false", func() {
@@ -449,6 +455,67 @@ func chartFile(kbc *utils.TestContext, path ...string) string {
 func removeHealthProbeFlag(kbc *utils.TestContext) {
 	Expect(pluginutil.ReplaceRegexInFile(managerManifest(kbc),
 		`(?m)^[ \t]*- --health-probe-bind-address=:8081\n`, "")).To(Succeed())
+}
+
+func checkManagerEnvUpgrades(kbc *utils.TestContext, release string) {
+	const namespaceFromPod = `{
+		"name":"WATCH_NAMESPACE",
+		"valueFrom":{"fieldRef":{"apiVersion":"v1","fieldPath":"metadata.namespace"}}
+	}`
+	deployment := "deployment/" + release + "-controller-manager"
+	expectEnv := func(want string) {
+		_, err := kbc.Kubectl.CommandInNamespace("rollout", "status", deployment,
+			"--timeout="+helpers.DefaultTimeout.String())
+		Expect(err).NotTo(HaveOccurred())
+		env, err := kbc.Kubectl.Get(true, deployment, "-o",
+			`jsonpath={.spec.template.spec.containers[?(@.name=="manager")].env}`)
+		Expect(err).NotTo(HaveOccurred())
+		var actual, expected []map[string]any
+		Expect(json.Unmarshal([]byte(env), &actual)).To(Succeed())
+		Expect(json.Unmarshal([]byte(want), &expected)).To(Succeed())
+		Expect(actual).To(ConsistOf(expected))
+	}
+
+	By("checking the defaults from the manager manifest")
+	expectEnv(`[{"name":"LOG_LEVEL","value":"info"},` + namespaceFromPod + `]`)
+
+	By("pinning the namespace, changing a default and adding a variable by name")
+	Expect(kbc.HelmUpgradeRelease("manager.env.WATCH_NAMESPACE="+kbc.Kubectl.Namespace,
+		"manager.env.LOG_LEVEL=debug", "manager.env.DEBUG=true")).To(Succeed())
+	expectEnv(fmt.Sprintf(`[
+		{"name":"LOG_LEVEL","value":"debug"},
+		{"name":"WATCH_NAMESPACE","value":%q},
+		{"name":"DEBUG","value":"true"}
+	]`, kbc.Kubectl.Namespace))
+
+	By("creating required sources in the release namespace")
+	removeSource := func(name string) {
+		_, err := kbc.Kubectl.Delete(true, name, "--ignore-not-found")
+		Expect(err).NotTo(HaveOccurred())
+	}
+	_, err := kbc.Kubectl.CommandInNamespace("create", "configmap", "settings", "--from-literal=mode=test")
+	Expect(err).NotTo(HaveOccurred())
+	defer removeSource("configmap/settings")
+	_, err = kbc.Kubectl.CommandInNamespace("create", "secret", "generic", "credentials", "--from-literal=token=test")
+	Expect(err).NotTo(HaveOccurred())
+	defer removeSource("secret/credentials")
+
+	By("removing a default, restoring the namespace source and reading the new resources")
+	// Resetting the release also discards the controller image flags used at install time.
+	repository, tag, found := strings.Cut(kbc.ImageName, ":")
+	Expect(found).To(BeTrue())
+	_, err = kbc.Run(kbc.HelmCommand("upgrade", release, "dist/chart",
+		"--namespace", kbc.Kubectl.Namespace, "--reset-values",
+		"--set-string", "manager.image.repository="+repository, "--set-string", "manager.image.tag="+tag,
+		"--set", "manager.env.LOG_LEVEL=null", "--set", "manager.env.DEBUG=false",
+		"--set", "manager.env.MODE.configMapKeyRef.name=settings,manager.env.MODE.configMapKeyRef.key=mode",
+		"--set", "manager.env.TOKEN.secretKeyRef.name=credentials,manager.env.TOKEN.secretKeyRef.key=token"))
+	Expect(err).NotTo(HaveOccurred())
+	expectEnv(`[` + namespaceFromPod + `,
+        {"name":"DEBUG","value":"false"},
+        {"name":"MODE","valueFrom":{"configMapKeyRef":{"name":"settings","key":"mode"}}},
+        {"name":"TOKEN","valueFrom":{"secretKeyRef":{"name":"credentials","key":"token"}}}
+    ]`)
 }
 
 func runHealthProbeSteps(kbc *utils.TestContext, steps []healthProbeStep) {

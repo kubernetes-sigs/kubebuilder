@@ -173,9 +173,6 @@ spec:
         - --webhook-cert-path=/tmp/k8s-webhook-server/serving-certs/tls.crt
         - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs/tls.crt
         - --leader-elect
-        env:
-        - name: BUSYBOX_IMAGE
-          value: busybox:1.36.1
         image: controller:latest
         imagePullPolicy: IfNotPresent
         resources:
@@ -217,8 +214,7 @@ spec:
 				"{{- if and .Values.certManager.enabled .Values.webhook.enabled }}\n" +
 					"        - --webhook-cert-path=/tmp/k8s-webhook-server/serving-certs/tls.crt"))
 			Expect(result).To(ContainSubstring("{{- range .Values.manager.args }}"))
-			Expect(result).NotTo(ContainSubstring("BUSYBOX_IMAGE"))
-			Expect(result).NotTo(ContainSubstring("MEMCACHED_IMAGE"))
+			Expect(result).To(ContainSubstring(".managerEnv"))
 			Expect(result).To(ContainSubstring(
 				`image: "{{ .Values.manager.image.repository | default "controller" }}` +
 					`{{- if not (contains "@" (.Values.manager.image.repository | default "controller")) }}` +
@@ -3077,11 +3073,6 @@ spec:
       - name: controller-test
         image: controller:latest
         imagePullPolicy: Always
-        env:
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
         args:
         - --leader-elect
         - --health-probe-bind-address=:8081
@@ -3120,10 +3111,7 @@ spec:
 			Expect(result).To(ContainSubstring("{{- if .Values.manager.resources }}"))
 			Expect(result).To(ContainSubstring("{{- toYaml .Values.manager.resources | nindent"))
 
-			// Env list + envOverrides (--set). Secret refs go in env list.
-			Expect(result).To(ContainSubstring(".Values.manager.env"))
-			Expect(result).To(ContainSubstring("toYaml .Values.manager.env"))
-			Expect(result).To(ContainSubstring("envOverrides"))
+			Expect(result).To(ContainSubstring(".managerEnv"))
 
 			// Should template args
 			Expect(result).To(ContainSubstring("{{- range .Values.manager.args }}"))

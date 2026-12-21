@@ -584,21 +584,18 @@ spec:
       containers:
       - args:
         - --leader-elect
-        env:
-        - name: MY_VAR
-          value: hello
         image: controller:latest
         name: manager
         resources:
           limits:
             cpu: 500m`
 
-		result := templateEnvironmentVariables(yaml, containerNameIn(yaml))
+		result := templateEnvironmentVariables(yaml, containerNameIn(yaml), "operator")
 
 		By("the Helm env directive should be indented, not at column 0")
 		for line := range strings.SplitSeq(result, "\n") {
 			trimmed := strings.TrimSpace(line)
-			if strings.Contains(trimmed, ".Values.manager.env") && !strings.HasPrefix(trimmed, "#") {
+			if strings.Contains(trimmed, "operator.managerEnv") && !strings.HasPrefix(trimmed, "#") {
 				_, indent := LeadingWhitespace(line)
 				Expect(indent).To(BeNumerically(">", 0),
 					"Helm env directive must not be at indent 0: %q", line)
@@ -613,7 +610,7 @@ spec:
 		lines := strings.Split(result, "\n")
 		rangeContent := strings.Join(lines[start:end+1], "\n")
 		Expect(rangeContent).To(ContainSubstring("name: manager"))
-		Expect(rangeContent).To(ContainSubstring(".Values.manager.env"))
+		Expect(rangeContent).To(ContainSubstring("operator.managerEnv"))
 	})
 })
 

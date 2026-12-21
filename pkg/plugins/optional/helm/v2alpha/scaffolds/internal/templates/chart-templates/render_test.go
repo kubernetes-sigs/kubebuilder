@@ -104,3 +104,11 @@ func (f *helperTemplate) SetTemplateDefaults() error {
 	f.TemplateBody = "{{`begin[" + f.body + "]end`}}"
 	return nil
 }
+
+// helperOutput returns the text between the markers added by helperTemplate.
+func helperOutput(rendered map[string]string) string {
+	output := rendered["templates/helper.yaml"]
+	ExpectWithOffset(1, output).To(HavePrefix("begin["))
+	ExpectWithOffset(1, output).To(HaveSuffix("]end"))
+	return strings.TrimSuffix(strings.TrimPrefix(output, "begin["), "]end")
+}

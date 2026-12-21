@@ -80,20 +80,6 @@ spec:
         {{- end }}
         command:
         - /manager
-        env:
-        {{- if or .Values.manager.env (and (kindIs "map" .Values.manager.envOverrides) (not (empty .Values.manager.envOverrides))) }}
-          {{- if .Values.manager.env }}
-          {{- toYaml .Values.manager.env | nindent 10 }}
-          {{- end }}
-          {{- if kindIs "map" .Values.manager.envOverrides }}
-          {{- range $name, $value := .Values.manager.envOverrides }}
-          - name: {{ $name }}
-            value: {{ $value | quote }}
-          {{ end }}
-          {{- end }}
-          {{- else }}
-          []
-          {{- end }}
         image: "{{ .Values.manager.image.repository | default "controller" }}{{- if not (contains "@" (.Values.manager.image.repository | default "controller")) }}:{{ .Values.manager.image.tag | default .Chart.AppVersion }}{{- end }}"
         {{- with .Values.manager.image.pullPolicy }}
         imagePullPolicy: {{ . }}
@@ -147,6 +133,9 @@ spec:
             name: webhook-certs
             readOnly: true
           {{- end }}
+        {{- with include "project-v4-with-plugins.managerEnv" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
       securityContext:
         {{- if .Values.manager.podSecurityContext }}
         {{- toYaml .Values.manager.podSecurityContext | nindent 8 }}

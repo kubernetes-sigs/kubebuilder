@@ -86,7 +86,7 @@ func (e *Extractor) Extract(resources *ResourceSet, projectName string) (*Extrac
 	}
 
 	if resources.Deployment != nil {
-		e.deploymentExtractor.RemoveExtractedVolumes(resources.Deployment)
+		e.deploymentExtractor.RemoveExtractedFields(resources.Deployment)
 	}
 
 	// The chart renders these two values with tpl, so their pod selectors follow nameOverride and

@@ -41,7 +41,7 @@ func templateDeploymentFields(detectedPrefix, chartName, containerName, yamlCont
 	yamlContent = templateReplicas(yamlContent)
 	yamlContent = templateImageReference(yamlContent, containerName)
 	yamlContent = TemplateServiceAccountNameInDeployment(detectedPrefix, chartName, yamlContent)
-	yamlContent = templateEnvironmentVariables(yamlContent, containerName)
+	yamlContent = templateEnvironmentVariables(yamlContent, containerName, chartName)
 	yamlContent = templateImagePullSecrets(yamlContent)
 	yamlContent = templatePodSecurityContext(yamlContent)
 	yamlContent = templateContainerSecurityContext(yamlContent, containerName)
@@ -183,75 +183,15 @@ func FailOnExcludedPodName(
 	return strings.Join(slices.Insert(lines, metadataLine, check), "\n")
 }
 
-func templateEnvironmentVariables(yamlContent, containerName string) string {
-	managerStartLine, managerEndLine := FindManagerContainerRange(yamlContent, containerName)
-	if managerStartLine < 0 {
-		return yamlContent
-	}
-
-	lines := strings.Split(yamlContent, "\n")
-	for i := range lines {
-		if i < managerStartLine || i > managerEndLine {
-			continue
-		}
-		if strings.TrimSpace(lines[i]) != "env:" {
-			continue
-		}
-
-		indentStr, indentLen := LeadingWhitespace(lines[i])
-		end := i + 1
-		for ; end < len(lines); end++ {
-			trimmed := strings.TrimSpace(lines[end])
-			if trimmed == "" {
-				break
-			}
-			lineIndent := len(lines[end]) - len(strings.TrimLeft(lines[end], " \t"))
-			if lineIndent < indentLen {
-				break
-			}
-			if lineIndent == indentLen && !strings.HasPrefix(trimmed, "-") {
-				break
-			}
-		}
-
-		nextLine := ""
-		if i+1 < len(lines) {
-			nextLine = lines[i+1]
-		}
-		if strings.Contains(nextLine, ".Values.manager.env") || strings.Contains(nextLine, "envOverrides") {
-			return yamlContent
-		}
-
-		childIndent := indentStr + "  "
-		childIndentWidth := strconv.Itoa(len(childIndent))
-		// Env list + envOverrides (CLI --set). Secret refs go in env list.
-		hasEnv := `{{- if or .Values.manager.env (and (kindIs "map" .Values.manager.envOverrides) ` +
-			`(not (empty .Values.manager.envOverrides))) }}`
-		block := make([]string, 0, 22)
-		block = append(block,
-			indentStr+"env:",
-			indentStr+hasEnv,
-			childIndent+`{{- if .Values.manager.env }}`,
-			childIndent+"{{- toYaml .Values.manager.env | nindent "+childIndentWidth+" }}",
-			childIndent+`{{- end }}`,
-			childIndent+`{{- if kindIs "map" .Values.manager.envOverrides }}`,
-			childIndent+`{{- range $name, $value := .Values.manager.envOverrides }}`,
-			childIndent+`- name: {{ $name }}`,
-			childIndent+`  value: {{ $value | quote }}`,
-			childIndent+`{{ end }}`,
-			childIndent+`{{- end }}`,
-			childIndent+`{{- else }}`,
-			childIndent+"[]",
-			childIndent+`{{- end }}`,
-		)
-
-		newLines := append([]string{}, lines[:i]...)
-		newLines = append(newLines, block...)
-		newLines = append(newLines, lines[end:]...)
-		return strings.Join(newLines, "\n")
-	}
-
-	return yamlContent
+// The extractor removed env and envFrom before the Deployment was serialized.
+func templateEnvironmentVariables(yamlContent, containerName, chartName string) string {
+	return applyToManagerContainer(yamlContent, containerName, func(container string) string {
+		prefix, _ := LeadingWhitespace(container)
+		indent := prefix + "  "
+		return container + "\n" + indent + "{{- with include \"" + chartName + ".managerEnv\" . | trim }}" +
+			"\n" + indent + "{{- . | nindent " + strconv.Itoa(len(indent)) + " }}" +
+			"\n" + indent + "{{- end }}"
+	})
 }
 
 func templateResources(yamlContent, containerName string) string {

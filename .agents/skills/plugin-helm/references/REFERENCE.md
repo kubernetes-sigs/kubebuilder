@@ -11,8 +11,12 @@
 - [Helm Best Practices - Custom Resource Definitions](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/)
 - [Helm Best Practices - Values](https://helm.sh/docs/chart_best_practices/values/)
 - [Helm Best Practices - Templates](https://helm.sh/docs/chart_best_practices/templates/)
+- [Helm values and deletion](https://helm.sh/docs/chart_template_guide/values_files/)
+- [Helm upgrade flags](https://helm.sh/docs/helm/helm_upgrade/)
 
 ### Kubernetes Resources
+- [Dependent environment variables](https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/)
+- [Pod API](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)
 - [Kubernetes Operator Pattern](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/)
 - [Kubernetes Documentation Style Guide](https://kubernetes.io/docs/contribute/style/style-guide/)
 - [Kubernetes API Conventions](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md)

@@ -383,8 +383,7 @@ var _ = Describe("Labels, annotations and selectors set from the values (rendere
     tag: v9
   args: [--zap-devel]
   env:
-  - name: EXTRA
-    value: "yes"
+    EXTRA: "yes"
   resources:
     limits:
       cpu: 900m

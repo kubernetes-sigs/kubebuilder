@@ -100,6 +100,28 @@ func (c *ChartConverter) ManagerPodSelector() (matchLabels, matchExpressions []s
 		c.templater.RenderMatchExpressions(expressions, c.resources.Deployment)
 }
 
+// ManagerEnvReferences indexes the Secrets and ConfigMaps the chart renames in the manager's
+// namespace. Both env and envFrom use the built name and kind to look up the rendered name.
+func (c *ChartConverter) ManagerEnvReferences() map[string]string {
+	if c.resources == nil || c.resources.Deployment == nil {
+		return nil
+	}
+	references := make(map[string]string)
+	for _, resource := range c.resources.Other {
+		kind := resource.GetKind()
+		if resource.GetAPIVersion() != "v1" || (kind != "Secret" && kind != "ConfigMap") {
+			continue
+		}
+		if namespace := resource.GetNamespace(); namespace != "" && namespace != c.templater.GetManagerNamespace() {
+			continue
+		}
+		if name, changed := c.templater.RenderResourceName(resource); changed {
+			references[kind+"/"+resource.GetName()] = name
+		}
+	}
+	return references
+}
+
 // MetricsService returns the name of the metrics Service and the selector lines that find it. It
 // returns defaultName and false when config/ has no metrics Service.
 func (c *ChartConverter) MetricsService(defaultName string) (string, []string, bool) {

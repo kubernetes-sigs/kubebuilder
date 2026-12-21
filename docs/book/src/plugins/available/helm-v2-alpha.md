@@ -38,9 +38,9 @@ uses the latest `dist/install.yaml`. On the first run, the command also adds Hel
 
 ### Regenerate the chart
 
-Run the same command after you change your project. The plugin always regenerates the templates
-that come from the kustomize output, and `templates/_labels.tpl`, which holds the helpers for labels
-and annotations. Do not edit `_labels.tpl`; put your own helpers in another file.
+Run the same command after you change your project. The plugin regenerates the templates
+from the kustomize output, including `templates/_labels.tpl` and `templates/_manager-env.tpl`.
+Put your own helpers in another file.
 
 The plugin never overwrites `Chart.yaml`. It also keeps these files, which you may have edited:
 
@@ -94,6 +94,7 @@ The chart layout mirrors your `config/` directory:
 └── templates/
     ├── NOTES.txt
     ├── _helpers.tpl
+    ├── _manager-env.tpl         # Manager environment (always regenerated)
     ├── _labels.tpl              # Helpers for labels and annotations (always regenerated)
     ├── rbac/
     │   ├── controller-manager.yaml
@@ -314,6 +315,131 @@ values. The plugin finds it by the `control-plane: controller-manager` label, th
 
 A value for that annotation in `manager.annotations` or `manager.pod.annotations` changes only the
 rendered annotation. It does not change which container the plugin applies the values to.
+
+### Manager environment variables
+
+The plugin writes the manager's environment variables to `manager.env` in `values.yaml`.
+Run `helm show values ./dist/chart` to see the defaults. If the manager has no variables,
+the file shows a commented example.
+
+Regenerating the chart keeps your existing `values.yaml`. To refresh the defaults from
+`config/`, back up your changes before you [regenerate the chart](#regenerate-the-chart) with `--force`.
+
+#### Add or override a variable
+
+Set one variable by name. For example, if your chart sets `MEMCACHED_IMAGE`, change
+the image on an existing release and keep the other release settings.
+
+```bash
+$ helm upgrade my-release ./dist/chart --namespace my-project-system \
+  --reuse-values --set-string manager.env.MEMCACHED_IMAGE=memcached:1.6.27
+```
+
+You can make the same change in a separate file named `release.yaml`.
+
+```yaml
+manager:
+  env:
+    MEMCACHED_IMAGE: "memcached:1.6.27"
+```
+
+Apply the file and add `LOG_LEVEL` in the same command.
+
+```bash
+$ helm upgrade my-release ./dist/chart --namespace my-project-system \
+  --reuse-values -f release.yaml --set manager.env.LOG_LEVEL=debug
+```
+
+Helm keeps the other variables, including any that use `valueFrom`.
+Use `--set-string` to keep leading zeros or large numbers. Quote keys such as `"ON"` and
+`"Y"` in YAML so Helm reads them as names.
+
+#### Reference another variable
+
+Kubernetes [expands references](https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/)
+to earlier variables in the container's `env` list. The chart lists plain values and
+`valueFrom` sources first, then orders the remaining variables by their dependencies.
+When several variables are ready, the chart picks the first one alphabetically.
+
+For example, the chart places `POD_NAME` before `OTEL_RESOURCE_ATTRIBUTES` so Kubernetes
+can substitute the pod name.
+
+```yaml
+manager:
+  env:
+    POD_NAME:
+      fieldRef:
+        fieldPath: metadata.name
+    OTEL_RESOURCE_ATTRIBUTES: "k8s.pod.name=$(POD_NAME)"
+```
+
+References can form a chain. If `HOST` is `$(BASE)` and `API_URL` is `https://$(HOST)`,
+the chart lists `BASE`, `HOST`, then `API_URL`. Use `$$(NAME)` for a literal `$(NAME)`.
+
+Avoid circular references. The chart lists variables in a cycle and those that depend
+on it last, in name order. Kubernetes can leave unresolved references as literal text.
+
+#### Use a Secret or ConfigMap
+
+Put a [Kubernetes environment variable source](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)
+under the variable name. The chart adds `valueFrom`. For example, read `TOKEN` from the
+`credentials` Secret in the release namespace.
+
+```yaml
+manager:
+  env:
+    TOKEN:
+      secretKeyRef:
+        name: credentials
+        key: token
+```
+
+Helm [merges maps](https://helm.sh/docs/chart_template_guide/values_files/).
+To read `WATCH_NAMESPACE` from a ConfigMap, clear the existing `fieldRef` in the same file.
+
+```yaml
+manager:
+  env:
+    WATCH_NAMESPACE:
+      fieldRef: null
+      configMapKeyRef:
+        name: settings
+        key: namespace
+```
+
+To set a namespace directly, use `--set manager.env.WATCH_NAMESPACE=team-a`.
+Helm can warn about the change in type. Check that the manager has permission to watch that namespace.
+
+#### How to unset a variable
+
+Set the variable to `null`. For example, `--set manager.env.LOG_LEVEL=null` removes
+`LOG_LEVEL` from the manager's `env` list. An empty string keeps the variable.
+If a ConfigMap or Secret also supplies the name through `envFrom`, its value can become visible.
+
+Use `--set manager.env=null` to clear the list only if the manager can run without those
+variables. A manager generated with `--namespaced` requires `WATCH_NAMESPACE`.
+
+If this chart is a dependency, some Helm versions ignore `null` in the parent chart's
+`values.yaml`. Pass the override with `-f` or `--set` instead. For example, for a dependency
+named `operator`, use `--set operator.manager.env.LOG_LEVEL=null`.
+
+<aside class="warning" role="note">
+<p class="note-title">Reusing values can keep a variable</p>
+
+With `--reuse-values`, Helm can keep a previous setting even when you pass `null`.
+With `--reset-then-reuse-values`, Helm can restore the chart default.
+
+</aside>
+
+To remove a variable on upgrade, put **all** settings you want to keep in `release.yaml`,
+including the manager image. Preview the change, then upgrade with `--reset-values`.
+
+```bash
+$ helm template my-release ./dist/chart --namespace my-project-system \
+  -f release.yaml --set manager.env.LOG_LEVEL=null
+$ helm upgrade my-release ./dist/chart --namespace my-project-system \
+  --reset-values -f release.yaml --set manager.env.LOG_LEVEL=null
+```
 
 ### Manager arguments
 
