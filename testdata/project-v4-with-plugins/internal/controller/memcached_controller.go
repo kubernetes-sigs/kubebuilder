@@ -665,6 +665,10 @@ func imageForMemcached() (string, error) {
 // SetupWithManager sets up the controller with the Manager. The controller watches the Memcached and
 // the Deployment that the Memcached owns. A change of either of them runs the reconcile.
 func (r *MemcachedReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Recorder == nil {
+		r.Recorder = mgr.GetEventRecorder("memcached-controller")
+	}
+
 	return ctrl.NewControllerManagedBy(mgr).
 		// Run the reconcile when a Memcached is created, updated or deleted
 		For(&examplecomv1alpha1.Memcached{}).

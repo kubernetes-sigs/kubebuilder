@@ -138,11 +138,6 @@ func (s *apiScaffolder) Scaffold() error {
 		return fmt.Errorf("error updating controller: %w", err)
 	}
 
-	defaultMainPath := "cmd/main.go"
-	if err := s.updateMainByAddingEventRecorder(defaultMainPath); err != nil {
-		return fmt.Errorf("error updating main.go: %w", err)
-	}
-
 	if err := scaffold.Execute(
 		&controllers.ControllerTest{Port: s.port},
 	); err != nil {
@@ -201,29 +196,6 @@ func (s *apiScaffolder) scaffoldCreateAPI() error {
 	if err := s.scaffoldCreateAPIFromKustomize(); err != nil {
 		return fmt.Errorf("error scaffolding kustomize manifests for the new API: %w", err)
 	}
-	return nil
-}
-
-// TODO: replace this implementation by creating its own MainUpdater
-// which will have its own controller template which set the recorder so that we can use it
-// in the reconciliation to create an event inside for the finalizer
-func (s *apiScaffolder) updateMainByAddingEventRecorder(defaultMainPath string) error {
-	controllerPackage := "controller"
-	if s.config.IsMultiGroup() && s.resource.Group != "" {
-		controllerPackage = s.resource.PackageName() + "controller"
-	}
-
-	if err := util.InsertCode(
-		defaultMainPath,
-		fmt.Sprintf(
-			`(&%s.%sReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),`, controllerPackage, s.resource.Kind),
-		fmt.Sprintf(recorderTemplate, strings.ToLower(s.resource.Kind)),
-	); err != nil {
-		return fmt.Errorf("error scaffolding event recorder in %q: %w", defaultMainPath, err)
-	}
-
 	return nil
 }
 
@@ -362,9 +334,6 @@ const portTemplate = `
 							Name:          %s,
 							Protocol:      corev1.ProtocolTCP,
 						}},`
-
-const recorderTemplate = `
-		Recorder: mgr.GetEventRecorder("%s-controller"),`
 
 // envVarTemplate writes the image as a quoted string, so that YAML does not read an image such as
 // [fd00::1]:5000/busybox:v1 as a list.
