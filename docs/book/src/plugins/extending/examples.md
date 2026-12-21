@@ -1,8 +1,14 @@
 # Examples of external plugins
 
-This page tracks examples of external plugins built by the community that integrate with
-Kubebuilder. These plugins extend or complement Kubebuilder's scaffolding
-engine and are maintained independently by their respective authors.
+These projects [chain an external plugin](./external-plugins.md#example-cli-commands)
+with a built-in plugin to customize the files Kubebuilder generates.
+
+## Community plugins
+
+| Project | Usage |
+|---------|-------|
+| [CAPNICo](https://github.com/dsx-ai-factory/cluster-api-provider-nico) | Runs [`capnico-layout/v1`][capnico] after `go/v4` to move controllers and tests to `controllers/` and update imports. |
+| [Ocular](https://github.com/crashappsec/ocular) | Runs a [Helm plugin][ocular] after `helm/v2-alpha` to customize chart metadata and templates. |
 
 <aside class="note" role="note">
 <p class="note-title">Note</p>
@@ -12,48 +18,8 @@ supported by the Kubebuilder project. Please refer to each plugin's
 repository for documentation, support, and compatibility information.
 </aside>
 
----
+To build your own CLI with Kubebuilder's Go packages, see
+[projects that use Kubebuilder as a library](./library-examples.md).
 
-## What counts as a Kubebuilder plugin?
-
-A Kubebuilder **plugin** integrates with the Kubebuilder CLI either as an in-process Go plugin implementing the [`plugin.Plugin`][plugin-interface] interface, or as an external plugin executable using the [External Plugins][external-plugins] protocol.
-
-This design allows projects to build solutions that generate code with the Kubebuilder CLI, provide new scaffolds, or customize existing scaffolding by chaining with default subcommands (such as `kubebuilder init` or `kubebuilder create api`). See the [plugins][plugins-page] page for details.
-
-Note that Kubebuilder can also be used as a library by other tooling. For example, Kubebuilder provides core functionality for tools like Operator SDK. This is different from creating a plugin that integrates directly with the Kubebuilder CLI. Because of that distinction, projects that use Kubebuilder solely as a library are not listed here.
-
----
-
-## Community plugins
-
-| Plugin | Language | Description |
-|--------|----------|-------------|
-| [rust-operator-plugins][rust-plugin] | Rust | Scaffolds Rust-based Kubernetes operators using the Kubebuilder plugin interface |
-| [kubebuilder-initializer-plugin][initializer-plugin] | Go | Adds opinionated project initialization steps on top of the default Kubebuilder scaffolding |
-| [operator-builder][operator-builder] | Go | A Kubebuilder plugin to accelerate the development of Kubernetes Operators |
-
----
-
-## Experimental / proof of concept plugins
-
-The following repositories demonstrate the Kubebuilder plugin interface and
-may serve as useful references when building your own plugin, but are not
-actively maintained for production use.
-
-| Plugin | Language | Description |
-|--------|----------|-------------|
-| [kb-js-plugin][js-plugin] | JavaScript | Proof of concept for scaffolding JavaScript-based operators |
-| [POC-Phase2-Plugins][poc-phase2] | Go | Early proof of concept for the Kubebuilder plugin system |
-| [plugin-testing-poc][plugin-testing-poc] | Go | Proof of concept for plugin testing infrastructure |
-
----
-
-[plugin-interface]: https://pkg.go.dev/sigs.k8s.io/kubebuilder/v4/pkg/plugin#Plugin
-[external-plugins]: ./external-plugins.md
-[plugins-page]: ../plugins.md
-[rust-plugin]: https://github.com/SystemCraftsman/rust-operator-plugins
-[initializer-plugin]: https://github.com/astrokube/kubebuilder-initializer-plugin
-[operator-builder]: https://github.com/nukleros/operator-builder
-[js-plugin]: https://github.com/Eileen-Yu/kb-js-plugin
-[poc-phase2]: https://github.com/rashmigottipati/POC-Phase2-Plugins
-[plugin-testing-poc]: https://github.com/everettraven/plugin-testing-poc
+[capnico]: https://github.com/dsx-ai-factory/cluster-api-provider-nico/tree/main/hack/kubebuilder/plugins/capnico-layout/v1
+[ocular]: https://github.com/crashappsec/ocular/tree/main/hack/kubebuilder-helm-patch
