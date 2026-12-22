@@ -28,29 +28,23 @@ And then, you will also be able to use custom plugins and options currently or i
 
 ## Options to Extend
 
-Extending Kubebuilder can be achieved in two main ways:
+1. **Build your own CLI with Kubebuilder as a library.** Import Kubebuilder's
+   Go packages to choose the commands and plugins your CLI provides.
+   For example, [Operator SDK][sdk] combines the [Kustomize plugin][kustomize-plugin]
+   with its Ansible and Helm plugins. [Build a CLI that scaffolds a Go project][extending-cli]
+   or explore [projects that use Kubebuilder as a library](./extending/library-examples.md).
 
-1. **Extending CLI features and Plugins**:
-   You can import and build upon existing Kubebuilder plugins to [extend
-   its features and plugins][extending-cli]. This is useful when you need to add specific
-   features to a tool that already benefits from Kubebuilder's scaffolding system.
-   For example, [Operator SDK][sdk] leverages the [kustomize plugin][kustomize-plugin]
-   to provide language support for tools like Ansible or Helm. This allows the project
-   to focus strictly on maintaining what is language-specific.
+2. **Run an external plugin with `kubebuilder`.** Write an executable in any
+   language and select it with `--plugins` to customize the files Kubebuilder
+   generates. [Try the Go plugin that adds Prometheus monitoring][external-plugins]
+   or explore [community plugins](./extending/examples.md).
 
-2. **Creating External Plugins**:
-   You can build standalone, independent plugins as binaries. These plugins can be written in any
-   language and should follow an execution pattern that Kubebuilder recognizes. For more information,
-   see [Creating external plugins][external-plugins].
+Learn how to [write end-to-end tests for your plugin](./extending/testing-plugins.md)
+to run its commands, check the generated files and verify that the controller
+runs in a Kubernetes cluster.
 
-For further details on how to extend Kubebuilder, explore the following sections:
-
-- [CLI and Plugins](./extending/extending_cli_features_and_plugins.md) to learn how to extend CLI features and plugins.
-- [External Plugins](./extending/external-plugins.md) for creating standalone plugins.
-- [E2E Tests](./extending/testing-plugins.md) to ensure your plugin functions as expected.
-
-[extending-cli]: ./extending/extending_cli_features_and_plugins.md
-[external-plugins]: ./extending/external-plugins.md
+[extending-cli]: ./extending/extending_cli_features_and_plugins.md#cli-system
+[external-plugins]: ./extending/external-plugins.md#example-cli-commands
 [sdk]: https://github.com/operator-framework/operator-sdk
 [kustomize-plugin]: ./available/kustomize-v2.md
 [controller-runtime]: https://github.com/kubernetes-sigs/controller-runtime

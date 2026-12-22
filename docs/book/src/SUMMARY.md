@@ -126,6 +126,7 @@
     - [kustomize/v2](./plugins/available/kustomize-v2.md)
   - [Extending](./plugins/extending.md)
     - [CLI and Plugins](./plugins/extending/extending_cli_features_and_plugins.md)
+      - [Library examples](./plugins/extending/library-examples.md)
     - [External Plugins](./plugins/extending/external-plugins.md)
       - [Examples](./plugins/extending/examples.md)
     - [Custom Markers](./plugins/extending/custom-markers.md)

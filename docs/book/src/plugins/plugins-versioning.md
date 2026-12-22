@@ -3,8 +3,8 @@
 | Name | Example                                 | Description |
 |----------|-----------------------------------------|--------|
 | Kubebuilder version | `v2.2.0`, `v2.3.0`, `v2.3.1`,  `v4.2.0` | Tagged versions of the Kubebuilder project, representing changes to the source code in this repository. See the [releases][kb-releases] page for binary releases. |
-| Project version | `"1"`, `"2"`, `"3"`                     | Project version defines the scheme of a `PROJECT` configuration file. This version is defined in a `PROJECT` file's `version`. |
-| Plugin version | `v2`, `v3`, `v4`                        | Represents the version of an individual plugin, as well as the corresponding scaffolding that it generates. This version is defined in a plugin key, ex. `go.kubebuilder.io/v2`. See the [design doc][cli-plugins-versioning] for more details. |
+| Project version | `"1"`, `"2"`, `"3"`                     | Defines the format of the [PROJECT file](../reference/project-config.md). Read it from the `version` field. |
+| Plugin version | `v2`, `v3`, `v4`                        | Identifies the plugin and the scaffold it generates. For example, the key `go.kubebuilder.io/v4` selects version `v4` of the Go plugin. |
 
 ### Incrementing versions
 
@@ -12,17 +12,15 @@ For more information on how Kubebuilder release versions work, see the [semver][
 
 Project versions should only be increased if a breaking change is introduced in the PROJECT file scheme itself. Changes to the Go scaffolding or the Kubebuilder CLI *do not* affect project version.
 
-Similarly, the introduction of a new plugin version might only lead to a new minor version release of Kubebuilder, since no breaking change is being made to the CLI itself. It'd only be a breaking change to Kubebuilder if we remove support for an older plugin version. See the plugins design doc [versioning section][cli-plugins-versioning]
+Similarly, the introduction of a new plugin version might only lead to a new minor version release of Kubebuilder, since no breaking change is being made to the CLI itself. It'd only be a breaking change to Kubebuilder if we remove support for an older plugin version. See the [versioning section][cli-plugins-versioning]
 for more details on plugin versioning.
 
 ## Introducing changes to plugins
 
-Changes made to plugins only require a plugin version increase if and only if a change is made to a plugin
-that breaks projects scaffolded with the previous plugin version. Once a plugin version `vX` is stabilized (it does not
-have an "alpha" or "beta" suffix), a new plugin package should be created containing a new plugin with version
-`v(X+1)-alpha`. Typically this is done by (semantically) `cp -r pkg/plugins/golang/vX pkg/plugins/golang/v(X+1)` then updating
-version numbers and paths. All further breaking changes to the plugin should be made in this package; the `vX`
-plugin would then be frozen to breaking changes.
+For a stable plugin, increment the plugin version when a change would break
+projects scaffolded with the current version. Create a new package for
+`v(X+1)-alpha`, starting from the existing `vX` implementation, and update
+the version and import paths. Keep `vX` compatible with existing projects.
 
 You must also add a migration guide to the [migrations][migrations]
 section of the Kubebuilder book in your PR. It should detail the steps required
@@ -34,13 +32,10 @@ for users to upgrade their projects from `vX` to `v(X+1)-alpha`.
 
 Kubebuilder scaffolds projects with plugin `go.kubebuilder.io/v4` by default.
 
-You create a feature that adds a new marker to the file `main.go` scaffolded by `init` that `create api` uses to update that file.
-The changes introduced in your feature would cause errors if used with projects built with
-plugins `go.kubebuilder.io/v4` without users manually updating their projects.
-
-Thus, your changes introduce a breaking change to plugin `go.kubebuilder.io`,
-and can only be merged into plugin version `v5-alpha`.
-This plugin's package should exist already.
+Suppose `create api` needs a new marker in `cmd/main.go` to register a controller.
+Adding the marker to `init` helps new projects, but existing `go/v4` projects
+still lack the marker. If `create api` would fail without it, introduce the
+change in `go/v5-alpha` and explain how to migrate existing projects.
 
 </aside>
 
@@ -48,5 +43,4 @@ This plugin's package should exist already.
 [semver]: https://semver.org/
 [migrations]: ../migrations.md
 [kb-releases]:https://github.com/kubernetes-sigs/kubebuilder/releases
-[design-doc]: ./extending
-[cli-plugins-versioning]:./extending#plugin-versioning
+[cli-plugins-versioning]: ./extending/extending_cli_features_and_plugins.md#plugin-versioning

@@ -2,116 +2,121 @@
 
 ## Overview
 
-Kubebuilder's functionality can be extended through external plugins.
-These plugins are executables (written in any language) that follow an
-execution pattern recognized by Kubebuilder. Kubebuilder interacts with
-these plugins via `stdin` and `stdout`, enabling seamless communication.
+An external plugin is an executable that Kubebuilder runs when you select
+it with `--plugins`. You can write it in any language. Kubebuilder sends
+a JSON request via `stdin` and reads the response from `stdout`.
+
+To try it first, [build and run the sample Go plugin](#example-cli-commands).
+It adds Prometheus manifests to a Go project.
 
 ## Why use external plugins?
 
-External plugins enable third-party solution maintainers to integrate their tools with Kubebuilder.
-Much like Kubebuilder's own plugins, these can be opt-in, offering users
-flexibility in tool selection. By developing plugins in their repositories,
-maintainers ensure updates are aligned with their CI pipelines and can
-manage any changes within their domain of responsibility.
-
-If you are interested in this type of integration, collaborating with the
-maintainers of the third-party solution is recommended. Kubebuilder's maintainers
-are always willing to provide support in extending its capabilities.
+Third-party maintainers can develop, test and release a plugin alongside
+their own tool. Users install only the plugins they need. If you're building
+an integration, coordinate with the tool's maintainers.
 
 ## How to Write an External Plugin
 
-Communication between Kubebuilder and an external plugin occurs via
-standard I/O. Any language can be used to create the plugin, as long
-as it follows the [PluginRequest][code-plugin-external] and [PluginResponse][code-plugin-external]
-structures.
+Read one request from `stdin`, use `command` to select a handler and write
+one response to `stdout`. The [sample plugin][go-sample] routes requests in
+`cmd/cmd.go`. Its `scaffolds/edit.go` handler reads the project name from
+`config`, validates the namespace and updates the files in `universe`.
 
-`PluginRequest` contains the data collected from the CLI and any previously executed plugins. Kubebuilder sends this data as a JSON object to the external plugin via `stdin`.
+### PluginRequest
 
-**Fields:**
+A [`PluginRequest`][code-plugin-external] contains the following fields.
+
 - `apiVersion`: Version of the PluginRequest schema.
-- `args`: Command-line arguments passed to the plugin.
+- `args`: Command-line arguments passed to the plugin, excluding `--plugins` and its value.
+  For `flags` and `metadata` requests, Kubebuilder sends a single argument identifying
+  the subcommand instead, such as `["--init"]` for `init` or `["--api"]` for `create api`.
 - `command`: The subcommand being executed (e.g., `init`, `create api`, `create webhook`, `edit`).
-- `universe`: Map of file paths to contents, updated across the plugin chain.
-- `pluginChain` (optional): Array of plugin keys in the order they were executed. External plugins can inspect this to tailor behavior based on other plugins that ran (for example, `go.kubebuilder.io/v4` or `kustomize.common.kubebuilder.io/v2`).
-- `config` (optional): Serialized PROJECT file configuration for the current project. Use it to inspect metadata, existing resources, or plugin-specific settings. Kubebuilder omits this field before the PROJECT file exists—typically during the first `init`—so plugins should check for its presence.
+- `universe`: Map of relative file paths to contents. For scaffolding requests,
+  Kubebuilder reads files throughout the current directory, including files
+  from earlier plugins. Forwarding this map can expose secrets and files
+  under `.git`. For `flags` and `metadata` requests, the map is empty (`{}`).
+- `pluginChain` (optional): Keys of the plugins in use. The order can differ from the execution order.
+- `config` (optional): Current [project configuration](../../reference/project-config.md), including metadata, resources and plugin settings. During `init`, this field may be absent or already populated by an earlier plugin. Check for it before reading it.
 
+Kubebuilder v4.10 added `pluginChain` and `config`. The requests below show
+`universe` as `{}` and omit some fields for brevity.
 
-**Note:** Whenever Kubebuilder has a PROJECT file available (for example during `create api`, `create webhook`, `edit`, or a subsequent `init` run), `PluginRequest` includes the `config` field. During the very first `init` run the field is omitted because the PROJECT file does not exist yet.
+The `init` and `edit` examples use Kubebuilder’s Go sample. It does not
+implement `create api`, so that example uses [CAPNICo](./examples.md#community-plugins).
 
-**Example `PluginRequest` (triggered by `kubebuilder init --plugins go/v4,sampleexternalplugin/v1 --domain my.domain`):**
+**Example `PluginRequest` for `init` with `go/v4,sampleexternalplugin/v1`**
 
 ```json
 {
   "apiVersion": "v1alpha1",
-  "args": ["--domain", "my.domain"],
+  "args": ["--domain", "my.domain", "--repo", "github.com/example/my-project"],
   "command": "init",
   "universe": {},
-  "pluginChain": ["go.kubebuilder.io/v4", "kustomize.common.kubebuilder.io/v2", "sampleexternalplugin/v1"]
+  "pluginChain": ["sampleexternalplugin/v1", "go.kubebuilder.io/v4"]
 }
 ```
 
-**Example `PluginRequest` for `create api` (includes `config`):**
+**Example `PluginRequest` for `create api` with `go/v4,capnico-layout/v1`**
+
 ```json
 {
   "apiVersion": "v1alpha1",
-  "args": ["--group", "crew", "--version", "v1", "--kind", "Captain"],
+  "args": ["--group", "crew", "--version", "v1", "--kind", "Captain", "--resource=true", "--controller=true", "--make=false"],
   "command": "create api",
   "universe": {},
-  "pluginChain": ["go.kubebuilder.io/v4", "kustomize.common.kubebuilder.io/v2", "sampleexternalplugin/v1"],
+  "pluginChain": ["capnico-layout/v1", "go.kubebuilder.io/v4"],
   "config": {
     "domain": "my.domain",
     "repo": "github.com/example/my-project",
     "projectName": "my-project",
     "version": "3",
-    "layout": ["go.kubebuilder.io/v4"],
-    "multigroup": false,
-    "resources": []
+    "layout": ["capnico-layout/v1", "go.kubebuilder.io/v4"]
   }
 }
 ```
 
-**Example `PluginRequest` (triggered by `kubebuilder edit --plugins sampleexternalplugin/v1`):**
+**Example `PluginRequest` for `edit` with `sampleexternalplugin/v1`**
 
 ```json
 {
   "apiVersion": "v1alpha1",
-  "args": [],
+  "args": ["--prometheus-namespace", "monitoring"],
   "command": "edit",
-  "universe": {}
+  "universe": {},
+  "config": {
+    "projectName": "my-project"
+  }
 }
 ```
 
 ### PluginResponse
 
-`PluginResponse` contains the modifications made by the plugin to the project. This data is serialized as JSON and returned to Kubebuilder through `stdout`.
+Return a JSON [`PluginResponse`][code-plugin-external] with the files to
+create or update in `universe`.
 
-**Example `PluginResponse`:**
+Return help text in `metadata` for a `metadata` request and flag definitions
+in `flags` for a `flags` request. On failure, set `error` to `true` and include
+the messages in `errorMsgs`.
+
+**Example `PluginResponse` for `edit` (abbreviated)**
+
 ```json
 {
   "apiVersion": "v1alpha1",
   "command": "edit",
-  "metadata": {
-    "description": "The `edit` subcommand adds Prometheus instance configuration for monitoring your operator.",
-    "examples": "kubebuilder edit --plugins sampleexternalplugin/v1"
-  },
   "universe": {
-    "config/prometheus/prometheus.yaml": "# Prometheus CR manifest...",
-    "config/prometheus/kustomization.yaml": "resources:\n  - prometheus.yaml\n",
-    "config/default/kustomization_prometheus_patch.yaml": "# Instructions for enabling Prometheus..."
-  },
-  "error": false,
-  "errorMsgs": []
+    "config/prometheus/prometheus.yaml": "# Prometheus Instance for my-project\n...",
+    "config/prometheus/kustomization.yaml": "resources:\n  - prometheus.yaml\n\nnamespace: monitoring\n",
+    "config/default/kustomization_prometheus_patch.yaml": "# Prometheus Setup Instructions\n..."
+  }
 }
 ```
 
-<aside>
-<p class="note-title"> </p>
+<aside class="note" role="note">
+<p class="note-title">Logging</p>
 
-Avoid printing directly to `stdout` in your external plugin.
-Since communication between Kubebuilder and the plugin occurs through
-`stdin` and `stdout` using structured JSON, any unexpected output
-(like debug logs) may cause errors. Write logs to a file if needed.
+Reserve `stdout` for the JSON response. Extra output such as debug logs
+prevents Kubebuilder from decoding it. Send logs to `stderr` or a file.
 
 </aside>
 
@@ -119,9 +124,11 @@ Since communication between Kubebuilder and the plugin occurs through
 
 ### Prerequisites
 
-- Kubebuilder CLI version > 3.11.0
-- An executable for the external plugin
-- Plugin path configuration using `${EXTERNAL_PLUGINS_PATH}` or default OS-based paths:
+- [Install Kubebuilder](../../quick-start.md#installation) on Linux or macOS.
+  External plugins require a CLI version newer than v3.11.0. Use v4.10 or
+  later for the sample below, which reads `config`.
+- Install the executable under `<name>/<version>/<name>` in your [plugins directory](#configuring-plugin-path).
+  The default paths are
   - Linux: `$HOME/.config/kubebuilder/plugins/${name}/${version}/${name}`
   - macOS: `~/Library/Application Support/kubebuilder/plugins/${name}/${version}/${name}`
 
@@ -142,32 +149,33 @@ External plugins can support the following Kubebuilder subcommands:
 <aside class="note" role="note">
 <p class="note-title">More about `flags` subcommand</p>
 
-The `flags` subcommand in an external plugin allows for early error detection by informing Kubebuilder about the flags the plugin supports. If an unsupported flag is identified, Kubebuilder can issue an error before the plugin is called to execute.
-If a plugin does not implement the `flags` subcommand, Kubebuilder will pass all flags to the plugin, making it the external plugin's responsibility to handle any invalid flags.
+An empty list declares no additional flags. If the `flags` request fails, the plugin must validate the arguments it receives.
 In that case Kubebuilder guesses the type of each flag from the arguments: `--name value` and `--name=value` are read as strings, and a `--name` followed by another flag or by nothing is read as a boolean. When another plugin in the chain (for example `go/v4`) declares a flag with the same name, the declared type is used. Implement the `flags` subcommand if your plugin needs a specific flag type.
 
 </aside>
 
-For example, with a plugin that does not implement `flags`, chained with `go/v4`:
+For example, suppose `foo.acme.io/v2` supports `create api` but omits `flags`.
 
 ```shell
-kubebuilder create api --plugins go/v4,sampleexternalplugin/v1 \
+kubebuilder create api --plugins go/v4,foo.acme.io/v2 \
   --group crew --version v1 --kind Captain \
-  --make=false --image nginx --verbose
+  --resource --controller --make=false --image nginx --verbose
 ```
 
 - `--make` is a boolean, as `go/v4` declares it.
 - `--image` is guessed as a string and `--verbose` as a boolean.
-- The plugin receives the flags as you typed them:
+- The plugin receives these flags in `args`.
 
 ```json
-"args": ["--group", "crew", "--version", "v1", "--kind", "Captain", "--make=false", "--image", "nginx", "--verbose"]
+{
+  "args": ["--group", "crew", "--version", "v1", "--kind", "Captain", "--resource", "--controller", "--make=false", "--image", "nginx", "--verbose"]
+}
 ```
 
 <aside class="note" role="note">
 <p class="note-title">Use long flags and `--name=false`</p>
 
-- Only long flags work. `-f` fails with `unknown shorthand flag`.
+- Use long flags for plugin arguments. `-f` fails with `unknown shorthand flag`.
 - Set a boolean with `=`, such as `--make=false`. The commands take no positional arguments,
   so `--make false` fails with `unknown command "false"`.
 
@@ -175,40 +183,65 @@ kubebuilder create api --plugins go/v4,sampleexternalplugin/v1 \
 
 ### Configuring plugin path
 
-Set the environment variable `$EXTERNAL_PLUGINS_PATH`
-to specify a custom plugin binary path:
+Set `EXTERNAL_PLUGINS_PATH` to an existing directory to override the default
+location. If the directory does not exist, Kubebuilder reports a plugin
+discovery error and skips the default location.
 
-```sh
-export EXTERNAL_PLUGINS_PATH=<custom-path>
-```
-
-Otherwise, Kubebuilder would search for the plugins in a default path based on your OS.
+When `EXTERNAL_PLUGINS_PATH` is unset or empty, Kubebuilder uses
+`$XDG_CONFIG_HOME/kubebuilder/plugins` if `XDG_CONFIG_HOME` is nonempty.
+Otherwise, it uses the default path for your OS listed above.
 
 ### Example CLI commands
 
-You can now use it by calling the CLI commands:
+You need Go and `make` for this example. From the root of a Kubebuilder checkout, build the
+[sample Go plugin][go-sample] in a temporary plugins directory.
+Keep the same shell open so Kubebuilder can find the executable.
 
 ```sh
-# Add Prometheus monitoring to an existing project
-kubebuilder edit --plugins sampleexternalplugin/v1
+workdir=$(mktemp -d)
+export EXTERNAL_PLUGINS_PATH="$workdir/plugins"
+plugin_dir="$EXTERNAL_PLUGINS_PATH/sampleexternalplugin/v1"
+mkdir -p "$plugin_dir" "$workdir/my-project"
+go build -C docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1 \
+  -o "$plugin_dir/sampleexternalplugin" .
+cd "$workdir/my-project"
+```
 
-# Update an existing project with Prometheus monitoring
-kubebuilder edit --plugins sampleexternalplugin/v1
+Check the plugin flags, then run `go/v4` followed by the sample plugin.
 
+```sh
 # Display help information for the init subcommand
 kubebuilder init --plugins sampleexternalplugin/v1 --help
 
 # Display help information for the edit subcommand
 kubebuilder edit --plugins sampleexternalplugin/v1 --help
 
-# Plugin chaining example: Use go/v4 plugin first, then apply external plugin
-kubebuilder edit --plugins go/v4,sampleexternalplugin/v1
+# Scaffold a Go project and add Prometheus monitoring
+kubebuilder init --plugins go/v4,sampleexternalplugin/v1 \
+  --domain my.domain --repo github.com/example/my-project
+
+# Change the Prometheus namespace in the generated project
+kubebuilder edit --plugins sampleexternalplugin/v1 --prometheus-namespace monitoring
 ```
+
+Check `config/prometheus/kustomization.yaml` for `namespace: monitoring`.
+The plugin writes the manifests locally. It does not install Prometheus in a cluster.
+
+The `init` command records both plugins in `PROJECT`. To create an API,
+select `go/v4` explicitly.
+
+```sh
+kubebuilder create api --plugins go/v4 --group crew --version v1 --kind Captain \
+  --resource --controller
+```
+
+Keep `EXTERNAL_PLUGINS_PATH` set while you use this project so Kubebuilder can
+find `sampleexternalplugin/v1`. When you no longer need the project, run
+`unset EXTERNAL_PLUGINS_PATH` to restore the default plugin search path.
 
 ## Further resources
 
-- A [sample external plugin written in Go](https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1)
-- A [sample external plugin written in Python](https://github.com/rashmigottipati/POC-Phase2-Plugins)
-- A [sample external plugin written in JavaScript](https://github.com/Eileen-Yu/kb-js-plugin)
+- [Community plugins](./examples.md#community-plugins)
 
+[go-sample]: https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/simple-external-plugin-tutorial/testdata/sampleexternalplugin/v1
 [code-plugin-external]: https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/pkg/plugin/external/types.go
