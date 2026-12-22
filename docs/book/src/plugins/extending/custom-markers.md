@@ -81,7 +81,7 @@ func formatPrefix(prefix string) string {
 <p class="note-title">Implementation Reference</p>
 
 The `formatPrefix` implementation shown above is adapted from Kubebuilder's internal
-[markerPrefix function](https://github.com/kubernetes-sigs/kubebuilder/blob/master/pkg/machinery/marker.go).
+[markerPrefix function](https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/pkg/machinery/marker.go).
 
 </aside>
 

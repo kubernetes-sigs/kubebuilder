@@ -10,7 +10,7 @@ Please try:
 
 - Going back to the [home page](./introduction.md)
 - Using the search function
-- Suggest an edit [documentation index](https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src)
+- Suggest an edit [documentation index](https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/docs/book/src)
 
 Check out if someone is working on your issue [report an issue](https://github.com/kubernetes-sigs/kubebuilder/issues)
 If you believe this is an error, please [report an issue](https://github.com/kubernetes-sigs/kubebuilder/issues/new?template=BLANK_ISSUE)

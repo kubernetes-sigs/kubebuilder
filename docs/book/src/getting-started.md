@@ -456,4 +456,4 @@ implemented for your controller.
 [GOPATH-golang-docs]: https://golang.org/doc/code.html#GOPATH
 [go-modules-blogpost]: https://blog.golang.org/using-go-modules
 [autoupdate-plugin]: ./plugins/available/autoupdate-v1-alpha.md
-[tutorial-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/master/docs/book/src/cronjob-tutorial/testdata/project
+[tutorial-source]: https://github.com/kubernetes-sigs/kubebuilder/tree/book-v4/docs/book/src/cronjob-tutorial/testdata/project

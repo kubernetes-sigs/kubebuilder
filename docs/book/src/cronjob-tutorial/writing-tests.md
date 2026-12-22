@@ -19,7 +19,7 @@ The plugin abstracts much of the complexity of managing Deployments while still 
 When you enable it, the plugin also generates a controller test that uses <a href="../reference/envtest.md">ENV TEST</a> to verify that the controller creates the expected Deployment.
 
 An example of this test can be found under the `testdata` directory in the Kubebuilder repository:
-<a href="https://github.com/kubernetes-sigs/kubebuilder/blob/master/testdata/project-v4-with-plugins/internal/controller/busybox_controller_test.go">testdata/project-v4-with-plugins/internal/controller/busybox_controller_test.go</a>.
+<a href="https://github.com/kubernetes-sigs/kubebuilder/blob/book-v4/testdata/project-v4-with-plugins/internal/controller/busybox_controller_test.go">testdata/project-v4-with-plugins/internal/controller/busybox_controller_test.go</a>.
 </aside>
 
 ## Test environment setup
