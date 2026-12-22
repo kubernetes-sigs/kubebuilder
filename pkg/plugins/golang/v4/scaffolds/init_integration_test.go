@@ -247,6 +247,19 @@ fi
 			Expect(makeTarget("lint")).NotTo(ContainSubstring("Building custom golangci-lint"))
 			Expect(calls()).To(Equal([]string{"golangci-lint run", "golangci-lint run"}))
 		})
+
+		It("should not reinstall tools when the project directory is reached through a symlink", func() {
+			symlinkDir := filepath.Join(GinkgoT().TempDir(), "project-link")
+			Expect(os.Symlink(kbc.Dir, symlinkDir)).To(Succeed())
+
+			command := exec.Command("make", "--no-print-directory", "golangci-lint", "GOLANGCI_LINT_VERSION="+fakeVersion)
+			command.Dir = symlinkDir
+			command.Env = append(os.Environ(), kbc.Env...)
+			command.Env = append(command.Env, "PWD="+symlinkDir)
+			output, err := command.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(output))
+			Expect(string(output)).NotTo(ContainSubstring("Downloading"))
+		})
 	})
 
 	Context("cluster-scoped init (default)", func() {
