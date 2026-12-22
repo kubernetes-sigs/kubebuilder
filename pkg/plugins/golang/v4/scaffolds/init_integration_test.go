@@ -255,6 +255,9 @@ fi
 			command := exec.Command("make", "--no-print-directory", "golangci-lint", "GOLANGCI_LINT_VERSION="+fakeVersion)
 			command.Dir = symlinkDir
 			command.Env = append(os.Environ(), kbc.Env...)
+			// Set PWD to the symlink path so bash's `pwd` inside LOCALBIN evaluates to the
+			// logical path (matching an interactive `cd` through a symlink); without PWD the
+			// bug does not reproduce.
 			command.Env = append(command.Env, "PWD="+symlinkDir)
 			output, err := command.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), string(output))
