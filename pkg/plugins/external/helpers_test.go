@@ -165,6 +165,24 @@ var _ = Describe("helpers", func() {
 		)
 	})
 
+	Context("bindSpecificFlags", func() {
+		It("binds the first entry when the plugin lists a flag twice", func() {
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			flags := []external.Flag{
+				{Name: "image", Type: flagTypeString, Default: "nginx", Usage: "the image"},
+				{Name: "image", Type: flagTypeBool, Default: "false", Usage: "a second entry"},
+			}
+
+			Expect(func() { bindSpecificFlags(fs, flags) }).NotTo(Panic())
+
+			flag := fs.Lookup("image")
+			Expect(flag).NotTo(BeNil())
+			Expect(flag.Value.Type()).To(Equal(flagTypeString))
+			Expect(flag.DefValue).To(Equal("nginx"))
+			Expect(flag.Usage).To(Equal("the image"))
+		})
+	})
+
 	Context("filterFlags", func() {
 		var testFlags []external.Flag
 

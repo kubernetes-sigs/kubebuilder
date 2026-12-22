@@ -60,3 +60,17 @@ otherwise serviceAccount.name. Use "default" for the default ServiceAccount of t
 {{- end }}
 {{- end }}
 
+
+{{- define "project.webhookTimeout" -}}
+{{- if and (hasKey .Values.webhook "timeoutSeconds") (not (kindIs "invalid" .Values.webhook.timeoutSeconds)) -}}
+  {{- $timeout := .Values.webhook.timeoutSeconds -}}
+  {{- if not (or (kindIs "int" $timeout) (kindIs "int64" $timeout) (kindIs "float64" $timeout)) -}}
+    {{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %v (%s)" $timeout (kindOf $timeout)) -}}
+  {{- end -}}
+  {{- $value := float64 $timeout -}}
+  {{- if or (lt $value 1.0) (gt $value 30.0) (ne (float64 (int64 $value)) $value) -}}
+    {{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %v" $timeout) -}}
+  {{- end -}}
+  {{- printf "%d" (int64 $value) -}}
+{{- end -}}
+{{- end -}}

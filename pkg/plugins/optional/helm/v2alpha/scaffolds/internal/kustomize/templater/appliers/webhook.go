@@ -25,14 +25,14 @@ const (
 	// WebhookFieldTimeoutSeconds is the YAML key for webhook timeoutSeconds.
 	WebhookFieldTimeoutSeconds = "timeoutSeconds"
 
-	webhookTimeoutVar  = "$webhookTimeout"
-	webhookTimeoutDecl = "{{- " + webhookTimeoutVar + ` := "" }}`
-	helmEndDirective   = "{{- end }}"
+	webhookTimeoutVar = "$webhookTimeout"
+	helmEndDirective  = "{{- end }}"
 )
 
 // TemplateWebhookConfiguration exposes an optional timeout for admission webhooks.
 // A timeout already declared in config/ is preserved; a conflicting Helm value fails rendering.
-func TemplateWebhookConfiguration(yamlContent string) string {
+func TemplateWebhookConfiguration(chartName, yamlContent string) string {
+	declaration := fmt.Sprintf(`{{- %s := include "%s.webhookTimeout" . }}`, webhookTimeoutVar, chartName)
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)
 
@@ -46,17 +46,18 @@ func TemplateWebhookConfiguration(yamlContent string) string {
 		return yamlContent
 	}
 
-	if hasWebhookTimeoutValidation(lines, inBlockScalar, webhooksIdx) {
+	if hasWebhookTimeoutValidation(lines, inBlockScalar, webhooksIdx, declaration) {
 		return yamlContent
 	}
 
 	hasConfiguredTimeout := false
-	for _, entry := range entries {
-		hasConfiguredTimeout = hasConfiguredTimeout || presentWebhookFields(lines, inBlockScalar, entry)[WebhookFieldTimeoutSeconds]
+	for i := range entries {
+		entries[i].hasTimeout = hasWebhookTimeoutField(lines, inBlockScalar, entries[i])
+		hasConfiguredTimeout = hasConfiguredTimeout || entries[i].hasTimeout
 	}
 
 	result := append([]string{}, lines[:webhooksIdx]...)
-	result = append(result, renderWebhookTimeoutValidation()...)
+	result = append(result, declaration)
 	if hasConfiguredTimeout {
 		result = append(result,
 			"{{- if "+webhookTimeoutVar+" }}",
@@ -67,7 +68,7 @@ func TemplateWebhookConfiguration(yamlContent string) string {
 	cursor := webhooksIdx
 
 	for _, entry := range entries {
-		if entry.isFlowEmpty {
+		if entry.isFlowEmpty || entry.hasTimeout {
 			continue
 		}
 
@@ -77,11 +78,7 @@ func TemplateWebhookConfiguration(yamlContent string) string {
 			insertAt--
 		}
 
-		present := presentWebhookFields(lines, inBlockScalar, entry)
-		snippet := renderMissingWebhookFields(present, entry.fieldIndent)
-		if len(snippet) == 0 {
-			continue
-		}
+		snippet := renderWebhookTimeout(entry.fieldIndent)
 
 		// If the entry ends with a blank line inside a keep-chomping block scalar (|+),
 		// anchor it so leading {{- directives do not trim the block scalar's trailing newline.
@@ -106,46 +103,17 @@ type webhookEntry struct {
 	end         int
 	fieldIndent int
 	isFlowEmpty bool
+	hasTimeout  bool
 }
 
 // hasWebhookTimeoutValidation reports whether the hoisted $webhookTimeout validation block is already present.
-func hasWebhookTimeoutValidation(lines []string, inBlockScalar []bool, webhooksIdx int) bool {
+func hasWebhookTimeoutValidation(lines []string, inBlockScalar []bool, webhooksIdx int, declaration string) bool {
 	for i := range webhooksIdx {
-		if !inBlockScalar[i] && strings.TrimSpace(lines[i]) == webhookTimeoutDecl {
+		if !inBlockScalar[i] && strings.TrimSpace(lines[i]) == declaration {
 			return true
 		}
 	}
 	return false
-}
-
-// renderWebhookTimeoutValidation returns a single top-level validation block for .Values.webhook.timeoutSeconds.
-func renderWebhookTimeoutValidation() []string {
-	valuesPath := ".Values.webhook." + WebhookFieldTimeoutSeconds
-	return []string{
-		webhookTimeoutDecl,
-		fmt.Sprintf(
-			"{{- if and (hasKey .Values.webhook %q) (not (kindIs \"invalid\" %s)) }}",
-			WebhookFieldTimeoutSeconds, valuesPath,
-		),
-		fmt.Sprintf("{{- $timeout := %s }}", valuesPath),
-		"{{- if not (or (kindIs \"int\" $timeout) (kindIs \"int64\" $timeout) (kindIs \"float64\" $timeout)) }}",
-		fmt.Sprintf(
-			"{{- fail (printf \"webhook.%s must be an integer between 1 and 30, "+
-				"got %%v (%%s)\" $timeout (kindOf $timeout)) }}",
-			WebhookFieldTimeoutSeconds,
-		),
-		helmEndDirective,
-		"{{- $timeoutFloat := float64 $timeout }}",
-		"{{- if or (lt $timeoutFloat 1.0) (gt $timeoutFloat 30.0) " +
-			"(ne (float64 (int64 $timeoutFloat)) $timeoutFloat) }}",
-		fmt.Sprintf(
-			"{{- fail (printf \"webhook.%s must be an integer between 1 and 30, got %%v\" $timeout) }}",
-			WebhookFieldTimeoutSeconds,
-		),
-		helmEndDirective,
-		fmt.Sprintf("{{- %s = printf \"%%d\" (int64 $timeoutFloat) }}", webhookTimeoutVar),
-		helmEndDirective,
-	}
 }
 
 // findTopLevelKey returns the index of the first indent-0 line (outside block scalars) matching key.
@@ -214,33 +182,26 @@ func findWebhookEntries(lines []string, inBlockScalar []bool, webhooksIdx int) [
 	return entries
 }
 
-// presentWebhookFields returns the set of direct child keys present in a single webhook entry.
-func presentWebhookFields(lines []string, inBlockScalar []bool, entry webhookEntry) map[string]bool {
-	present := make(map[string]bool)
-
-	trimmedStart := strings.TrimSpace(lines[entry.start])
-	if afterDash, ok := strings.CutPrefix(trimmedStart, "- "); ok {
-		if key, ok := extractMappingKey(strings.TrimSpace(afterDash)); ok {
-			present[key] = true
+// hasWebhookTimeoutField reports whether timeoutSeconds is a direct child of the entry.
+func hasWebhookTimeoutField(lines []string, inBlockScalar []bool, entry webhookEntry) bool {
+	if afterDash, ok := strings.CutPrefix(strings.TrimSpace(lines[entry.start]), "- "); ok {
+		if key, ok := extractMappingKey(strings.TrimSpace(afterDash)); ok && key == WebhookFieldTimeoutSeconds {
+			return true
 		}
 	}
-
 	for i := entry.start + 1; i <= entry.end; i++ {
-		if inBlockScalar[i] {
+		if inBlockScalar[i] || leadingIndent(lines[i]) != entry.fieldIndent {
 			continue
 		}
 		trimmed := strings.TrimSpace(lines[i])
 		if trimmed == "" || strings.HasPrefix(trimmed, "{{") {
 			continue
 		}
-		if leadingIndent(lines[i]) != entry.fieldIndent {
-			continue
-		}
-		if key, ok := extractMappingKey(trimmed); ok {
-			present[key] = true
+		if key, ok := extractMappingKey(trimmed); ok && key == WebhookFieldTimeoutSeconds {
+			return true
 		}
 	}
-	return present
+	return false
 }
 
 // extractMappingKey extracts a YAML mapping key from a trimmed sigs.k8s.io/yaml line.
@@ -256,11 +217,8 @@ func extractMappingKey(trimmed string) (string, bool) {
 	return key, key != ""
 }
 
-// renderMissingWebhookFields renders the timeout only if the webhook has no configured timeout.
-func renderMissingWebhookFields(present map[string]bool, fieldIndent int) []string {
-	if present[WebhookFieldTimeoutSeconds] {
-		return nil
-	}
+// renderWebhookTimeout renders the timeout for a webhook without a configured value.
+func renderWebhookTimeout(fieldIndent int) []string {
 	indent := strings.Repeat(" ", fieldIndent)
 	return []string{
 		fmt.Sprintf("%s{{- if %s }}", indent, webhookTimeoutVar),

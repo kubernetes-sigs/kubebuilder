@@ -81,3 +81,9 @@ func ManagerContainerName(podAnnotations map[string]string) string {
 	}
 	return DefaultManagerContainerName
 }
+
+// IsV1AdmissionWebhook identifies admission webhook configuration resources.
+func IsV1AdmissionWebhook(apiVersion, kind string) bool {
+	return apiVersion == "admissionregistration.k8s.io/v1" &&
+		(kind == KindValidatingWebhook || kind == KindMutatingWebhook)
+}

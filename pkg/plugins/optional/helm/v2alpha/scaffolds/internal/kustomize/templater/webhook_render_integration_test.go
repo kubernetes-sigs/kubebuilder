@@ -1,3 +1,5 @@
+//go:build integration
+
 /*
 Copyright 2026 The Kubernetes Authors.
 
@@ -291,7 +293,7 @@ webhooks:
 	})
 
 	It("preserves keep-chomping block scalar trailing blank lines during Helm rendering", func() {
-		templated := appliers.TemplateWebhookConfiguration(`{{- if .Values.webhook.enabled }}
+		templated := appliers.TemplateWebhookConfiguration(testProjectName, `{{- if .Values.webhook.enabled }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:

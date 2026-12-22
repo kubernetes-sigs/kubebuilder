@@ -651,8 +651,7 @@ webhook:
 	fmt.Fprintf(buf, "  port: %d\n", port)
 	if f.Extraction != nil && f.Extraction.Features.HasAdmissionWebhooks {
 		buf.WriteString(`
-  ## Webhook call timeout in seconds (integer from 1 to 30). Unset preserves the timeout from config/ or Kubernetes.
-  ## Setting a Helm timeout when a matching webhook already defines one in config/ fails rendering.
+  # Webhook call timeout in seconds (1-30). Leave unset to use config/ or Kubernetes defaults.
   # timeoutSeconds: 10
 `)
 	}

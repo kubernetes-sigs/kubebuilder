@@ -20,6 +20,8 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
 // FeaturesExtractor detects features from resources.
@@ -61,8 +63,7 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 
 	features.HasCRDs = len(resources.CustomResourceDefinitions) > 0
 	for _, webhook := range resources.WebhookConfigurations {
-		if webhook.GetAPIVersion() != "admissionregistration.k8s.io/v1" ||
-			(webhook.GetKind() != "ValidatingWebhookConfiguration" && webhook.GetKind() != "MutatingWebhookConfiguration") {
+		if !common.IsV1AdmissionWebhook(webhook.GetAPIVersion(), webhook.GetKind()) {
 			continue
 		}
 		if webhooks, ok := webhook.Object["webhooks"].([]any); ok && len(webhooks) > 0 {

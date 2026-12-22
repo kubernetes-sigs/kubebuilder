@@ -196,8 +196,9 @@ func (t *Templater) ApplyHelmSubstitutions(yamlContent string, resource *unstruc
 		yamlContent = appliers.MakeMetricsVolumeMountsConditional(yamlContent)
 		yamlContent = appliers.MakeMetricsVolumesConditional(yamlContent)
 	}
+	// Only the manager Deployment gets port values: an extra Deployment keeps its own ports and probes.
 	if resource.GetKind() == common.KindService ||
-		resource.GetKind() == common.KindDeployment ||
+		(resource.GetKind() == common.KindDeployment && t.IsManagerDeployment(resource)) ||
 		resource.GetKind() == common.KindNetworkPolicy {
 		yamlContent = appliers.TemplatePorts(yamlContent, resource, t.detectedPrefix)
 	}
@@ -209,9 +210,8 @@ func (t *Templater) ApplyHelmSubstitutions(yamlContent string, resource *unstruc
 	if resource.GetKind() == common.KindServiceMonitor {
 		yamlContent = appliers.TemplateServiceMonitor(yamlContent)
 	}
-	if resource.GetAPIVersion() == "admissionregistration.k8s.io/v1" &&
-		(resource.GetKind() == common.KindValidatingWebhook || resource.GetKind() == common.KindMutatingWebhook) {
-		yamlContent = appliers.TemplateWebhookConfiguration(yamlContent)
+	if common.IsV1AdmissionWebhook(resource.GetAPIVersion(), resource.GetKind()) {
+		yamlContent = appliers.TemplateWebhookConfiguration(t.chartName, yamlContent)
 	}
 	// Last, as the steps above read labels and annotations from config/, such as the
 	// kubectl.kubernetes.io/default-container annotation that names the manager container.

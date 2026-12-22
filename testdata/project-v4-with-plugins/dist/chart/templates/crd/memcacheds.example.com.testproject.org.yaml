@@ -51,6 +51,8 @@ spec:
                 description: containerPort defines the port that will be used to init
                   the container with the image
                 format: int32
+                maximum: 65535
+                minimum: 1
                 type: integer
               size:
                 default: 1
@@ -70,8 +72,8 @@ spec:
                   Each condition has a unique type and reflects the status of a specific aspect of the resource.
 
                   Standard condition types include:
-                  - "Available": the resource is fully functional
-                  - "Progressing": the resource is being created or updated
+                  - "Available": the Deployment has the minimum number of available Pods
+                  - "Progressing": the rollout of the Deployment, as the Deployment reports it
                   - "Degraded": the resource failed to reach or maintain its desired state
 
                   The status of each condition is one of True, False, or Unknown.

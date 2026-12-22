@@ -86,6 +86,8 @@ var _ = Describe("Webhook Incremental Scaffolding", func() {
 				"--kind", "Issuer",
 				"--defaulting",
 				"--external-api-path", "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1",
+				// Pin the module, because a newer cert-manager can require a newer Go than the one that runs the tests
+				"--external-api-module", "github.com/cert-manager/cert-manager@v1.21.3",
 				"--external-api-domain", "cert-manager.io",
 				"--make=false",
 			)

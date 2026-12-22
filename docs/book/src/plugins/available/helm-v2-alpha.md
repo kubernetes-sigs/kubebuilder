@@ -275,11 +275,11 @@ helm install my-operator ./dist/chart --set webhook.port=9444
 
 The chart exposes the optional `webhook.timeoutSeconds` setting in `values.yaml` only when
 it contains a validating or mutating admission webhook. Set it to an integer from `1` to `30`
-to control the webhook call timeout in seconds.
+to control the webhook call timeout in seconds, as required by the [Kubernetes API](https://kubernetes.io/docs/reference/kubernetes-api/admissionregistration/validating-webhook-configuration-v1/).
 
 If any matching webhook already defines a timeout in `config/`, chart rendering rejects a
 Helm timeout rather than replacing the author's setting. Leave the Helm value unset or use
-`null` to keep any timeout from `config/` or let Kubernetes use its default.
+`null` to keep any timeout from `config/` or let Kubernetes use its default of 10 seconds.
 
 ```yaml
 webhook:

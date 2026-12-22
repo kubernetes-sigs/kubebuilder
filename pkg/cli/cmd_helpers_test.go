@@ -17,6 +17,7 @@ limitations under the License.
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"slices"
@@ -456,6 +457,193 @@ var _ = Describe("cmd_helpers", func() {
 			Expect(err.Error()).To(ContainSubstring("string"))
 			Expect(err.Error()).To(ContainSubstring("pluginA/v1"))
 			Expect(err.Error()).To(ContainSubstring("pluginB/v1"))
+		})
+
+		const (
+			firstPluginKey  = "first/v1"
+			secondPluginKey = "second/v1"
+		)
+
+		It("should still name the plugin in the usage of a flag merged after a type conflict", func() {
+			dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
+			src := pflag.NewFlagSet("src", pflag.ContinueOnError)
+			duplicateFlags := make(map[string][]*pflag.Flag)
+			firstPluginByFlag := map[string]string{"flag": "pluginA/v1"}
+
+			var a bool
+			var b, z string
+			dest.BoolVar(&a, "flag", false, "bool usage (plugin A)")
+			src.StringVar(&b, "flag", "", "string usage (plugin B)")
+			src.StringVar(&z, "zeta", "", "zeta usage (plugin B)")
+
+			err := mergeFlagSetInto(dest, src, duplicateFlags, "pluginB/v1", firstPluginByFlag, true)
+			Expect(err).To(MatchError(ContainSubstring(`"flag"`)))
+
+			zeta := dest.Lookup("zeta")
+			Expect(zeta).NotTo(BeNil())
+			Expect(zeta.Usage).To(Equal("For plugin (pluginB/v1): zeta usage (plugin B)"))
+		})
+
+		It("should report the first flag bound with different value types when there are more", func() {
+			dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
+			src := pflag.NewFlagSet("src", pflag.ContinueOnError)
+			firstPluginByFlag := map[string]string{"alpha": firstPluginKey, "beta": firstPluginKey}
+			dest.Bool("alpha", false, "alpha as a bool")
+			dest.Bool("beta", false, "beta as a bool")
+			src.String("alpha", "", "alpha as a string")
+			src.String("beta", "", "beta as a string")
+
+			err := mergeFlagSetInto(dest, src, make(map[string][]*pflag.Flag), secondPluginKey, firstPluginByFlag, true)
+			Expect(err).To(MatchError(ContainSubstring(`"alpha"`)))
+			Expect(err.Error()).NotTo(ContainSubstring(`"beta"`))
+		})
+
+		It("should take any value for a flag bound with different value types", func() {
+			dest := pflag.NewFlagSet("dest", pflag.ContinueOnError)
+			src := pflag.NewFlagSet("src", pflag.ContinueOnError)
+			duplicateFlags := make(map[string][]*pflag.Flag)
+			firstPluginByFlag := map[string]string{"flag": firstPluginKey}
+
+			var a bool
+			var b string
+			dest.BoolVar(&a, "flag", false, "bool usage (first)")
+			src.StringVar(&b, "flag", "", "string usage (second)")
+
+			Expect(mergeFlagSetInto(dest, src, duplicateFlags, secondPluginKey, firstPluginByFlag, true)).
+				To(MatchError(ContainSubstring("different value types")))
+
+			Expect(dest.Parse([]string{"--flag=custom"})).To(Succeed())
+			Expect(dest.Lookup("flag").Value.Type()).To(Equal("bool"))
+		})
+
+		// conflictCommand returns a command whose flag make is declared by first and then by second
+		// with another value type, as the CLI builds it.
+		conflictCommand := func(first, second *pflag.FlagSet) *cobra.Command {
+			cmd := &cobra.Command{Use: apiSubcommand, RunE: errCmdFunc(nil)}
+			duplicateFlags := make(map[string][]*pflag.Flag)
+			firstPluginByFlag := make(map[string]string)
+			Expect(mergeFlagSetInto(cmd.Flags(), first, duplicateFlags, firstPluginKey, firstPluginByFlag, true)).To(Succeed())
+			err := mergeFlagSetInto(cmd.Flags(), second, duplicateFlags, secondPluginKey, firstPluginByFlag, true)
+			Expect(err).To(MatchError(ContainSubstring("different value types")))
+			cmdErr(cmd, err)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			return cmd
+		}
+
+		// makeFlags returns the 2 flag sets that declare make as a string, with the shorthand m when
+		// shorthand is true, and as a bool, the string one first when stringFirst is true.
+		makeFlags := func(stringFirst, shorthand bool) (*pflag.FlagSet, *pflag.FlagSet) {
+			asString := pflag.NewFlagSet("string", pflag.ContinueOnError)
+			if shorthand {
+				asString.StringP("make", "m", "", "make as a string")
+			} else {
+				asString.String("make", "", "make as a string")
+			}
+			asBool := pflag.NewFlagSet("bool", pflag.ContinueOnError)
+			asBool.Bool("make", true, "make as a bool")
+			if stringFirst {
+				return asString, asBool
+			}
+			return asBool, asString
+		}
+
+		DescribeTable("should show the help when a flag is bound with different value types",
+			func(stringFirst, shorthand bool, args ...string) {
+				cmd := conflictCommand(makeFlags(stringFirst, shorthand))
+				var out bytes.Buffer
+				cmd.SetOut(&out)
+				cmd.SetArgs(args)
+				Expect(cmd.Execute()).To(Succeed())
+				Expect(out.String()).To(And(ContainSubstring("Usage:"), ContainSubstring("--make")))
+			},
+			Entry("bool first, with no value", false, false, "--make", "--help"),
+			Entry("string first, with no value", true, false, "--make", "--help"),
+			Entry("string first, with the help shorthand", true, false, "--make", "-h"),
+			Entry("string first, after the help flag", true, false, "--help", "--make"),
+			Entry("string first, with the help flag set to true", true, false, "--make", "--help=true"),
+			Entry("string first, with the help shorthand set to true", true, false, "--make", "-h=true"),
+			Entry("bool first, with the help flag set to true", false, false, "--make", "--help=true"),
+			Entry("with a shorthand, with the value attached", true, true, "-mcustom", "--help"),
+			Entry("with a shorthand, with the value after an equals sign", true, true, "-m=custom", "--help"),
+			Entry("with a shorthand, with the long name and a value", true, true, "--make=custom", "--help"),
+			Entry("with a shorthand, with no value", true, true, "--make", "--help"),
+			Entry("with a shorthand, with no value after the shorthand", true, true, "-m", "--help"),
+			Entry("with a shorthand, with no value and the help shorthand", true, true, "--make", "-h"),
+			Entry("with a shorthand, with only shorthands", true, true, "-m", "-h"),
+			Entry("with a shorthand, after the help flag", true, true, "--help", "--make"),
+			Entry("with a shorthand, with the shorthand after the help flag", true, true, "--help", "-m"),
+		)
+
+		DescribeTable("should still fail with the conflict when a flag is bound with different value types",
+			func(stringFirst, shorthand bool, args ...string) {
+				cmd := conflictCommand(makeFlags(stringFirst, shorthand))
+				cmd.SetArgs(args)
+				Expect(cmd.Execute()).To(MatchError(ContainSubstring("different value types")))
+			},
+			Entry("bool first, with a value only the string takes", false, false, "--make=custom"),
+			Entry("string first, with no value", true, false, "--make"),
+			Entry("with a shorthand, with the value attached", true, true, "-mcustom"),
+			Entry("with a shorthand, with no value", true, true, "-m"),
+			Entry("bool first, with the help flag as the value", false, false, "--make=--help"),
+			Entry("bool first, with the help shorthand as the value", false, false, "--make=-h"),
+			Entry("string first, with the help flag set to false", true, false, "--make", "--help=false"),
+		)
+
+		It("should keep another error than a type conflict when a flag fails to parse after --help", func() {
+			cmd := &cobra.Command{Use: apiSubcommand, RunE: errCmdFunc(nil)}
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmdErr(cmd, errors.New("no plugin"))
+			cmd.SetArgs([]string{"--help", "--unknown"})
+			Expect(cmd.Execute()).To(MatchError("no plugin"))
+		})
+
+		It("should keep the [=true|false] hint of a boolean flag bound with different value types", func() {
+			cmd := conflictCommand(makeFlags(false, false))
+			Expect(cmd.Flags().FlagUsages()).To(ContainSubstring("--make[=true|false]"))
+		})
+
+		It("should not add a default for no value to a string flag bound with different value types", func() {
+			cmd := conflictCommand(makeFlags(true, false))
+			Expect(cmd.Flags().FlagUsages()).To(ContainSubstring("--make string "))
+			Expect(cmd.Flags().FlagUsages()).NotTo(ContainSubstring("[="))
+		})
+
+		It("should show the help when the help flag is bound with different value types", func() {
+			cmd := &cobra.Command{Use: apiSubcommand, RunE: errCmdFunc(nil)}
+			asBool := pflag.NewFlagSet("bool", pflag.ContinueOnError)
+			asBool.Bool("help", false, "help as a bool")
+			asString := pflag.NewFlagSet("string", pflag.ContinueOnError)
+			asString.String("help", "", "help as a string")
+			duplicateFlags := make(map[string][]*pflag.Flag)
+			firstPluginByFlag := make(map[string]string)
+			Expect(mergeFlagSetInto(cmd.Flags(), asBool, duplicateFlags, firstPluginKey, firstPluginByFlag, true)).
+				To(Succeed())
+			err := mergeFlagSetInto(cmd.Flags(), asString, duplicateFlags, secondPluginKey, firstPluginByFlag, true)
+			Expect(err).To(MatchError(ContainSubstring("different value types")))
+			cmdErr(cmd, err)
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs([]string{"--help"})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Usage:"))
+		})
+
+		It("should keep the default of a string flag bound with different value types", func() {
+			cmd := &cobra.Command{Use: apiSubcommand}
+			asString := pflag.NewFlagSet("string", pflag.ContinueOnError)
+			asString.String("make", "false", "make as a string")
+			asBool := pflag.NewFlagSet("bool", pflag.ContinueOnError)
+			asBool.Bool("make", true, "make as a bool")
+			duplicateFlags := make(map[string][]*pflag.Flag)
+			firstPluginByFlag := make(map[string]string)
+			Expect(mergeFlagSetInto(cmd.Flags(), asString, duplicateFlags, firstPluginKey, firstPluginByFlag, true)).
+				To(Succeed())
+			Expect(mergeFlagSetInto(cmd.Flags(), asBool, duplicateFlags, secondPluginKey, firstPluginByFlag, true)).
+				To(MatchError(ContainSubstring("different value types")))
+			Expect(cmd.Flags().FlagUsages()).To(ContainSubstring(`make as a string (default "false")`))
 		})
 
 		It("should sync parsed value to duplicate Values after syncDuplicateFlags", func() {

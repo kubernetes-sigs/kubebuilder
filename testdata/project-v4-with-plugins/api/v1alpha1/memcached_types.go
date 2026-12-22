@@ -38,6 +38,8 @@ type MemcachedSpec struct {
 	Size *int32 `json:"size,omitempty"`
 
 	// containerPort defines the port that will be used to init the container with the image
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
 	// +required
 	ContainerPort int32 `json:"containerPort"`
 }
@@ -51,8 +53,8 @@ type MemcachedStatus struct {
 	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
 	//
 	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
+	// - "Available": the Deployment has the minimum number of available Pods
+	// - "Progressing": the rollout of the Deployment, as the Deployment reports it
 	// - "Degraded": the resource failed to reach or maintain its desired state
 	//
 	// The status of each condition is one of True, False, or Unknown.

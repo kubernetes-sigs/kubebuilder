@@ -75,88 +75,101 @@ var _ = Describe("createAPISubcommand", func() {
 	})
 
 	Context("PreScaffold validation", func() {
-		DescribeTable("should check --image as Kubernetes does",
-			func(image, expectedError string) {
-				subCmd.image = image
+		Context("when the project has the cmd/main.go that PreScaffold needs", func() {
+			BeforeEach(func() {
+				projectDir := GinkgoT().TempDir()
+				Expect(os.MkdirAll(filepath.Join(projectDir, "cmd"), 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(projectDir, "cmd", "main.go"), []byte("package main"), 0o644)).To(Succeed())
 
-				err := subCmd.PreScaffold(fs)
+				previousDir, err := os.Getwd()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(os.Chdir(projectDir)).To(Succeed())
+				DeferCleanup(func() {
+					Expect(os.Chdir(previousDir)).To(Succeed())
+				})
 
-				if expectedError == "" {
-					Expect(err).NotTo(MatchError(ContainSubstring("--image must")))
-					return
-				}
-				Expect(err).To(MatchError(ContainSubstring(expectedError)))
-			},
-			Entry("image", "memcached:1.6.26-alpine", ""),
-			Entry("image with a leading space", " memcached:1.6.26-alpine", "--image must not have leading"),
-			Entry("image with a trailing newline", "memcached:1.6.26-alpine\n", "--image must not have leading"),
-		)
-
-		DescribeTable("should check --image-container-port and --run-as-user as Kubernetes does",
-			func(port, runAsUser, expectedError string) {
 				subCmd.image = "memcached:1.6.26-alpine"
-				subCmd.imageContainerPort = port
-				subCmd.runAsUser = runAsUser
+			})
 
-				err := subCmd.PreScaffold(fs)
+			DescribeTable("should accept a port and a user ID that Kubernetes accepts",
+				func(port, runAsUser string) {
+					subCmd.imageContainerPort = port
+					subCmd.runAsUser = runAsUser
 
-				if expectedError == "" {
-					Expect(err).NotTo(MatchError(ContainSubstring("--image-container-port")))
-					Expect(err).NotTo(MatchError(ContainSubstring("--run-as-user")))
-					return
-				}
-				Expect(err).To(MatchError(ContainSubstring(expectedError)))
-			},
-			Entry("lowest port", "1", "", ""),
-			Entry("highest port", "65535", "", ""),
-			Entry("port 0", "0", "", "--image-container-port must be a valid port number"),
-			Entry("port above 65535", "65536", "", "--image-container-port must be a valid port number"),
-			Entry("port that is not a number", "http", "", "--image-container-port must be a valid integer"),
-			Entry("lowest user ID", "", "0", ""),
-			Entry("highest user ID", "", "2147483647", ""),
-			Entry("negative user ID", "", "-1", "--run-as-user must be a valid user ID"),
-			Entry("user ID above the highest one", "", "2147483648", "--run-as-user must be a valid user ID"),
-			Entry("user ID that is not a number", "", "root", "--run-as-user must be a valid integer"),
-		)
+					Expect(subCmd.PreScaffold(fs)).To(Succeed())
+				},
+				Entry("lowest port", "1", ""),
+				Entry("highest port", "65535", ""),
+				Entry("lowest user ID", "", "0"),
+				Entry("highest user ID", "", "2147483647"),
+			)
 
-		// The tag must be valid for a registry. It does not have to be a valid label value: the
-		// scaffolded controller leaves the version label out when it is not.
-		DescribeTable("should check that the tag of --image is valid for a registry",
-			func(image, expectedError string) {
-				subCmd.image = image
+			DescribeTable("should refuse a port and a user ID that Kubernetes refuses",
+				func(port, runAsUser, expectedError string) {
+					subCmd.imageContainerPort = port
+					subCmd.runAsUser = runAsUser
 
-				err := subCmd.PreScaffold(fs)
+					Expect(subCmd.PreScaffold(fs)).To(MatchError(ContainSubstring(expectedError)))
+				},
+				Entry("port 0", "0", "", "--image-container-port must be a valid port number"),
+				Entry("port above 65535", "65536", "", "--image-container-port must be a valid port number"),
+				Entry("port that is not a number", "http", "", "--image-container-port must be a valid integer"),
+				Entry("negative user ID", "", "-1", "--run-as-user must be a valid user ID"),
+				Entry("user ID above the highest one", "", "2147483648", "--run-as-user must be a valid user ID"),
+				Entry("user ID that is not a number", "", "root", "--run-as-user must be a valid integer"),
+			)
 
-				if expectedError == "" {
-					Expect(err).NotTo(MatchError(ContainSubstring("of --image")))
-					return
-				}
-				Expect(err).To(MatchError(ContainSubstring(expectedError)))
-			},
-			Entry("image with a tag", "memcached:1.6.26-alpine", ""),
-			Entry("registry with a port and a tag", "localhost:5000/memcached:1.6", ""),
-			Entry("image with a tag and a digest", "memcached:1.6@sha256:"+strings.Repeat("a", 64), ""),
-			Entry("image without a tag", "memcached", ""),
-			Entry("registry with a port and no tag", "localhost:5000/memcached", ""),
-			Entry("image with only a digest", "memcached@sha256:"+strings.Repeat("a", 64), ""),
-			Entry("registry with a port and a digest", "localhost:5000/memcached@sha256:"+strings.Repeat("a", 64), ""),
-			Entry("registry with an IPv6 address, a port and a tag", "[::1]:5000/memcached:1.6", ""),
-			Entry("image in a nested path with a tag", "ghcr.io/org/team/memcached:1.6", ""),
-			Entry("tag that is not a valid label value", "memcached:_dev", ""),
-			Entry("tag that is not a valid label value, with a digest",
-				"memcached:_dev@sha256:"+strings.Repeat("a", 64), ""),
-			Entry("tag longer than a label value", "memcached:"+strings.Repeat("a", 64), ""),
-			Entry("longest tag", "memcached:"+strings.Repeat("a", 128), ""),
-			Entry("empty tag", "memcached:", `the tag "" of --image must have 1 to 128 characters`),
-			Entry("empty tag with a digest", "memcached:@sha256:"+strings.Repeat("a", 64),
-				`the tag "" of --image must have 1 to 128 characters`),
-			Entry("tag that starts with -", "memcached:-dev", `the tag "-dev" of --image must have`),
-			Entry("tag that starts with .", "memcached:.dev", `the tag ".dev" of --image must have`),
-			Entry("tag with a character that is not allowed", "memcached:1.6+build",
-				`the tag "1.6+build" of --image must have`),
-			Entry("tag longer than 128 characters", "memcached:"+strings.Repeat("a", 129),
-				"of --image must have 1 to 128 characters"),
-		)
+			DescribeTable("should accept an image whose tag is valid for a registry, also when it is not a valid label value",
+				func(image string) {
+					subCmd.image = image
+
+					Expect(subCmd.PreScaffold(fs)).To(Succeed())
+				},
+				Entry("image with a tag", "memcached:1.6.26-alpine"),
+				Entry("registry with a port and a tag", "localhost:5000/memcached:1.6"),
+				Entry("image with a tag and a digest", "memcached:1.6@sha256:"+strings.Repeat("a", 64)),
+				Entry("image without a tag", "memcached"),
+				Entry("registry with a port and no tag", "localhost:5000/memcached"),
+				Entry("image with only a digest", "memcached@sha256:"+strings.Repeat("a", 64)),
+				Entry("registry with a port and a digest", "localhost:5000/memcached@sha256:"+strings.Repeat("a", 64)),
+				Entry("image with a sha512 digest", "memcached@sha512:"+strings.Repeat("a", 128)),
+				Entry("registry with an IPv6 address, a port and a tag", "[::1]:5000/memcached:1.6"),
+				Entry("image in a nested path with a tag", "ghcr.io/org/team/memcached:1.6"),
+				Entry("tag that is not a valid label value", "memcached:_dev"),
+				Entry("tag that is not a valid label value, with a digest",
+					"memcached:_dev@sha256:"+strings.Repeat("a", 64)),
+				Entry("tag longer than a label value", "memcached:"+strings.Repeat("a", 64)),
+				Entry("longest tag", "memcached:"+strings.Repeat("a", 128)),
+			)
+
+			DescribeTable("should refuse an image that no registry accepts or that has whitespace around it",
+				func(image string) {
+					subCmd.image = image
+
+					Expect(subCmd.PreScaffold(fs)).NotTo(Succeed())
+				},
+				Entry("image with a leading space", " memcached:1.6.26-alpine"),
+				Entry("image with a trailing newline", "memcached:1.6.26-alpine\n"),
+				Entry("empty tag", "memcached:"),
+				Entry("empty tag with a digest", "memcached:@sha256:"+strings.Repeat("a", 64)),
+				Entry("tag that starts with -", "memcached:-dev"),
+				Entry("tag that starts with .", "memcached:.dev"),
+				Entry("tag with a character that is not allowed", "memcached:1.6+build"),
+				Entry("tag longer than 128 characters", "memcached:"+strings.Repeat("a", 129)),
+				Entry("image with 2 tags", "memcached:memcached:1.6"),
+				Entry("registry with a port and an image with 2 tags", "localhost:5000/memcached:memcached:1.6"),
+				Entry("empty digest", "memcached@"),
+				Entry("tag and an empty digest", "memcached:1.6@"),
+				Entry("digest with no value", "memcached@sha256"),
+				Entry("digest with an empty value", "memcached@sha256:"),
+				Entry("2 digests", "memcached@sha256:"+strings.Repeat("a", 64)+"@sha256:"+strings.Repeat("b", 64)),
+				Entry("sha256 digest that is too short", "memcached@sha256:"+strings.Repeat("a", 63)),
+				Entry("sha256 digest that is too long", "memcached@sha256:"+strings.Repeat("a", 65)),
+				Entry("sha256 digest with upper-case characters", "memcached@sha256:"+strings.Repeat("A", 64)),
+				Entry("sha256 digest with a character that is not hexadecimal", "memcached@sha256:"+strings.Repeat("g", 64)),
+				Entry("sha512 digest with the length of sha256", "memcached@sha512:"+strings.Repeat("a", 64)),
+			)
+		})
 
 		It("should require image flag to be set", func() {
 			subCmd.image = ""

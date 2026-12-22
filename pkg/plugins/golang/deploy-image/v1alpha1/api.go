@@ -74,31 +74,29 @@ func (p *createAPISubcommand) UpdateMetadata(cliMeta plugin.CLIMetadata, subcmdM
 	This plugin will work as the common behaviour of the flag --force and will scaffold the API and controller always. It scaffolds each API once: it refuses to run again for an API that it already scaffolded. Use core types or external APIs is not officially support by default with.
 `
 	//nolint:lll
-	subcmdMeta.Examples = fmt.Sprintf(`  # Create a frigates API with Group: ship, Version: v1beta1, Kind: Frigate to represent the
-	Image: example.com/frigate:v0.0.1 and its controller with a code to deploy and manage this Operand.
-
-	Note that in the following example we are also adding the optional options to let you inform the command which should be used to create the container and initialize itvia the flag --image-container-command as the Port that should be used
-
-	- By informing the command (--image-container-command="memcached,--memory-limit=64,-o,modern,-v") your deployment will be scaffold with, i.e.:
-
-		Command: []string{"memcached","--memory-limit=64","-o","modern","-v"},
-
-	- By informing the Port (--image-container-port) will deployment will be scaffold with, i.e:
-
-		Ports: []corev1.ContainerPort{
-			ContainerPort: Memcached.Spec.ContainerPort,
-			Name:          "Memcached",
-		},
-
-	Therefore, the default values informed will be used to scaffold specs for the API.
-
-  %[1]s create api --group example.com --version v1alpha1 --kind Memcached --image=memcached:1.6.15-alpine --image-container-command="memcached --memory-limit=64 modern -v" --image-container-port="11211" --plugins="%[2]s" --make=false --namespaced=false
+	subcmdMeta.Examples = fmt.Sprintf(`  # Create a Memcached API with Group: example.com, Version: v1alpha1, Kind: Memcached and a
+  # controller that deploys and manages the image memcached:1.6.15-alpine.
+  #
+  # The optional flags set the container of the scaffolded Deployment:
+  # - --image-container-command takes the arguments separated by commas, and scaffolds:
+  #     Command: []string{"memcached", "--memory-limit=64", "-o", "modern", "-v"},
+  # - --image-container-port adds a containerPort field to the API, with this value in the sample, and scaffolds:
+  #     Ports: []corev1.ContainerPort{{
+  #         ContainerPort: crMemcached.Spec.ContainerPort,
+  #         Name:          memcachedContainerName,
+  #         Protocol:      corev1.ProtocolTCP,
+  #     }},
+  # - --run-as-user sets securityContext.runAsUser of the container.
+  %[1]s create api --group example.com --version v1alpha1 --kind Memcached --image=memcached:1.6.15-alpine --image-container-command="memcached,--memory-limit=64,-o,modern,-v" --image-container-port="11211" --run-as-user="1001" --plugins="%[2]s"
 
   # Generate the manifests
   make manifests
 
   # Install CRDs into the Kubernetes cluster using kubectl apply
   make install
+
+  # Set the image that the manager deploys: make run does not read config/manager/manager.yaml
+  export MEMCACHED_IMAGE=memcached:1.6.15-alpine
 
   # Regenerate code and run against the Kubernetes cluster configured by ~/.kube/config
   make run
@@ -226,6 +224,13 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 	if tag, ok := imageTag(p.image); ok && !imageTagRegexp.MatchString(tag) {
 		return fmt.Errorf("the tag %q of --image must have 1 to 128 characters, which are letters, digits, "+
 			"'_', '.' or '-', and must not start with '.' or '-'", tag)
+	}
+
+	// The digest, which follows the "@", must be one that a registry accepts. In busybox@ it is empty,
+	// which is what --image=busybox@$DIGEST gives when the variable is not set.
+	if _, digest, ok := strings.Cut(p.image, "@"); ok && !validImageDigest(digest) {
+		return fmt.Errorf("the digest %q of --image must be an algorithm, a ':' and a value, "+
+			"such as sha256:<64 lowercase hexadecimal characters>", digest)
 	}
 
 	// Validate imageContainerPort is a valid integer if provided
@@ -361,18 +366,37 @@ func (p *createAPISubcommand) PostScaffold() error {
 // More info: https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests
 var imageTagRegexp = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
 
-// imageTag returns the tag of the image, as versionLabelFor<Kind> in the scaffolded controller reads it.
+// imageDigestRegexp is the grammar of a digest in the OCI Image Specification.
+// More info: https://github.com/opencontainers/image-spec/blob/main/descriptor.md#digests
+var imageDigestRegexp = regexp.MustCompile(`^[a-z0-9]+(?:[+._-][a-z0-9]+)*:[a-zA-Z0-9=_-]+$`)
+
+// imageDigestHexLengths has, for each algorithm that the OCI Image Specification registers, the number of
+// lowercase hexadecimal characters of its value.
+var imageDigestHexLengths = map[string]int{"sha256": 64, "sha512": 128}
+
+// validImageDigest reports whether the digest follows the OCI Image Specification: an algorithm, a ":"
+// and a value. The value of sha256 and of sha512 is also checked for its length and its characters.
+func validImageDigest(digest string) bool {
+	if !imageDigestRegexp.MatchString(digest) {
+		return false
+	}
+	algorithm, value, _ := strings.Cut(digest, ":")
+	if length, registered := imageDigestHexLengths[algorithm]; registered {
+		return len(value) == length && strings.Trim(value, "0123456789abcdef") == ""
+	}
+	return true
+}
+
+// imageTag returns the tag of the image.
 // It returns false when the image has no tag, such as busybox or busybox@sha256:<digest>.
 func imageTag(image string) (string, bool) {
 	// Remove the digest, such as @sha256:<digest>
 	if i := strings.LastIndex(image, "@"); i >= 0 {
 		image = image[:i]
 	}
-	// The tag is after the last ":" of the image name. In localhost:5000/busybox, 5000 is a port.
+	// The tag is all that comes after the first ":" of the last part of the path. In localhost:5000/busybox,
+	// 5000 is a port. In busybox:busybox:1.36.1 the tag is busybox:1.36.1, which no registry accepts.
 	name := image[strings.LastIndex(image, "/")+1:]
-	i := strings.LastIndex(name, ":")
-	if i < 0 {
-		return "", false
-	}
-	return name[i+1:], true
+	_, tag, found := strings.Cut(name, ":")
+	return tag, found
 }

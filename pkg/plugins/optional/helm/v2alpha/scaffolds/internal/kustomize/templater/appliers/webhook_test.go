@@ -43,24 +43,9 @@ webhooks:
   sideEffects: None
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 
-		Expect(got).To(ContainSubstring(
-			"{{- $webhookTimeout := \"\" }}\n" +
-				"{{- if and (hasKey .Values.webhook \"timeoutSeconds\") " +
-				"(not (kindIs \"invalid\" .Values.webhook.timeoutSeconds)) }}\n" +
-				"{{- $timeout := .Values.webhook.timeoutSeconds }}\n" +
-				"{{- if not (or (kindIs \"int\" $timeout) (kindIs \"int64\" $timeout) (kindIs \"float64\" $timeout)) }}\n" +
-				"{{- fail (printf \"webhook.timeoutSeconds must be an integer between 1 and 30, " +
-				"got %v (%s)\" $timeout (kindOf $timeout)) }}\n" +
-				"{{- end }}\n" +
-				"{{- $timeoutFloat := float64 $timeout }}\n" +
-				"{{- if or (lt $timeoutFloat 1.0) (gt $timeoutFloat 30.0) " +
-				"(ne (float64 (int64 $timeoutFloat)) $timeoutFloat) }}\n" +
-				"{{- fail (printf \"webhook.timeoutSeconds must be an integer between 1 and 30, got %v\" $timeout) }}\n" +
-				"{{- end }}\n" +
-				"{{- $webhookTimeout = printf \"%d\" (int64 $timeoutFloat) }}\n" +
-				"{{- end }}\n"))
+		Expect(got).To(ContainSubstring(`{{- $webhookTimeout := include "project.webhookTimeout" . }}`))
 		Expect(strings.Index(got, "$webhookTimeout :=")).To(BeNumerically("<", strings.Index(got, "webhooks:")))
 		Expect(got).To(ContainSubstring(
 			"  {{- if $webhookTimeout }}\n" +
@@ -69,7 +54,7 @@ webhooks:
 		Expect(got).To(HaveSuffix("{{- end }}\n"))
 
 		// Re-applying should be idempotent.
-		Expect(TemplateWebhookConfiguration(got)).To(Equal(got))
+		Expect(TemplateWebhookConfiguration("project", got)).To(Equal(got))
 	})
 
 	It("should preserve existing fields per webhook and validate timeoutSeconds once", func() {
@@ -96,7 +81,7 @@ webhooks:
   sideEffects: None
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 
 		// Validation block is hoisted once before webhooks:.
 		Expect(strings.Count(got, "$webhookTimeout :=")).To(Equal(1))
@@ -126,11 +111,11 @@ webhooks:
   sideEffects: None
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 
 		Expect(strings.Count(got, "$webhookTimeout :=")).To(Equal(1))
 		Expect(got).NotTo(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
-		Expect(TemplateWebhookConfiguration(got)).To(Equal(got))
+		Expect(TemplateWebhookConfiguration("project", got)).To(Equal(got))
 	})
 
 	It("should preserve block scalar expressions and explicit empty selectors or conditions", func() {
@@ -150,7 +135,7 @@ webhooks:
   sideEffects: None
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 
 		Expect(got).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
 	})
@@ -165,7 +150,7 @@ webhooks:
   sideEffects: None
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 
 		Expect(got).To(ContainSubstring("- {}\n- name: vblock.kb.io"))
 		Expect(got).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
@@ -180,7 +165,7 @@ webhooks:
   sideEffects: None
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 		Expect(got).To(ContainSubstring("timeoutSeconds: 12"))
 		Expect(got).NotTo(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
 	})
@@ -198,7 +183,7 @@ webhooks:
 
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 		Expect(got).To(ContainSubstring("      true\n{{ \"\" }}\n  {{- if $webhookTimeout }}"))
 	})
 
@@ -217,11 +202,11 @@ webhooks:
   sideEffects: None
 {{- end }}
 `
-		got := TemplateWebhookConfiguration(input)
+		got := TemplateWebhookConfiguration("project", input)
 
-		Expect(got).To(ContainSubstring("\n{{- $webhookTimeout := \"\" }}\n{{- if and (hasKey .Values.webhook"))
+		Expect(got).To(ContainSubstring(`{{- $webhookTimeout := include "project.webhookTimeout" . }}`))
 		Expect(got).To(ContainSubstring("timeoutSeconds: {{ $webhookTimeout }}"))
-		Expect(TemplateWebhookConfiguration(got)).To(Equal(got))
+		Expect(TemplateWebhookConfiguration("project", got)).To(Equal(got))
 	})
 
 	It("should return input unchanged when webhooks list is empty or absent", func() {
@@ -231,6 +216,6 @@ kind: ValidatingWebhookConfiguration
 webhooks: []
 {{- end }}
 `
-		Expect(TemplateWebhookConfiguration(emptyInput)).To(Equal(emptyInput))
+		Expect(TemplateWebhookConfiguration("project", emptyInput)).To(Equal(emptyInput))
 	})
 })

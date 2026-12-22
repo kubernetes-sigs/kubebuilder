@@ -61,7 +61,9 @@ func (f *HelmHelpers) SetTemplateDefaults() error {
 // generateHelpersTemplate returns the content of _helpers.tpl. Helper names start with the project
 // name, so they do not collide when the chart is a dependency of another chart.
 func (f *HelmHelpers) generateHelpersTemplate() string {
-	return "{{`" + fmt.Sprintf(helmHelpersTemplate, f.ProjectName) + "`}}\n"
+	content := fmt.Sprintf(helmHelpersTemplate, f.ProjectName) + "\n\n" +
+		fmt.Sprintf(webhookTimeoutTemplate, f.ProjectName)
+	return "{{`" + content + "`}}\n"
 }
 
 const helmHelpersTemplate = `{{/*
@@ -126,3 +128,18 @@ otherwise serviceAccount.name. Use "default" for the default ServiceAccount of t
 {{- end }}
 {{- end }}
 `
+
+// The admissionregistration.k8s.io/v1 API accepts an integer timeout of 1-30 seconds.
+const webhookTimeoutTemplate = `{{- define "%[1]s.webhookTimeout" -}}
+{{- if and (hasKey .Values.webhook "timeoutSeconds") (not (kindIs "invalid" .Values.webhook.timeoutSeconds)) -}}
+  {{- $timeout := .Values.webhook.timeoutSeconds -}}
+  {{- if not (or (kindIs "int" $timeout) (kindIs "int64" $timeout) (kindIs "float64" $timeout)) -}}
+    {{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %%v (%%s)" $timeout (kindOf $timeout)) -}}
+  {{- end -}}
+  {{- $value := float64 $timeout -}}
+  {{- if or (lt $value 1.0) (gt $value 30.0) (ne (float64 (int64 $value)) $value) -}}
+    {{- fail (printf "webhook.timeoutSeconds must be an integer between 1 and 30, got %%v" $timeout) -}}
+  {{- end -}}
+  {{- printf "%%d" (int64 $value) -}}
+{{- end -}}
+{{- end -}}`

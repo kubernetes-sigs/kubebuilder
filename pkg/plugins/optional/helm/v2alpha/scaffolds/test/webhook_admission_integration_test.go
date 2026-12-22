@@ -246,6 +246,73 @@ spec:
 		}
 	})
 
+	It("renders configurable timeouts when admission webhooks are added to an existing chart", func() {
+		if _, err := exec.LookPath("helm"); err != nil {
+			Skip("helm binary not found on PATH; skipping render-based test")
+		}
+		regenerationDir := filepath.Join(tmpDir, "regeneration")
+		chartDir := filepath.Join(regenerationDir, "dist", "chart")
+		manifestsFile := filepath.Join(regenerationDir, "dist", "install.yaml")
+		Expect(os.MkdirAll(filepath.Dir(manifestsFile), 0o755)).To(Succeed())
+
+		projectConfig := cfgv3.New()
+		Expect(projectConfig.SetProjectName("admission-test")).To(Succeed())
+		Expect(projectConfig.SetDomain("test.io")).To(Succeed())
+		regenerate := func(manifests string) {
+			Expect(os.WriteFile(manifestsFile, []byte(manifests), 0o644)).To(Succeed())
+			scaffolder := scaffolds.NewChartScaffolder(projectConfig, false, manifestsFile, "dist")
+			scaffolder.InjectFS(machinery.Filesystem{FS: afero.NewBasePathFs(afero.NewOsFs(), regenerationDir)})
+			Expect(scaffolder.Scaffold()).To(Succeed())
+		}
+
+		By("generating a chart without admission webhook configurations")
+		var initial []string
+		for part := range strings.SplitSeq(testWebhookManifests, "\n---\n") {
+			if !strings.Contains(part, "\nkind: ValidatingWebhookConfiguration\n") &&
+				!strings.Contains(part, "\nkind: MutatingWebhookConfiguration\n") {
+				initial = append(initial, part)
+			}
+		}
+		regenerate(strings.Join(initial, "\n---\n"))
+		helpersPath := filepath.Join(chartDir, "templates", "_helpers.tpl")
+		helpers, err := os.ReadFile(helpersPath)
+		Expect(err).NotTo(HaveOccurred())
+		helpers = append(helpers, []byte("\n{{/* local chart customization */}}\n")...)
+		Expect(os.WriteFile(helpersPath, helpers, 0o644)).To(Succeed())
+
+		By("adding admission webhooks and regenerating without force")
+		regenerate(strings.Replace(testWebhookManifests, "  timeoutSeconds: 5\n", "", 1))
+		preserved, err := os.ReadFile(helpersPath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(preserved).To(Equal(helpers))
+
+		By("rendering valid boundary and ordinary timeout values")
+		for _, tc := range []struct {
+			value string
+			want  int
+		}{{"1", 1}, {"15", 15}, {"30", 30}} {
+			docs := decodeRenderedDocuments(runHelmTemplateCLI(chartDir, setFlag, "webhook.enabled=true",
+				setFlag, "webhook.timeoutSeconds="+tc.value))
+			for _, kind := range []string{common.KindValidatingWebhook, common.KindMutatingWebhook} {
+				doc := findDocByKind(docs, kind)
+				Expect(doc).NotTo(BeNil())
+				for _, webhook := range doc["webhooks"].([]any) {
+					Expect(webhook.(map[string]any)[appliers.WebhookFieldTimeoutSeconds]).To(BeNumerically("==", tc.want))
+				}
+			}
+		}
+
+		By("rendering default webhook configuration with the optional timeout unset")
+		docs := decodeRenderedDocuments(runHelmTemplateCLI(chartDir, setFlag, "webhook.enabled=true"))
+		for _, kind := range []string{common.KindValidatingWebhook, common.KindMutatingWebhook} {
+			doc := findDocByKind(docs, kind)
+			Expect(doc).NotTo(BeNil())
+			for _, webhook := range doc["webhooks"].([]any) {
+				Expect(webhook.(map[string]any)).NotTo(HaveKey(appliers.WebhookFieldTimeoutSeconds))
+			}
+		}
+	})
+
 	It("renders valid webhook values and rejects invalid timeoutSeconds via helm CLI", func() {
 		if _, err := exec.LookPath("helm"); err != nil {
 			Skip("helm binary not found on PATH; skipping render-based test")
@@ -304,7 +371,8 @@ spec:
 		}
 
 		By("omitting webhook configurations cleanly when webhook.enabled is false")
-		disabledDocs := decodeRenderedDocuments(runHelmTemplateCLI(chartPath, setFlag, "webhook.enabled=false"))
+		disabledDocs := decodeRenderedDocuments(runHelmTemplateCLI(chartPath, setFlag, "webhook.enabled=false",
+			setFlag, "webhook.timeoutSeconds=15"))
 		Expect(findDocByKind(disabledDocs, common.KindValidatingWebhook)).To(BeNil())
 		Expect(findDocByKind(disabledDocs, common.KindMutatingWebhook)).To(BeNil())
 	})

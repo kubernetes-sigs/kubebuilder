@@ -20,12 +20,13 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"os"
 	"strings"
-	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -45,14 +46,6 @@ const memcachedFinalizer = "example.com.testproject.org/finalizer"
 
 const memcachedContainerName = "memcached"
 
-// Definitions to manage status conditions
-const (
-	// typeAvailableMemcached represents the status of the Deployment reconciliation
-	typeAvailableMemcached = "Available"
-	// typeDegradedMemcached represents the status used when the custom resource is deleted and the finalizer operations are yet to occur.
-	typeDegradedMemcached = "Degraded"
-)
-
 // MemcachedReconciler reconciles a Memcached object
 type MemcachedReconciler struct {
 	client.Client
@@ -60,257 +53,279 @@ type MemcachedReconciler struct {
 	Recorder events.EventRecorder
 }
 
-// The following markers are used to generate the rules permissions (RBAC) on config/rbac using controller-gen
-// when the command <make manifests> is executed.
-// To know more about markers see: https://book.kubebuilder.io/reference/markers.html
+// controller-gen generates the RBAC rules in config/rbac from the following markers when you run
+// make manifests. The controller reads the Memcached, updates its finalizer and writes its status, so
+// it does not need to create or delete it.
+// More info: https://book.kubebuilder.io/reference/markers.html
 
-// +kubebuilder:rbac:groups=example.com.testproject.org,namespace=project-v4-with-plugins-system,resources=memcacheds,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=example.com.testproject.org,namespace=project-v4-with-plugins-system,resources=memcacheds,verbs=get;list;watch;update;patch
 // +kubebuilder:rbac:groups=example.com.testproject.org,namespace=project-v4-with-plugins-system,resources=memcacheds/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=example.com.testproject.org,namespace=project-v4-with-plugins-system,resources=memcacheds/finalizers,verbs=update
 // +kubebuilder:rbac:groups=events.k8s.io,namespace=project-v4-with-plugins-system,resources=events,verbs=create;patch
-// +kubebuilder:rbac:groups=apps,namespace=project-v4-with-plugins-system,resources=deployments,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=core,namespace=project-v4-with-plugins-system,resources=pods,verbs=get;list;watch
+// +kubebuilder:rbac:groups=apps,namespace=project-v4-with-plugins-system,resources=deployments,verbs=get;list;watch;create;update;patch
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// It is essential for the controller's reconciliation loop to be idempotent. By following the Operator
-// pattern you will create Controllers which provide a reconcile function
-// responsible for synchronizing resources until the desired state is reached on the cluster.
-// Breaking this recommendation goes against the design principles of controller-runtime.
-// and may lead to unforeseen consequences such as resources becoming stuck and requiring manual intervention.
-// For further info:
+// Reconcile moves the current state of the cluster closer to the desired state of the Memcached.
+// It must be idempotent: it reads the current state on each run, so running it many times gives the
+// same result as running it once.
+// More info:
 // - About Operator Pattern: https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
 // - About Controllers: https://kubernetes.io/docs/concepts/architecture/controller/
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.3/pkg/reconcile
 func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	// Fetch the Memcached instance
-	// The purpose is check if the Custom Resource for the Kind Memcached
-	// is applied on the cluster if not we return nil to stop the reconciliation
-	memcached := &examplecomv1alpha1.Memcached{}
-	err := r.Get(ctx, req.NamespacedName, memcached)
+	// Fetch the Memcached
+	crMemcached := &examplecomv1alpha1.Memcached{}
+	err := r.Get(ctx, req.NamespacedName, crMemcached)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
-			// If the custom resource is not found then it usually means that it was deleted or not created
-			// In this way, we will stop the reconciliation
+			// The Memcached was deleted, so there is nothing to reconcile
 			log.Info("Memcached resource not found, ignoring since object must be deleted")
 			return ctrl.Result{}, nil
 		}
-		// Error reading the object - requeue the request.
+		// The returned error runs the reconcile again
 		log.Error(err, "Failed to get memcached")
 		return ctrl.Result{}, err
 	}
 
-	if len(memcached.Status.Conditions) == 0 {
-		meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeAvailableMemcached, Status: metav1.ConditionUnknown, Reason: reasonReconciling, Message: "Starting reconciliation"})
-		if err = r.Status().Update(ctx, memcached); err != nil {
+	// Set the conditions to Unknown the first time that the controller sees the Memcached
+	if len(crMemcached.Status.Conditions) == 0 {
+		for _, conditionType := range []string{typeAvailable, typeProgressing, typeDegraded} {
+			meta.SetStatusCondition(&crMemcached.Status.Conditions, metav1.Condition{Type: conditionType,
+				Status: metav1.ConditionUnknown, Reason: reasonReconciling, Message: "Starting reconciliation",
+				ObservedGeneration: crMemcached.Generation})
+		}
+		if err = r.Status().Update(ctx, crMemcached); err != nil {
 			log.Error(err, "Failed to update Memcached status")
 			return ctrl.Result{}, err
 		}
 
-		// Let's re-fetch the memcached Custom Resource after updating the status
-		// so that we have the latest state of the resource on the cluster and we will avoid
-		// raising the error "the object has been modified, please apply
-		// your changes to the latest version and try again" which would re-trigger the reconciliation
-		// if we try to update it again in the following operations
-		if err := r.Get(ctx, req.NamespacedName, memcached); err != nil {
+		// Fetch the Memcached again, so that the next update uses its latest version
+		if err := r.Get(ctx, req.NamespacedName, crMemcached); err != nil {
 			log.Error(err, "Failed to re-fetch memcached")
 			return ctrl.Result{}, err
 		}
 	}
 
-	// Let's add a finalizer. Then, we can define some operations which should
-	// occur before the custom resource is deleted.
-	// The API server rejects a new finalizer on a custom resource that is being deleted.
+	// Add the finalizer, so that the controller can run its cleanup before the Memcached is deleted.
+	// The API server rejects a new finalizer on an object that is being deleted.
 	// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers
-	if memcached.GetDeletionTimestamp() == nil && !controllerutil.ContainsFinalizer(memcached, memcachedFinalizer) {
+	if crMemcached.GetDeletionTimestamp() == nil && !controllerutil.ContainsFinalizer(crMemcached, memcachedFinalizer) {
 		log.Info("Adding finalizer for Memcached")
-		controllerutil.AddFinalizer(memcached, memcachedFinalizer)
-		if err = r.Update(ctx, memcached); err != nil {
+		controllerutil.AddFinalizer(crMemcached, memcachedFinalizer)
+		if err = r.Update(ctx, crMemcached); err != nil {
 			log.Error(err, "Failed to update custom resource to add finalizer")
 			return ctrl.Result{}, err
 		}
 	}
 
-	// Check if the Memcached instance is marked to be deleted, which is
-	// indicated by the deletion timestamp being set.
-	isMemcachedMarkedToBeDeleted := memcached.GetDeletionTimestamp() != nil
+	// A Memcached that is being deleted has its deletionTimestamp set
+	isMemcachedMarkedToBeDeleted := crMemcached.GetDeletionTimestamp() != nil
 	if isMemcachedMarkedToBeDeleted {
-		if controllerutil.ContainsFinalizer(memcached, memcachedFinalizer) {
-			log.Info("Performing finalizer operations for Memcached before deleting CR")
-
-			// Let's add here a status "Downgrade" to reflect that this resource began its process to be terminated.
-			meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeDegradedMemcached,
-				Status: metav1.ConditionUnknown, Reason: reasonFinalizing,
-				Message: fmt.Sprintf("Performing finalizer operations for the custom resource: %s ", memcached.Name)})
-
-			if err := r.Status().Update(ctx, memcached); err != nil {
-				log.Error(err, "Failed to update Memcached status")
-				return ctrl.Result{}, err
-			}
-
-			// Perform all operations required before removing the finalizer and allow
-			// the Kubernetes API to remove the custom resource.
-			r.doFinalizerOperationsForMemcached(memcached)
-
-			// TODO(user): If you add operations to the doFinalizerOperationsForMemcached method
-			// then you need to ensure that all worked fine before deleting and updating the Downgrade status
-			// otherwise, you should requeue here.
-
-			// Re-fetch the memcached Custom Resource before updating the status
-			// so that we have the latest state of the resource on the cluster and we will avoid
-			// raising the error "the object has been modified, please apply
-			// your changes to the latest version and try again" which would re-trigger the reconciliation
-			if err := r.Get(ctx, req.NamespacedName, memcached); err != nil {
-				log.Error(err, "Failed to re-fetch memcached")
-				return ctrl.Result{}, err
-			}
-
-			meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeDegradedMemcached,
-				Status: metav1.ConditionTrue, Reason: reasonFinalizing,
-				Message: fmt.Sprintf("Finalizer operations for custom resource %s name were successfully accomplished", memcached.Name)})
-
-			if err := r.Status().Update(ctx, memcached); err != nil {
-				log.Error(err, "Failed to update Memcached status")
-				return ctrl.Result{}, err
-			}
-
-			log.Info("Removing finalizer for Memcached after successfully performing the operations")
-			if ok := controllerutil.RemoveFinalizer(memcached, memcachedFinalizer); !ok {
-				err = fmt.Errorf("finalizer for Memcached was not removed")
-				log.Error(err, "Failed to remove finalizer for Memcached")
-				return ctrl.Result{}, err
-			}
-
-			if err := r.Update(ctx, memcached); err != nil {
-				log.Error(err, "Failed to remove finalizer for Memcached")
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{}, nil
+		return r.finalizeMemcached(ctx, crMemcached)
 	}
 
-	// Check if the deployment already exists, if not create a new one
+	// Create the Deployment if it does not exist
 	found := &appsv1.Deployment{}
-	err = r.Get(ctx, types.NamespacedName{Name: memcached.Name, Namespace: memcached.Namespace}, found)
-	if err != nil && apierrors.IsNotFound(err) {
-		// Define a new deployment
-		dep, err := r.deploymentForMemcached(memcached)
+	err = r.Get(ctx, types.NamespacedName{Name: crMemcached.Name, Namespace: crMemcached.Namespace}, found)
+	if apierrors.IsNotFound(err) {
+		// Define a new Deployment
+		dep, err := r.deploymentForMemcached(crMemcached)
 		if err != nil {
 			log.Error(err, "Failed to define new Deployment resource for Memcached")
-
-			// The following implementation will update the status
-			meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeAvailableMemcached,
-				Status: metav1.ConditionFalse, Reason: reasonReconciling,
-				Message: fmt.Sprintf("Failed to create Deployment for the custom resource (%s): (%s)", memcached.Name, err)})
-
-			if err := r.Status().Update(ctx, memcached); err != nil {
-				log.Error(err, "Failed to update Memcached status")
-				return ctrl.Result{}, err
+			if statusErr := r.setFailedConditionsForMemcached(ctx, crMemcached, false, reasonDeploymentCreateFailed,
+				fmt.Sprintf("Failed to create the Deployment for the custom resource (%s). See the controller logs for the error", crMemcached.Name),
+				typeAvailable, typeProgressing); statusErr != nil {
+				log.Error(statusErr, "Failed to update Memcached status")
 			}
-
 			return ctrl.Result{}, err
 		}
 
 		log.Info("Creating a new Deployment",
 			"Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
 		if err = r.Create(ctx, dep); err != nil {
-			log.Error(err, "Failed to create new Deployment",
-				"Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
-			return ctrl.Result{}, err
-		}
-
-		// Deployment created successfully
-		// We will requeue the reconciliation so that we can ensure the state
-		// and move forward for the next operations
-		return ctrl.Result{RequeueAfter: time.Minute}, nil
-	} else if err != nil {
-		log.Error(err, "Failed to get Deployment")
-		// Let's return the error for the reconciliation be re-triggered again
-		return ctrl.Result{}, err
-	}
-
-	// If the size is not defined in the Custom Resource then we will set the desired replicas to 0
-	var desiredReplicas int32 = 0
-	if memcached.Spec.Size != nil {
-		desiredReplicas = *memcached.Spec.Size
-	}
-
-	// The CRD API defines that the Memcached type have a MemcachedSpec.Size field
-	// to set the quantity of Deployment instances to the desired state on the cluster.
-	// Therefore, the following code will ensure the Deployment size is the same as defined
-	// via the Size spec of the Custom Resource which we are reconciling.
-	if found.Spec.Replicas == nil || *found.Spec.Replicas != desiredReplicas {
-		found.Spec.Replicas = new(desiredReplicas)
-		if err = r.Update(ctx, found); err != nil {
-			log.Error(err, "Failed to update Deployment",
-				"Deployment.Namespace", found.Namespace, "Deployment.Name", found.Name)
-
-			// Re-fetch the memcached Custom Resource before updating the status
-			// so that we have the latest state of the resource on the cluster and we will avoid
-			// raising the error "the object has been modified, please apply
-			// your changes to the latest version and try again" which would re-trigger the reconciliation
-			if err := r.Get(ctx, req.NamespacedName, memcached); err != nil {
-				log.Error(err, "Failed to re-fetch memcached")
+			// The cache can be behind the API server, so the Deployment may already exist. Run the
+			// reconcile again, without reporting a failure.
+			if apierrors.IsAlreadyExists(err) {
 				return ctrl.Result{}, err
 			}
-
-			// The following implementation will update the status
-			meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeAvailableMemcached,
-				Status: metav1.ConditionFalse, Reason: "Resizing",
-				Message: fmt.Sprintf("Failed to update the size for the custom resource (%s): (%s)", memcached.Name, err)})
-
-			if err := r.Status().Update(ctx, memcached); err != nil {
+			log.Error(err, "Failed to create new Deployment",
+				"Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
+			if statusErr := r.setFailedConditionsForMemcached(ctx, crMemcached, false, reasonDeploymentCreateFailed,
+				fmt.Sprintf("Failed to create the Deployment for the custom resource (%s). See the controller logs for the error", crMemcached.Name),
+				typeAvailable, typeProgressing); statusErr != nil {
+				log.Error(statusErr, "Failed to update Memcached status")
+			}
+			return ctrl.Result{}, err
+		}
+		// The new Deployment has no status yet, so Available and Progressing are Unknown. Degraded is
+		// False, which clears a failure that an earlier reconcile reported. The controller watches the
+		// Deployment (see SetupWithManager), so a change of its status runs the reconcile again.
+		if setConditionsForMemcached(crMemcached, dep) {
+			if err := r.Status().Update(ctx, crMemcached); err != nil {
 				log.Error(err, "Failed to update Memcached status")
 				return ctrl.Result{}, err
 			}
-
-			return ctrl.Result{}, err
 		}
-
-		// Now, that we update the size we want to requeue the reconciliation
-		// so that we can ensure that we have the latest state of the resource before
-		// update. Also, it will help ensure the desired state on the cluster
-		return ctrl.Result{RequeueAfter: time.Minute}, nil
+		return ctrl.Result{}, nil
+	}
+	if err != nil {
+		log.Error(err, "Failed to get Deployment")
+		// The returned error runs the reconcile again
+		return ctrl.Result{}, err
 	}
 
-	// The following implementation will update the status
-	meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeAvailableMemcached,
-		Status: metav1.ConditionTrue, Reason: reasonReconciling,
-		Message: fmt.Sprintf("Deployment for custom resource (%s) with %d replicas created successfully", memcached.Name, desiredReplicas)})
-
-	if err := r.Status().Update(ctx, memcached); err != nil {
-		log.Error(err, "Failed to update Memcached status")
+	// Update only the fields that the Memcached owns (see setOwnedFieldsForMemcached)
+	// More info: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md
+	var dep *appsv1.Deployment
+	if !metav1.IsControlledBy(found, crMemcached) {
+		// Never change a Deployment that this Memcached does not control
+		err = fmt.Errorf("the Deployment %s/%s is not controlled by the Memcached %s",
+			found.Namespace, found.Name, crMemcached.Name)
+	} else {
+		dep, err = r.deploymentForMemcached(crMemcached)
+	}
+	if err == nil {
+		// Change a copy, so that it can be compared with the Deployment that was read
+		desired := found.DeepCopy()
+		setOwnedFieldsForMemcached(desired, dep)
+		if !equality.Semantic.DeepEqual(found.Spec, desired.Spec) {
+			log.Info("Updating the Deployment",
+				"Deployment.Namespace", desired.Namespace, "Deployment.Name", desired.Name)
+			if err = r.Update(ctx, desired); err == nil {
+				// Update returns the Deployment with its new generation. Report the status from it,
+				// so that the status of the previous rollout is not reported for the new spec.
+				found = desired
+			}
+		}
+	}
+	if err != nil {
+		// A conflict means that the Deployment changed since it was read, for example its status.
+		// Run the reconcile again with the latest Deployment, without reporting a failure.
+		// More info: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+		if apierrors.IsConflict(err) {
+			return ctrl.Result{}, err
+		}
+		log.Error(err, "Failed to update Deployment",
+			"Deployment.Namespace", found.Namespace, "Deployment.Name", found.Name)
+		// The Deployment is not changed. When the Memcached controls it, its Pods keep running, so
+		// Available still follows it and only Progressing is False. Degraded is True in both cases.
+		conditionTypes := []string{typeAvailable, typeProgressing}
+		changed := false
+		if metav1.IsControlledBy(found, crMemcached) {
+			available := availableConditionForMemcached(found)
+			available.ObservedGeneration = crMemcached.Generation
+			changed = meta.SetStatusCondition(&crMemcached.Status.Conditions, available)
+			conditionTypes = []string{typeProgressing}
+		}
+		if statusErr := r.setFailedConditionsForMemcached(ctx, crMemcached, changed, reasonDeploymentUpdateFailed,
+			fmt.Sprintf("Failed to update the Deployment for the custom resource (%s). See the controller logs for the error", crMemcached.Name),
+			conditionTypes...); statusErr != nil {
+			log.Error(statusErr, "Failed to update Memcached status")
+		}
 		return ctrl.Result{}, err
+	}
+
+	// Copy the status of the Deployment to the conditions of the Memcached. Write the status only when a
+	// condition changed, because every write runs the reconcile again.
+	if setConditionsForMemcached(crMemcached, found) {
+		if err := r.Status().Update(ctx, crMemcached); err != nil {
+			log.Error(err, "Failed to update Memcached status")
+			return ctrl.Result{}, err
+		}
 	}
 
 	return ctrl.Result{}, nil
 }
 
-// finalizeMemcached will perform the required operations before delete the CR.
-func (r *MemcachedReconciler) doFinalizerOperationsForMemcached(cr *examplecomv1alpha1.Memcached) {
-	// TODO(user): Add the cleanup steps that the operator
-	// needs to do before the CR can be deleted. Examples
-	// of finalizers include performing backups and deleting
-	// resources that are not owned by this CR, like a PVC.
+// finalizeMemcached runs the finalizer operations of a Memcached that is being deleted, and then removes
+// its finalizer, so that the API server deletes it.
+// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+func (r *MemcachedReconciler) finalizeMemcached(ctx context.Context, crMemcached *examplecomv1alpha1.Memcached) (ctrl.Result, error) {
+	log := logf.FromContext(ctx)
 
-	// Note: It is not recommended to use finalizers with the purpose of deleting resources which are
-	// created and managed in the reconciliation. These ones, such as the Deployment created on this reconcile,
-	// are defined as dependent of the custom resource. See that we use the method ctrl.SetControllerReference.
-	// to set the ownerRef which means that the Deployment will be deleted by the Kubernetes API.
-	// More info: https://kubernetes.io/docs/tasks/administer-cluster/use-cascading-deletion/
+	if controllerutil.ContainsFinalizer(crMemcached, memcachedFinalizer) {
+		log.Info("Performing finalizer operations for Memcached before deleting CR")
 
-	// The following implementation will raise an event
-	r.Recorder.Eventf(cr, nil, corev1.EventTypeWarning, "Deleting", "DeleteCR",
-		"Custom Resource %s is being deleted from the namespace %s",
-		cr.Name,
-		cr.Namespace)
+		// Run the finalizer operations. The API server deletes the Memcached only after the finalizer
+		// is removed.
+		if err := r.doFinalizerOperationsForMemcached(ctx, crMemcached); err != nil {
+			log.Error(err, "Failed to perform finalizer operations for Memcached")
+			// Set Degraded to True, so that users see why the custom resource is not deleted. Write the
+			// status only when it changed, because every write runs the reconcile again. The finalizer
+			// stays, and the returned error runs the reconcile again after a delay.
+			if meta.SetStatusCondition(&crMemcached.Status.Conditions, metav1.Condition{Type: typeDegraded,
+				Status: metav1.ConditionTrue, Reason: reasonFinalizerFailed,
+				Message:            fmt.Sprintf("Failed to perform finalizer operations for the custom resource %s. See the controller logs for the error", crMemcached.Name),
+				ObservedGeneration: crMemcached.Generation}) {
+				if statusErr := r.Status().Update(ctx, crMemcached); statusErr != nil {
+					log.Error(statusErr, "Failed to update Memcached status")
+				}
+			}
+			return ctrl.Result{}, err
+		}
+
+		// Fetch the Memcached again, so that the next update uses its latest version
+		if err := r.Get(ctx, client.ObjectKeyFromObject(crMemcached), crMemcached); err != nil {
+			log.Error(err, "Failed to re-fetch memcached")
+			return ctrl.Result{}, err
+		}
+
+		meta.SetStatusCondition(&crMemcached.Status.Conditions, metav1.Condition{Type: typeDegraded,
+			Status: metav1.ConditionFalse, Reason: reasonFinalizing,
+			Message:            fmt.Sprintf("Finalizer operations for the custom resource %s succeeded", crMemcached.Name),
+			ObservedGeneration: crMemcached.Generation})
+
+		if err := r.Status().Update(ctx, crMemcached); err != nil {
+			log.Error(err, "Failed to update Memcached status")
+			return ctrl.Result{}, err
+		}
+
+		log.Info("Removing finalizer for Memcached after successfully performing the operations")
+		if ok := controllerutil.RemoveFinalizer(crMemcached, memcachedFinalizer); !ok {
+			err := fmt.Errorf("finalizer for Memcached was not removed")
+			log.Error(err, "Failed to remove finalizer for Memcached")
+			return ctrl.Result{}, err
+		}
+
+		if err := r.Update(ctx, crMemcached); err != nil {
+			log.Error(err, "Failed to remove finalizer for Memcached")
+			return ctrl.Result{}, err
+		}
+	}
+
+	return ctrl.Result{}, nil
 }
 
-// deploymentForMemcached returns a Memcached Deployment object
+// doFinalizerOperationsForMemcached runs the cleanup that must finish before the Memcached is deleted
+//
+//nolint:unparam // TODO(user): return the error of a cleanup step that fails
+func (r *MemcachedReconciler) doFinalizerOperationsForMemcached(ctx context.Context,
+	crMemcached *examplecomv1alpha1.Memcached) error {
+	log := logf.FromContext(ctx)
+	log.Info("Running the finalizer operations")
+
+	// TODO(user): Add the cleanup steps, for example take a backup or delete resources that the Memcached
+	// does not own, such as a PersistentVolumeClaim. Pass ctx to the calls they make, so that they stop when
+	// the reconcile is canceled. Return an error when a step fails, so that the finalizer stays and Degraded
+	// is set to True.
+
+	// Note: Do not use the finalizer to delete the resources that the Memcached owns, such as the
+	// Deployment. The Deployment has an ownerRef to the Memcached (see ctrl.SetControllerReference), so
+	// Kubernetes deletes it.
+	// More info: https://kubernetes.io/docs/tasks/administer-cluster/use-cascading-deletion/
+
+	// Raise an Event
+	r.Recorder.Eventf(crMemcached, nil, corev1.EventTypeNormal, reasonFinalizing, "DeleteCR",
+		"Custom Resource %s is being deleted from the namespace %s",
+		crMemcached.Name,
+		crMemcached.Namespace)
+	return nil
+}
+
+// deploymentForMemcached returns the Deployment of the Memcached
 func (r *MemcachedReconciler) deploymentForMemcached(
-	memcached *examplecomv1alpha1.Memcached) (*appsv1.Deployment, error) {
+	crMemcached *examplecomv1alpha1.Memcached) (*appsv1.Deployment, error) {
 	// Get the Operand image
 	image, err := imageForMemcached()
 	if err != nil {
@@ -319,26 +334,24 @@ func (r *MemcachedReconciler) deploymentForMemcached(
 
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      memcached.Name,
-			Namespace: memcached.Namespace,
+			Name:      crMemcached.Name,
+			Namespace: crMemcached.Namespace,
 		},
 		Spec: appsv1.DeploymentSpec{
-			Replicas: memcached.Spec.Size,
+			Replicas: crMemcached.Spec.Size,
 			// The selector cannot change after the Deployment is created, so it has no version label
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates
 			Selector: &metav1.LabelSelector{
-				MatchLabels: labelsForMemcached(memcached.Name),
+				MatchLabels: labelsForMemcached(crMemcached.Name),
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: labelsWithVersionForMemcached(memcached.Name, image),
+					Labels: labelsWithVersionForMemcached(crMemcached.Name, image),
 				},
 				Spec: corev1.PodSpec{
 					// TODO(user): Uncomment the following code to configure the nodeAffinity expression
-					// according to the platforms which are supported by your solution. It is considered
-					// best practice to support multiple architectures. build your manager image using the
-					// makefile target docker-buildx. Also, you can use docker manifest inspect <image>
-					// to check what are the platforms supported.
+					// with the platforms that the Operand image supports. To list them, run
+					// docker manifest inspect <image>.
 					// More info: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#node-affinity
 					// Affinity: &corev1.Affinity{
 					//	 NodeAffinity: &corev1.NodeAffinity{
@@ -364,17 +377,23 @@ func (r *MemcachedReconciler) deploymentForMemcached(
 					// },
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot: new(true),
-						// IMPORTANT: seccomProfile was introduced with Kubernetes 1.19
-						// If you are looking for to produce solutions to be supported
-						// on lower versions you must remove this option.
 						SeccompProfile: &corev1.SeccompProfile{
 							Type: corev1.SeccompProfileTypeRuntimeDefault,
 						},
 					},
+					// TODO(user): To let end users configure another value of the container, such as its resources,
+					// add a field to the Memcached spec and set the value from it here. A value that the
+					// Memcached spec does not expose comes from this code, and a change made by hand is
+					// lost at the next reconcile. Also set a field that the API server sets by default, such as the
+					// protocol of a port, so that a reconcile with nothing to change does not update the Deployment.
 					Containers: []corev1.Container{{
 						Image:           image,
 						Name:            memcachedContainerName,
 						ImagePullPolicy: corev1.PullIfNotPresent,
+						// The API server sets these fields when they are empty. Set them, so that a reconcile with
+						// nothing to change does not update the Deployment.
+						TerminationMessagePath:   corev1.TerminationMessagePathDefault,
+						TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 						// Ensure restrictive context for the container
 						// More info: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
 						SecurityContext: &corev1.SecurityContext{
@@ -388,8 +407,9 @@ func (r *MemcachedReconciler) deploymentForMemcached(
 							},
 						},
 						Ports: []corev1.ContainerPort{{
-							ContainerPort: memcached.Spec.ContainerPort,
+							ContainerPort: crMemcached.Spec.ContainerPort,
 							Name:          memcachedContainerName,
+							Protocol:      corev1.ProtocolTCP,
 						}},
 						Command: []string{"memcached", "--memory-limit=64", "-o", "modern", "-v"},
 					}},
@@ -400,10 +420,186 @@ func (r *MemcachedReconciler) deploymentForMemcached(
 
 	// Set the ownerRef for the Deployment
 	// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/
-	if err := ctrl.SetControllerReference(memcached, dep, r.Scheme); err != nil {
+	if err := ctrl.SetControllerReference(crMemcached, dep, r.Scheme); err != nil {
 		return nil, err
 	}
 	return dep, nil
+}
+
+// setFailedConditionsForMemcached sets the given conditions to False and Degraded to True, because the
+// reconcile failed. It writes the status only when a condition changed, so a reconcile that fails
+// again in the same way does not write it again. changed is true when the caller already changed a
+// condition.
+func (r *MemcachedReconciler) setFailedConditionsForMemcached(ctx context.Context, crMemcached *examplecomv1alpha1.Memcached,
+	changed bool, reason, message string, conditionTypes ...string) error {
+	for _, conditionType := range conditionTypes {
+		if meta.SetStatusCondition(&crMemcached.Status.Conditions, metav1.Condition{Type: conditionType,
+			Status: metav1.ConditionFalse, Reason: reason, Message: message,
+			ObservedGeneration: crMemcached.Generation}) {
+			changed = true
+		}
+	}
+	if meta.SetStatusCondition(&crMemcached.Status.Conditions, metav1.Condition{Type: typeDegraded,
+		Status: metav1.ConditionTrue, Reason: reason, Message: message,
+		ObservedGeneration: crMemcached.Generation}) {
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return r.Status().Update(ctx, crMemcached)
+}
+
+// setConditionsForMemcached sets the conditions from the Deployment, and returns true when one of them
+// changed. observedGeneration is the generation of the Memcached they were set from.
+// More info: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+func setConditionsForMemcached(crMemcached *examplecomv1alpha1.Memcached, deployment *appsv1.Deployment) bool {
+	changed := false
+	// TODO(user): To report another condition, add its type and reasons in conditions.go, a function
+	// that returns it, and a call to that function to this list.
+	for _, condition := range []metav1.Condition{
+		availableConditionForMemcached(deployment),
+		progressingConditionForMemcached(deployment),
+		degradedConditionForMemcached(deployment),
+	} {
+		condition.ObservedGeneration = crMemcached.Generation
+		if meta.SetStatusCondition(&crMemcached.Status.Conditions, condition) {
+			changed = true
+		}
+	}
+	return changed
+}
+
+// degradedConditionForMemcached returns Degraded for a reconcile that did not fail: True while the
+// Deployment reports that it cannot create its Pods, for example when a ResourceQuota refuses them, and
+// False otherwise. A ReplicaFailure of a spec the Deployment controller did not observe yet is not reported.
+// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
+func degradedConditionForMemcached(deployment *appsv1.Deployment) metav1.Condition {
+	if deployment.Status.ObservedGeneration >= deployment.Generation {
+		for _, deploymentCondition := range deployment.Status.Conditions {
+			if deploymentCondition.Type == appsv1.DeploymentReplicaFailure &&
+				deploymentCondition.Status == corev1.ConditionTrue {
+				return metav1.Condition{Type: typeDegraded, Status: metav1.ConditionTrue,
+					Reason: reasonDeploymentReplicaFailure,
+					Message: fmt.Sprintf("Deployment (%s) cannot create its Pods: %s", deployment.Name,
+						deploymentCondition.Message)}
+			}
+		}
+	}
+	return metav1.Condition{Type: typeDegraded, Status: metav1.ConditionFalse, Reason: reasonReconciled,
+		Message: "The Memcached was reconciled"}
+}
+
+// availableConditionForMemcached returns Available as the Deployment reports it, or Unknown until it does
+// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status
+func availableConditionForMemcached(deployment *appsv1.Deployment) metav1.Condition {
+	condition := metav1.Condition{Type: typeAvailable,
+		Status: metav1.ConditionUnknown, Reason: reasonReconciling,
+		Message: fmt.Sprintf("Waiting for the Deployment (%s) to report its availability", deployment.Name)}
+	for _, deploymentCondition := range deployment.Status.Conditions {
+		if deploymentCondition.Type != appsv1.DeploymentAvailable {
+			continue
+		}
+		switch deploymentCondition.Status {
+		case corev1.ConditionTrue:
+			condition.Status = metav1.ConditionTrue
+			condition.Reason = reasonDeploymentAvailable
+			condition.Message = fmt.Sprintf("Deployment (%s) is available with %d available replicas",
+				deployment.Name, deployment.Status.AvailableReplicas)
+		case corev1.ConditionFalse:
+			condition.Status = metav1.ConditionFalse
+			condition.Reason = reasonDeploymentUnavailable
+			condition.Message = fmt.Sprintf("Deployment (%s) is not available. Check the status of its Pods",
+				deployment.Name)
+		}
+	}
+	return condition
+}
+
+// progressingConditionForMemcached returns Progressing as the Deployment reports it. It is Unknown until the
+// Deployment controller observes the latest spec, because until then the Deployment reports the
+// previous rollout.
+// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
+func progressingConditionForMemcached(deployment *appsv1.Deployment) metav1.Condition {
+	condition := metav1.Condition{Type: typeProgressing,
+		Status: metav1.ConditionUnknown, Reason: reasonReconciling,
+		Message: fmt.Sprintf("Waiting for the Deployment (%s) to report its progress", deployment.Name)}
+	if deployment.Status.ObservedGeneration < deployment.Generation {
+		condition.Reason = reasonDeploymentNotObserved
+		condition.Message = fmt.Sprintf("Waiting for the Deployment (%s) controller to observe the latest spec", deployment.Name)
+		return condition
+	}
+	for _, deploymentCondition := range deployment.Status.Conditions {
+		if deploymentCondition.Type == appsv1.DeploymentProgressing {
+			// The Deployment controller keeps NewReplicaSetAvailable from the last rollout until the Pods of a
+			// new one are updated, such as after a rollback to an earlier image. Report it only when every
+			// replica is updated, as kubectl rollout status does.
+			if deploymentCondition.Reason == reasonNewReplicaSetAvailable && deployment.Spec.Replicas != nil &&
+				deployment.Status.UpdatedReplicas < *deployment.Spec.Replicas {
+				continue
+			}
+			condition.Status = metav1.ConditionStatus(deploymentCondition.Status)
+			// A condition must have a reason
+			if deploymentCondition.Reason != "" {
+				condition.Reason = deploymentCondition.Reason
+			}
+			condition.Message = fmt.Sprintf("Deployment (%s): %s", deployment.Name, deploymentCondition.Message)
+		}
+	}
+	return condition
+}
+
+// setOwnedFieldsForMemcached sets on the Deployment the fields that the Memcached owns, with the
+// values that deploymentForMemcached returns:
+//   - From the Memcached spec: the replicas and the container port.
+//     When the spec changes, its new value is applied.
+//   - From the code: the labels that it sets on the Pod template, runAsNonRoot and the seccomp profile of the Pod,
+//     and the rest of the container, such as its image (from the MEMCACHED_IMAGE environment
+//     variable of the manager), image pull policy and security settings.
+//
+// A change made by hand to these fields, such as another image pull policy, a port or resources added to the
+// container, is set back at the next reconcile. The environment variables of the container are kept, such as one set
+// with kubectl set env, and so are the other fields of the Deployment, such as kubectl rollout pause, a label added to
+// the Pod template, the fsGroup of the Pod, a toleration or another container. The selector cannot change after the
+// Deployment is created, so it is not set.
+func setOwnedFieldsForMemcached(deployment, desired *appsv1.Deployment) {
+	deployment.Spec.Replicas = desired.Spec.Replicas
+	// Remove the version label first, because the new image may have no tag
+	delete(deployment.Spec.Template.Labels, "app.kubernetes.io/version")
+	maps.Copy(deployment.Spec.Template.Labels, desired.Spec.Template.Labels)
+
+	// Set only the security settings of the Pod that deploymentForMemcached sets, so that the ones that
+	// others add, such as fsGroup, are kept
+	podSecurity := deployment.Spec.Template.Spec.SecurityContext
+	podSecurity.RunAsNonRoot = desired.Spec.Template.Spec.SecurityContext.RunAsNonRoot
+	podSecurity.SeccompProfile = desired.Spec.Template.Spec.SecurityContext.SeccompProfile
+
+	operand := *desired.Spec.Template.Spec.Containers[0].DeepCopy()
+	for i := range deployment.Spec.Template.Spec.Containers {
+		container := &deployment.Spec.Template.Spec.Containers[i]
+		if container.Name != operand.Name {
+			continue
+		}
+		// Keep the environment variables that others add, such as with kubectl set env. One that
+		// deploymentForMemcached sets wins over one of the same name.
+		env := container.Env
+		for _, envVar := range operand.Env {
+			found := false
+			for j := range env {
+				if env[j].Name == envVar.Name {
+					env[j], found = envVar, true
+				}
+			}
+			if !found {
+				env = append(env, envVar)
+			}
+		}
+		operand.Env = env
+		*container = operand
+		return
+	}
+	// The container was removed or renamed, so add it again
+	deployment.Spec.Template.Spec.Containers = append(deployment.Spec.Template.Spec.Containers, operand)
 }
 
 // labelsForMemcached returns the labels that select the Pods of the Deployment. They must never change,
@@ -419,9 +615,8 @@ func labelsForMemcached(name string) map[string]string {
 		name = fmt.Sprintf("%s_%08x", name[:54], hash.Sum32())
 	}
 	return map[string]string{
-		"app.kubernetes.io/name":       "project-v4-with-plugins",
-		"app.kubernetes.io/instance":   name,
-		"app.kubernetes.io/managed-by": "MemcachedController",
+		"app.kubernetes.io/name":     "project-v4-with-plugins",
+		"app.kubernetes.io/instance": name,
 	}
 }
 
@@ -455,35 +650,30 @@ func versionLabelForMemcached(image string) (string, bool) {
 	return tag, true
 }
 
-// imageForMemcached gets the Operand image which is managed by this controller
-// from the MEMCACHED_IMAGE environment variable defined in the config/manager/manager.yaml
+// imageForMemcached returns the Operand image. config/manager/manager.yaml sets it on the manager, in the
+// MEMCACHED_IMAGE environment variable.
 func imageForMemcached() (string, error) {
 	var imageEnvVar = "MEMCACHED_IMAGE"
 	image, found := os.LookupEnv(imageEnvVar)
-	if !found {
-		return "", fmt.Errorf("unable to find %s environment variable with the image", imageEnvVar)
+	// An empty value sets no image, so it is reported as a failure, as when the variable is not set
+	if !found || strings.TrimSpace(image) == "" {
+		return "", fmt.Errorf("the %s environment variable with the image is not set or empty", imageEnvVar)
 	}
 	return image, nil
 }
 
-// SetupWithManager sets up the controller with the Manager.
-// The whole idea is to be watching the resources that matter for the controller.
-// When a resource that the controller is interested in changes, the Watch triggers
-// the controller’s reconciliation loop, ensuring that the actual state of the resource
-// matches the desired state as defined in the controller’s logic.
-//
-// Notice how we configured the Manager to monitor events such as the creation, update,
-// or deletion of a Custom Resource (CR) of the Memcached kind, as well as any changes
-// to the Deployment that the controller manages and owns.
+// SetupWithManager sets up the controller with the Manager. The controller watches the Memcached and
+// the Deployment that the Memcached owns. A change of either of them runs the reconcile.
 func (r *MemcachedReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		// Watch the Memcached CR(s) and trigger reconciliation whenever it
-		// is created, updated, or deleted
+		// Run the reconcile when a Memcached is created, updated or deleted
 		For(&examplecomv1alpha1.Memcached{}).
 		Named("memcached").
-		// Watch the Deployment managed by the MemcachedReconciler. If any changes occur to the Deployment
-		// owned and managed by this controller, it will trigger reconciliation, ensuring that the cluster
-		// state aligns with the desired state. See that the ownerRef was set when the Deployment was created.
+		// Run the reconcile when the Deployment of a Memcached changes. Owns finds the Memcached from the
+		// ownerRef of the Deployment.
+		// TODO(user): For each other resource that the controller creates, such as a Service, set its
+		// ownerRef, watch it here with Owns, and add an RBAC marker for it.
+		// More info: https://book.kubebuilder.io/reference/watching-resources
 		Owns(&appsv1.Deployment{}).
 		Complete(r)
 }
