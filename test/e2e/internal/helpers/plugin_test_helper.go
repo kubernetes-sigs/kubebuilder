@@ -17,6 +17,7 @@ limitations under the License.
 package helpers
 
 import (
+	"cmp"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -80,9 +81,18 @@ type RunOptions struct {
 	HelmFullnameOverride string
 	// SkipChartGeneration skips build-installer and chart generation (chart already prepared externally)
 	SkipChartGeneration bool
+	// MetricsServiceSuffix is the name, without the prefix, of the metrics Service, for a project
+	// that renames it in config/ (defaults to controller-manager-metrics-service)
+	MetricsServiceSuffix string
 	// WithoutHealthProbeFlag indicates the manager gets no --health-probe-bind-address and listens
 	// on the default in its cmd/main.go
 	WithoutHealthProbeFlag bool
+}
+
+// MetricsServiceName returns the name of the metrics Service of the project, for the prefix of its
+// resource names.
+func (o RunOptions) MetricsServiceName(namePrefix string) string {
+	return namePrefix + "-" + cmp.Or(o.MetricsServiceSuffix, defaultMetricsServiceSuffix)
 }
 
 func (o RunOptions) metricsPort() int {
@@ -410,7 +420,7 @@ func Run(kbc *utils.TestContext, opts RunOptions) {
 
 	if opts.HasMetrics {
 		By("checking the metrics values to validate that the created resource object gets reconciled")
-		metricsOutput := GetMetricsOutput(controllerPodName, namePrefix, kbc)
+		metricsOutput := GetMetricsOutput(controllerPodName, namePrefix, opts.MetricsServiceName(namePrefix), kbc)
 		Expect(metricsOutput).To(ContainSubstring(fmt.Sprintf(
 			`controller_runtime_reconcile_total{controller="%s",result="success"} 1`,
 			strings.ToLower(kbc.Kind),
@@ -419,7 +429,7 @@ func Run(kbc *utils.TestContext, opts RunOptions) {
 
 	if !opts.HasMetrics {
 		By("validating the metrics endpoint is not working as expected")
-		ValidateMetricsUnavailable(namePrefix, kbc)
+		ValidateMetricsUnavailable(namePrefix, opts.MetricsServiceName(namePrefix), kbc)
 	}
 
 	if opts.HasWebhook {
@@ -530,7 +540,7 @@ func Run(kbc *utils.TestContext, opts RunOptions) {
 
 		if opts.HasMetrics {
 			By("validating conversion metrics to confirm conversion operations")
-			metricsOutput := GetMetricsOutput(controllerPodName, namePrefix, kbc)
+			metricsOutput := GetMetricsOutput(controllerPodName, namePrefix, opts.MetricsServiceName(namePrefix), kbc)
 			conversionMetric := `controller_runtime_reconcile_total{controller="conversiontest",result="success"} 1`
 			Expect(metricsOutput).To(ContainSubstring(conversionMetric),
 				"Expected metric for successful ConversionTest reconciliation")

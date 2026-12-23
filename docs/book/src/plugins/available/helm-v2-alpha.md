@@ -261,6 +261,13 @@ the manager:
   With `certManager.enabled=true`, cert-manager issues the TLS certificate.
 - `false`: the endpoint and the ServiceMonitor use HTTP, without authentication.
 
+The chart applies these values to the metrics Service of your manager, whatever its name is in
+`config/`. The plugin finds it as the Service that selects the manager pods and sends traffic to the
+port of `--metrics-bind-address`. The metrics certificate and the TLS server name of the
+ServiceMonitor name that Service. When no Service does that, such as for a manager without
+`--metrics-bind-address`, the plugin uses the Service that Kubebuilder scaffolds, or else one whose
+name ends with `-metrics-service`.
+
 ### Webhook port
 
 `webhook.port` (default: the port in your manifests, `9443` for a scaffolded project) sets the

@@ -18,6 +18,8 @@ package charttemplates
 
 import (
 	"maps"
+	"strings"
+	"text/template"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -26,13 +28,35 @@ import (
 )
 
 var _ = Describe("ServiceMonitor", func() {
+	// Prometheus checks the metrics certificate against the TLS server name, so it must be the name
+	// that the chart renders for the Service.
+	DescribeTable("writes the name of the metrics Service as the TLS server name",
+		func(serviceHost string) {
+			serviceMonitor := &ServiceMonitor{ServiceHost: serviceHost}
+			serviceMonitor.InjectProjectName("test-project")
+			Expect(serviceMonitor.SetTemplateDefaults()).To(Succeed())
+
+			// The scaffolding engine executes the body to write the file of the chart.
+			body, err := template.New("monitor").Parse(serviceMonitor.TemplateBody)
+			Expect(err).NotTo(HaveOccurred())
+			var chartFile strings.Builder
+			Expect(body.Execute(&chartFile, nil)).To(Succeed())
+
+			Expect(chartFile.String()).To(ContainSubstring(
+				"      serverName: " + serviceHost + ".{{ .Release.Namespace }}.svc\n"))
+		},
+		Entry("a name that the chart renders with the release name",
+			`{{ include "test-project.resourceName" (dict "suffix" "custom-metrics-service" "context" $) }}`),
+		Entry("a name that the chart renders as config/ has it", "sailor-metrics-service"),
+	)
+
 	Context("what happens to an existing file", func() {
 		var serviceMonitor *ServiceMonitor
 
 		BeforeEach(func() {
 			serviceMonitor = &ServiceMonitor{
 				OutputDir:   helmChartOutputDir,
-				ServiceName: testMetricsService,
+				ServiceHost: "test-project-controller-manager-metrics-service",
 			}
 			serviceMonitor.InjectProjectName("test-project")
 		})
@@ -60,7 +84,7 @@ var _ = Describe("ServiceMonitor", func() {
 				},
 			}, &ServiceMonitor{
 				OutputDir:   helmChartOutputDir,
-				ServiceName: testMetricsService,
+				ServiceHost: testMetricsService,
 				Selector:    selector,
 			})
 			return rendered["templates/prometheus/controller-manager-metrics-monitor.yaml"]

@@ -41,7 +41,7 @@ func SubstituteProjectNames(yamlContent string, _ *unstructured.Unstructured) st
 //
 // Note: Uses regex (not YAML parsing) because content contains Helm templates from prior steps.
 func SubstituteNamespace(
-	detectedPrefix, chartName, managerNamespace string,
+	detectedPrefix, managerNamespace string,
 	roleNamespaces map[string]string,
 	yamlContent string,
 	resource *unstructured.Unstructured,
@@ -82,42 +82,47 @@ func SubstituteNamespace(
 	dnsPattern := regexp.MustCompile(`\.` + regexp.QuoteMeta(managerNamespace) + `\.`)
 	yamlContent = dnsPattern.ReplaceAllString(yamlContent, "."+namespaceTemplate+".")
 
-	// Certificate-specific DNS templating
-	if resource.GetKind() == common.KindCertificate {
-		yamlContent = SubstituteCertificateDNSNames(detectedPrefix, chartName, yamlContent, resource)
-	}
-
 	return yamlContent
 }
 
-// SubstituteCertificateDNSNames replaces hardcoded DNS names in certificates with proper service templates.
-func SubstituteCertificateDNSNames(
-	detectedPrefix, chartName string, yamlContent string, resource *unstructured.Unstructured,
-) string {
-	name := resource.GetName()
-
-	isMetricsCert := strings.HasSuffix(name, "-metrics-certs") || strings.HasSuffix(name, "-metrics-cert")
-	isServingCert := strings.HasSuffix(name, "-serving-cert")
-
-	if isMetricsCert {
-		metricsServiceTemplate := "{{ include \"" + chartName + ".resourceName\" " +
-			"(dict \"suffix\" \"controller-manager-metrics-service\" \"context\" $) }}"
-		metricsServiceFQDN := metricsServiceTemplate + ".{{ include \"" + chartName + ".namespaceName\" $ }}.svc"
-		metricsServiceFQDNCluster := metricsServiceTemplate +
-			".{{ include \"" + chartName + ".namespaceName\" $ }}.svc.cluster.local"
-
-		yamlContent = strings.ReplaceAll(yamlContent, "SERVICE_NAME.SERVICE_NAMESPACE.svc", metricsServiceFQDN)
-		yamlContent = strings.ReplaceAll(yamlContent,
-			"SERVICE_NAME.SERVICE_NAMESPACE.svc.cluster.local", metricsServiceFQDNCluster)
-
-		hardcodedMetricsService := detectedPrefix + "-controller-manager-metrics-service"
-		yamlContent = strings.ReplaceAll(yamlContent, hardcodedMetricsService, metricsServiceTemplate)
-	} else if isServingCert {
-		hardcodedWebhookServiceShort := detectedPrefix + "-webhook-service"
-		webhookServiceTemplate := ResourceNameTemplate(chartName, "webhook-service")
-		yamlContent = strings.ReplaceAll(yamlContent, hardcodedWebhookServiceShort, webhookServiceTemplate)
+// MetricsServiceHost returns the name of the metrics Service as the chart renders it.
+// metricsServiceName is its name in config/. The chart replaces the resource prefix with the
+// release name, and renders a name without that prefix as config/ has it.
+func MetricsServiceHost(detectedPrefix, chartName, metricsServiceName string) string {
+	if suffix, hasPrefix := strings.CutPrefix(metricsServiceName, detectedPrefix+"-"); hasPrefix {
+		return ResourceNameTemplate(chartName, suffix)
 	}
+	return metricsServiceName
+}
 
+// isMetricsCertificate reports whether name is the name of a metrics certificate.
+func isMetricsCertificate(name string) bool {
+	return strings.HasSuffix(name, "-metrics-certs") || strings.HasSuffix(name, "-metrics-cert")
+}
+
+// SubstituteServiceHosts replaces the Service names in the DNS names of a Certificate, and in the
+// TLS server name of a ServiceMonitor, with the names that the chart renders for those Services.
+//
+// metricsServiceName is the name of the metrics Service in config/. The metrics certificate and the
+// ServiceMonitor must name the same host, the one the chart renders for that Service: Prometheus
+// checks the certificate against the server name.
+func SubstituteServiceHosts(
+	detectedPrefix, chartName, metricsServiceName string, yamlContent string, resource *unstructured.Unstructured,
+) string {
+	kind, name := resource.GetKind(), resource.GetName()
+	switch {
+	case kind == common.KindServiceMonitor, kind == common.KindCertificate && isMetricsCertificate(name):
+		host := MetricsServiceHost(detectedPrefix, chartName, metricsServiceName)
+		return strings.NewReplacer(
+			// The placeholders that Kubebuilder scaffolds, for a project that does not replace them.
+			"SERVICE_NAME.SERVICE_NAMESPACE.", host+`.{{ include "`+chartName+`.namespaceName" $ }}.`,
+			metricsServiceName+".", host+".",
+			common.ScaffoldedMetricsServiceName(detectedPrefix)+".", host+".",
+		).Replace(yamlContent)
+	case kind == common.KindCertificate && strings.HasSuffix(name, "-serving-cert"):
+		return strings.ReplaceAll(
+			yamlContent, detectedPrefix+"-webhook-service", ResourceNameTemplate(chartName, "webhook-service"))
+	}
 	return yamlContent
 }
 
