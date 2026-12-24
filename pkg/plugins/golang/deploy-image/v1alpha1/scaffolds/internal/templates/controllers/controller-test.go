@@ -17,44 +17,34 @@ limitations under the License.
 package controllers
 
 import (
-	log "log/slog"
-	"path/filepath"
-
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
 )
 
 var _ machinery.Template = &ControllerTest{}
 
-// ControllerTest scaffolds the file that defines tests for the controller for a CRD or a builtin resource
-//
-
+// ControllerTest scaffolds the complete test suite for one deploy-image controller.
 type ControllerTest struct {
-	machinery.TemplateMixin
-	machinery.MultiGroupMixin
-	machinery.BoilerplateMixin
-	machinery.ResourceMixin
-
-	Port string
+	Controller
 }
 
-// SetTemplateDefaults implements machinery.Template
+// SetTemplateDefaults implements machinery.Template.
 func (f *ControllerTest) SetTemplateDefaults() error {
-	if f.Path == "" {
-		if f.MultiGroup && f.Resource.Group != "" {
-			f.Path = filepath.Join("internal", "controller", "%[group]", "%[kind]_controller_test.go")
-		} else {
-			f.Path = filepath.Join("internal", "controller", "%[kind]_controller_test.go")
-		}
-	}
-	f.Path = f.Resource.Replacer().Replace(f.Path)
-	log.Info(f.Path)
-
-	f.IfExistsAction = machinery.OverwriteFile
-
-	log.Info("creating import for resource", "resource", f.Resource.Path)
-	f.TemplateBody = controllerTestTemplate
-
+	f.setDefaults("_controller_test.go", controllerTestTemplate)
 	return nil
+}
+
+// TestName preserves the default namespaces. For named controllers, put the context
+// first so a name such as worker-not-created cannot overlap another controller's test.
+func (f *ControllerTest) TestName(role string) string {
+	if f.ControllerName == resource.DefaultControllerName(f.Resource.Kind) {
+		name := "test-" + f.ControllerName
+		if role != "reconcile" {
+			name += "-" + role
+		}
+		return boundedName(name)
+	}
+	return boundedName(role + "-" + f.ControllerName)
 }
 
 //nolint:lll
@@ -95,9 +85,9 @@ import (
 // and no garbage collector: the specs set the Deployment status themselves, and the specs of a
 // Context share one {{ .Resource.Kind }} and run in order.
 // More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
-var _ = Describe("{{ .Resource.Kind }} controller", func() {
+var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 	Context("when reconciling a {{ .Resource.Kind }}", Ordered, func() {
-		const {{ .Resource.Kind }}Name = "test-{{ lower .Resource.Kind }}"
+		const {{ .Resource.Kind }}Name = "{{ .TestName "reconcile" }}"
 
 		ctx := context.Background()
 
@@ -112,7 +102,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Namespace: {{ .Resource.Kind }}Name,
 		}
 
-		var {{ lower .Resource.Kind }}Reconciler *{{ .Resource.Kind }}Reconciler
+		var {{ lower .Resource.Kind }}Reconciler *{{ .ReconcilerName }}
 
 		// recorder keeps the Events raised by the controller
 		var recorder *events.FakeRecorder
@@ -188,7 +178,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			// The controller reads the Operand image from this environment variable, which
 			// config/manager/manager.yaml sets on the manager
 			By("Setting the {{ upper .Resource.Kind }}_IMAGE environment variable with the Operand image")
-			set{{ .Resource.Kind }}ImageEnv("example.com/image:test")
+			set{{ .ControllerIdentifier }}ImageEnv("example.com/image:test")
 
 			By("Creating the {{ .Resource.Kind }}, as config/samples does")
 			cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
@@ -207,7 +197,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 
 			// The fake recorder replaces the Event recorder of the manager
 			recorder = events.NewFakeRecorder(10)
-			{{ lower .Resource.Kind }}Reconciler = &{{ .Resource.Kind }}Reconciler{
+			{{ lower .Resource.Kind }}Reconciler = &{{ .ReconcilerName }}{
 				Client:   k8sClient,
 				Scheme:   k8sClient.Scheme(),
 				Recorder: recorder,
@@ -217,7 +207,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 		AfterAll(func() {
 			// The last spec deletes the {{ .Resource.Kind }}. Delete it here if a spec failed before.
 			By("Deleting the {{ .Resource.Kind }} and its Deployment")
-			delete{{ .Resource.Kind }}AndDeployment(ctx, typeNamespacedName)
+			delete{{ .ControllerIdentifier }}AndDeployment(ctx, typeNamespacedName)
 
 			// TODO(user): Use a Namespace of its own for each Context that you add. envtest does not
 			// remove a deleted Namespace, which stays in the Terminating phase.
@@ -623,7 +613,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 					},
 				}
 				Expect(k8sClient.Create(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-				DeferCleanup(delete{{ .Resource.Kind }}AndDeployment, ctx, longName)
+				DeferCleanup(delete{{ .ControllerIdentifier }}AndDeployment, ctx, longName)
 
 				_, err := {{ lower .Resource.Kind }}Reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: longName})
 				Expect(err).NotTo(HaveOccurred())
@@ -656,7 +646,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 				},
 			}
 			Expect(k8sClient.Create(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-			DeferCleanup(delete{{ .Resource.Kind }}AndDeployment, ctx, deletedName)
+			DeferCleanup(delete{{ .ControllerIdentifier }}AndDeployment, ctx, deletedName)
 			Expect(k8sClient.Delete(ctx, cr{{ .Resource.Kind }})).To(Succeed())
 
 			_, err := {{ lower .Resource.Kind }}Reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: deletedName})
@@ -688,7 +678,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			By("Adding another finalizer, so that the {{ .Resource.Kind }} can be checked after the controller removes its own")
 			cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
-			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ContainElement({{ lower .Resource.Kind }}Finalizer))
+			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ContainElement({{ .ConstantPrefix }}Finalizer))
 			cr{{ .Resource.Kind }}.Finalizers = append(cr{{ .Resource.Kind }}.Finalizers, "example.com/hold")
 			Expect(k8sClient.Update(ctx, cr{{ .Resource.Kind }})).To(Succeed())
 
@@ -733,7 +723,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 
 	// This Context uses its own Namespace, because the Deployment must not exist yet
 	Context("when the Deployment cannot be created", Ordered, func() {
-		const {{ .Resource.Kind }}Name = "test-{{ lower .Resource.Kind }}-not-created"
+		const {{ .Resource.Kind }}Name = "{{ .TestName "not-created" }}"
 
 		ctx := context.Background()
 
@@ -753,7 +743,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
 			By("Removing the {{ upper .Resource.Kind }}_IMAGE environment variable, so the Deployment cannot be defined")
-			set{{ .Resource.Kind }}ImageEnv("")
+			set{{ .ControllerIdentifier }}ImageEnv("")
 
 			By("Creating the {{ .Resource.Kind }}, as config/samples does")
 			cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
@@ -773,7 +763,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 
 		AfterAll(func() {
 			By("Deleting the {{ .Resource.Kind }}")
-			delete{{ .Resource.Kind }}AndDeployment(ctx, typeNamespacedName)
+			delete{{ .ControllerIdentifier }}AndDeployment(ctx, typeNamespacedName)
 
 			// TODO(user): Use a Namespace of its own for each Context that you add. envtest does not
 			// remove a deleted Namespace, which stays in the Terminating phase.
@@ -786,7 +776,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			// Without the Operand image, the Deployment cannot be defined. The returned error runs the
 			// reconcile again with a backoff.
 			By("Reconciling the {{ .Resource.Kind }}")
-			{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),
 			}
@@ -838,11 +828,11 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 				},
 			})).To(Succeed())
 			DeferCleanup(func() {
-				delete{{ .Resource.Kind }}AndDeployment(ctx, emptyImageName)
+				delete{{ .ControllerIdentifier }}AndDeployment(ctx, emptyImageName)
 			})
 
 			By("Reconciling the {{ .Resource.Kind }}")
-			{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),
 			}
@@ -863,7 +853,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 		})
 
 		It("should report Degraded as False again once the Deployment can be created", func() {
-			{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),
 			}
@@ -885,7 +875,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(degraded.Reason).To(Equal(reasonDeploymentCreateFailed))
 
 			By("Setting the {{ upper .Resource.Kind }}_IMAGE environment variable with the Operand image")
-			set{{ .Resource.Kind }}ImageEnv("example.com/image:test")
+			set{{ .ControllerIdentifier }}ImageEnv("example.com/image:test")
 
 			// The reconcile creates the Deployment and reports its status
 			By("Reconciling the {{ .Resource.Kind }}")
@@ -911,20 +901,20 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 
 		It("should let the {{ .Resource.Kind }} be deleted when the {{ upper .Resource.Kind }}_IMAGE environment variable is no longer set", func() {
 			// The cleanup does not need the Operand image, so a manager without it still lets a {{ .Resource.Kind }} go
-			// set{{ .Resource.Kind }}ImageEnv sets the variable back when the spec ends
+			// set{{ .ControllerIdentifier }}ImageEnv sets the variable back when the spec ends
 			By("Removing the {{ upper .Resource.Kind }}_IMAGE environment variable")
-			set{{ .Resource.Kind }}ImageEnv("")
+			set{{ .ControllerIdentifier }}ImageEnv("")
 
 			By("Adding another finalizer, so that the {{ .Resource.Kind }} can be checked after the controller removes its own")
 			cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
-			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ContainElement({{ lower .Resource.Kind }}Finalizer))
+			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ContainElement({{ .ConstantPrefix }}Finalizer))
 			cr{{ .Resource.Kind }}.Finalizers = append(cr{{ .Resource.Kind }}.Finalizers, "example.com/hold")
 			Expect(k8sClient.Update(ctx, cr{{ .Resource.Kind }})).To(Succeed())
 
 			By("Deleting the {{ .Resource.Kind }}")
 			Expect(k8sClient.Delete(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-			{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
 				Client:   k8sClient,
 				Scheme:   k8sClient.Scheme(),
 				Recorder: events.NewFakeRecorder(10),
@@ -945,7 +935,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 	// A Deployment with the name of the {{ .Resource.Kind }} exists, for example created by hand. The controller
 	// must not change it.
 	Context("when a Deployment that the {{ .Resource.Kind }} does not control has its name", Ordered, func() {
-		const {{ .Resource.Kind }}Name = "test-{{ lower .Resource.Kind }}-not-controlled"
+		const {{ .Resource.Kind }}Name = "{{ .TestName "not-controlled" }}"
 
 		ctx := context.Background()
 
@@ -965,12 +955,12 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
 			By("Setting the {{ upper .Resource.Kind }}_IMAGE environment variable with the Operand image")
-			set{{ .Resource.Kind }}ImageEnv("example.com/image:test")
+			set{{ .ControllerIdentifier }}ImageEnv("example.com/image:test")
 
 			// The Deployment selects the Pods with the labels of the {{ .Resource.Kind }}, so the API server accepts an
 			// update of it, and only the controller can keep it unchanged
 			By("Creating a Deployment with the name and the labels of the {{ .Resource.Kind }}, without an ownerRef")
-			labels := labelsFor{{ .Resource.Kind }}({{ .Resource.Kind }}Name)
+			labels := labelsFor{{ .ControllerIdentifier }}({{ .Resource.Kind }}Name)
 			container := corev1.Container{Name: "{{ lower .Resource.Kind }}-created-by-hand", Image: "example.com/other:1"}
 			deployment := &appsv1.Deployment{
 				ObjectMeta: metav1.ObjectMeta{
@@ -1014,7 +1004,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 
 		AfterAll(func() {
 			By("Deleting the {{ .Resource.Kind }} and the Deployment")
-			delete{{ .Resource.Kind }}AndDeployment(ctx, typeNamespacedName)
+			delete{{ .ControllerIdentifier }}AndDeployment(ctx, typeNamespacedName)
 
 			// TODO(user): Use a Namespace of its own for each Context that you add. envtest does not
 			// remove a deleted Namespace, which stays in the Terminating phase.
@@ -1025,7 +1015,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 
 		It("should not change the Deployment and report Available and Progressing as False", func() {
 			By("Reconciling the {{ .Resource.Kind }}")
-			{{ lower .Resource.Kind }}Reconciler := &{{ .Resource.Kind }}Reconciler{
+			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),
 			}
@@ -1063,7 +1053,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 	// The Pods have the version label only when the image has a tag that is a valid label value
 	DescribeTable("should use the tag of the image as the version label",
 		func(image, tag string) {
-			version, found := versionLabelFor{{ .Resource.Kind }}(image)
+			version, found := versionLabelFor{{ .ControllerIdentifier }}(image)
 			Expect(found).To(BeTrue())
 			Expect(version).To(Equal(tag))
 		},
@@ -1074,7 +1064,7 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 
 	DescribeTable("should find no version label",
 		func(image string) {
-			_, found := versionLabelFor{{ .Resource.Kind }}(image)
+			_, found := versionLabelFor{{ .ControllerIdentifier }}(image)
 			Expect(found).To(BeFalse())
 		},
 		Entry("image without a tag", "example.com/image"),
@@ -1085,9 +1075,9 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 	)
 })
 
-// set{{ .Resource.Kind }}ImageEnv sets the {{ upper .Resource.Kind }}_IMAGE environment variable, from which the controller reads the
+// set{{ .ControllerIdentifier }}ImageEnv sets the {{ upper .Resource.Kind }}_IMAGE environment variable, from which the controller reads the
 // Operand image, or removes it when image is empty. The previous value is restored when the Context ends.
-func set{{ .Resource.Kind }}ImageEnv(image string) {
+func set{{ .ControllerIdentifier }}ImageEnv(image string) {
 	GinkgoHelper()
 	previous, wasSet := os.LookupEnv("{{ upper .Resource.Kind }}_IMAGE")
 	DeferCleanup(func() {
@@ -1104,9 +1094,9 @@ func set{{ .Resource.Kind }}ImageEnv(image string) {
 	Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", image)).To(Succeed())
 }
 
-// delete{{ .Resource.Kind }}AndDeployment deletes the {{ .Resource.Kind }} and its Deployment. envtest runs no controller to remove
+// delete{{ .ControllerIdentifier }}AndDeployment deletes the {{ .Resource.Kind }} and its Deployment. envtest runs no controller to remove
 // the finalizers and no garbage collector to delete the Deployment, so the test does both.
-func delete{{ .Resource.Kind }}AndDeployment(ctx context.Context, namespacedName types.NamespacedName) {
+func delete{{ .ControllerIdentifier }}AndDeployment(ctx context.Context, namespacedName types.NamespacedName) {
 	GinkgoHelper()
 	cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
 	err := k8sClient.Get(ctx, namespacedName, cr{{ .Resource.Kind }})

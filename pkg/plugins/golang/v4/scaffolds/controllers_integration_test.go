@@ -139,7 +139,7 @@ var _ = Describe("controller scaffolding", func() {
 		Expect(kbc.Make("build")).To(Succeed())
 	})
 
-	It("should scaffold the named controller and the deploy-image one when both plugins run in a chain", func() {
+	It("should scaffold only the named deploy-image controller when both plugins run in a chain", func() {
 		kind := strings.ToLower(kbc.Kind)
 		gvk := resource.GVK{Group: kbc.Group, Domain: kbc.Domain, Version: kbc.Version, Kind: kbc.Kind}
 		controllerDir := filepath.Join(kbc.Dir, "internal", "controller")
@@ -150,20 +150,20 @@ var _ = Describe("controller scaffolding", func() {
 			"--resource", "--controller", "--controller-name", kind+"-backup",
 			"--image", "busybox:1.36", "--make=false", "--manifests=false")).To(Succeed())
 
-		By("recording both controllers")
+		By("recording only the requested controller")
 		store := yaml.New(machinery.Filesystem{FS: afero.NewOsFs()})
 		Expect(store.LoadFrom(filepath.Join(kbc.Dir, yaml.DefaultPath))).To(Succeed())
 		recorded, err := store.Config().GetResource(gvk)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(recorded.GetControllerNames()).To(ConsistOf(kind+"-backup", kind))
+		Expect(recorded.GetControllerNames()).To(ConsistOf(kind + "-backup"))
 
-		By("writing and registering both controllers")
+		By("writing and registering the named controller exactly once")
 		Expect(filepath.Join(controllerDir, kind+"_backup_controller.go")).To(BeAnExistingFile())
-		Expect(filepath.Join(controllerDir, kind+"_controller.go")).To(BeAnExistingFile())
+		Expect(filepath.Join(controllerDir, kind+"_controller.go")).NotTo(BeAnExistingFile())
 		mainContent, err := os.ReadFile(filepath.Join(kbc.Dir, "cmd", "main.go"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(mainContent)).To(ContainSubstring("controller." + kbc.Kind + "BackupReconciler{"))
-		Expect(string(mainContent)).To(ContainSubstring("controller." + kbc.Kind + "Reconciler{"))
+		Expect(strings.Count(string(mainContent), "controller."+kbc.Kind+"BackupReconciler{")).To(Equal(1))
+		Expect(string(mainContent)).NotTo(ContainSubstring("controller." + kbc.Kind + "Reconciler{"))
 	})
 })
 
