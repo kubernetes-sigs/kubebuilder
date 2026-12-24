@@ -423,6 +423,26 @@ manager:
 To set a namespace directly, use `--set manager.env.WATCH_NAMESPACE=team-a`.
 Helm can warn about the change in type. Check that the manager has permission to watch that namespace.
 
+#### Import all keys from a ConfigMap or Secret
+
+Set `manager.envFrom` in your Helm values to replace the manager's imports for a release.
+Each entry must name one ConfigMap or Secret in the release namespace. Set `optional: true`
+under `configMapRef` or `secretRef` only if the manager can start without that source.
+
+```yaml
+manager:
+  envFrom:
+    - configMapRef:
+        name: settings
+    - secretRef:
+        name: credentials
+      prefix: APP_
+```
+
+Omit `manager.envFrom` to use the imports from the manager Deployment. Set
+`manager.envFrom: []` to clear them. If multiple sources set the same variable, the last
+source wins. Variables set individually in `manager.env` take precedence over all imports.
+
 #### How to unset a variable
 
 Set the variable to `null`. For example, `--set manager.env.LOG_LEVEL=null` removes
