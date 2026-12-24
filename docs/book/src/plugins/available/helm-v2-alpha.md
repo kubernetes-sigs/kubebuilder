@@ -218,20 +218,12 @@ helm install my-release ./dist/chart \
 ```
 
 `webhook.enabled=false` skips the webhook Service, the webhook configurations, the webhook
-NetworkPolicy, and the `webhook-server` container port. It also passes `--webhook-port=-1` to turn
-the webhook server off. Similarly, `metrics.enabled=false` passes `--metrics-bind-address=0`.
+NetworkPolicy, and the container port named `webhook-server` or `webhook`. It also passes
+`--webhook-port=-1` to [turn off the webhook server](#webhook-port). Similarly,
+`metrics.enabled=false` passes `--metrics-bind-address=0`.
 
 Charts with CRD conversion webhooks fail to render with `webhook.enabled=false`, because the API
 server needs the webhook Service to convert custom resources.
-
-<aside class="warning" role="note">
-<p class="note-title">Requires controller-runtime v0.25.0 or later</p>
-
-Older controller-runtime releases treat `--webhook-port=-1` as the default `9443`. The manager then
-tries to start the webhook server without a certificate and fails. See
-[Disabling the webhook server](../../reference/webhook-overview.md#disabling-the-webhook-server).
-
-</aside>
 
 ### Extra volumes
 
@@ -264,13 +256,34 @@ the manager:
 
 ### Webhook port
 
-`webhook.port` (default: the port in your manifests, `9443` for a scaffolded project) sets the
-manager `--webhook-port` argument, the container port, the webhook Service `targetPort`, and the
-webhook NetworkPolicy. The Service `port` stays the same (`443` by default).
+Use `webhook.enabled` to turn the webhook server on or off. Set `webhook.port` to change
+the port it listens on. The chart uses the port from your manifests or defaults to `9443`.
+
+To enable the webhook server on port `9444`, set both values when you install the chart.
 
 ```bash
-helm install my-operator ./dist/chart --set webhook.port=9444
+helm install my-operator ./dist/chart --set webhook.enabled=true,webhook.port=9444
 ```
+
+In this example, the webhook Service forwards traffic from its default port (`443`) to port
+`9444` on the manager pod. The webhook [NetworkPolicy](#networkpolicy), if enabled, allows
+traffic to port `9444`.
+
+If the manager specifies a negative `--webhook-port`, Kubebuilder sets `webhook.enabled`
+to `false` in the generated `values.yaml`. Changing the port alone does not enable the server.
+If your CRDs use a conversion webhook, you must set `webhook.enabled` to `true`.
+
+<aside class="note" role="note">
+<p class="note-title">Webhook ports in controller-runtime</p>
+
+Starting with [controller-runtime v0.25.0][webhook-port-release], any negative value for
+`--webhook-port`, such as `-1`, [disables the webhook server](../../reference/webhook-overview.md#disabling-the-webhook-server).
+Setting `--webhook-port=0` selects the default port (`9443`).
+
+Earlier releases also use port `9443` for negative values. With `webhook.enabled=false`,
+the manager can fail to start because the chart omits the webhook certificate.
+
+</aside>
 
 ### Health probes
 
@@ -805,3 +818,4 @@ See the example project in [testdata/project-v4-with-plugins](https://github.com
 
 [alpha-generate]: ../../reference/commands/alpha_generate.md
 [alpha-update]: ../../reference/commands/alpha_update.md
+[webhook-port-release]: https://github.com/kubernetes-sigs/controller-runtime/releases/tag/v0.25.0

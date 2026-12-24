@@ -17,6 +17,7 @@ limitations under the License.
 package extractor
 
 import (
+	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -40,6 +41,7 @@ type FeatureSet struct {
 	HasWebhookNetworkPolicy bool
 	HasClusterScopedRBAC    bool
 	WebhookPort             int
+	WebhookDisabled         bool // the manager sets a negative --webhook-port
 	MetricsPort             int
 	HealthProbeBindAddress  string // empty when the manager does not set --health-probe-bind-address
 	HealthProbeDefaultPort  int    // the port the manager listens on when the chart passes no flag
@@ -52,7 +54,7 @@ type FeatureSet struct {
 // The managerNamespace is the namespace where the manager deployment runs.
 func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, managerNamespace string) FeatureSet {
 	features := FeatureSet{
-		WebhookPort:            9443,
+		WebhookPort:            defaultWebhookPort,
 		MetricsPort:            8443,
 		HealthProbeDefaultPort: scaffoldedHealthProbePort,
 		RoleNamespaces:         make(map[string]string),
@@ -87,25 +89,19 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 		}
 	}
 
-	if features.HasWebhooks {
-		webhookPortFromDeployment := false
-		if resources.Deployment != nil {
-			if port := extractWebhookPortFromDeployment(resources.Deployment); port > 0 {
-				features.WebhookPort = port
-				webhookPortFromDeployment = true
-			}
-		}
-
-		// The webhook server listens on the Service targetPort (the pod port), not the exposed 443.
-		if !webhookPortFromDeployment {
-			for _, svc := range resources.Services {
-				name := svc.GetName()
-				if strings.HasSuffix(name, "-webhook-service") {
-					if port := extractTargetPortFromService(svc); port > 0 {
-						features.WebhookPort = port
-					}
-					break
+	// The webhook configuration may be managed outside the chart.
+	port, disabled := extractWebhookPortFromDeployment(resources.Deployment)
+	features.WebhookDisabled = disabled
+	if port > 0 {
+		features.WebhookPort = port
+	} else {
+		// The server listens on the Service targetPort, not the exposed port.
+		for _, svc := range resources.Services {
+			if strings.HasSuffix(svc.GetName(), "-webhook-service") {
+				if port := extractTargetPortFromService(svc); port > 0 {
+					features.WebhookPort = port
 				}
+				break
 			}
 		}
 	}
@@ -215,57 +211,47 @@ func hasConversionWebhooks(crds []*unstructured.Unstructured) bool {
 	return false
 }
 
-// extractWebhookPortFromDeployment extracts the webhook port from the manager
-// container's --webhook-port argument, or from the container ports.
-func extractWebhookPortFromDeployment(deployment *unstructured.Unstructured) int {
-	specMap := extractDeploymentSpec(deployment)
-	if specMap == nil {
-		return 0
-	}
-	container := findManagerContainer(deployment, specMap)
-	if container == nil {
-		return 0
-	}
+const defaultWebhookPort = 9443
 
-	// The manager binds the port from its --webhook-port argument, so that
-	// value wins over the declared container port.
-	if argsField, found, err := unstructured.NestedFieldNoCopy(container, "args"); found && err == nil {
-		if argsList, ok := argsField.([]any); ok {
-			for _, a := range argsList {
-				if strArg, ok := a.(string); ok && strings.Contains(strArg, "--webhook-port") {
-					if port := ExtractPortFromArg(strArg); port > 0 {
-						return port
-					}
-				}
-			}
+// A disabled webhook still needs a usable port if Helm enables it later.
+func extractWebhookPortFromDeployment(deployment *unstructured.Unstructured) (port int, disabled bool) {
+	if deployment == nil {
+		return 0, false
+	}
+	container := findManagerContainer(deployment, extractDeploymentSpec(deployment))
+	args, _, _ := unstructured.NestedStringSlice(container, "args")
+	// Like flag.IntVar, use the last occurrence and accept Go integer literals.
+	var value string
+	for i, arg := range args {
+		if v, ok := strings.CutPrefix(arg, "--webhook-port="); ok {
+			value = v
+		} else if arg == "--webhook-port" && i+1 < len(args) {
+			value = args[i+1]
 		}
 	}
-
-	portsField, found, err := unstructured.NestedFieldNoCopy(container, "ports")
-	if !found || err != nil {
-		return 0
-	}
-
-	portsList, ok := portsField.([]any)
-	if !ok {
-		return 0
-	}
-
-	for _, p := range portsList {
-		portMap, ok := p.(map[string]any)
-		if !ok {
-			continue
+	// controller-runtime uses its default for zero and disables the server for any negative port.
+	if parsed, err := strconv.ParseInt(value, 0, strconv.IntSize); err == nil {
+		port = int(parsed)
+		if port == 0 {
+			return defaultWebhookPort, false
 		}
+		if port > 0 && port <= 65535 {
+			return port, false
+		}
+		disabled = port < 0
+	}
 
+	ports, _ := container["ports"].([]any)
+	for _, p := range ports {
+		portMap, _ := p.(map[string]any)
 		name, _ := portMap["name"].(string)
 		if isWebhookPortName(name) {
 			if cp, ok := toInt(portMap["containerPort"]); ok {
-				return cp
+				return cp, disabled
 			}
 		}
 	}
-
-	return 0
+	return 0, disabled
 }
 
 // extractHealthProbeBindAddressFromDeployment returns the address from the manager

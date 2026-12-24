@@ -571,14 +571,14 @@ var _ = Describe("DeploymentExtractor", func() {
 	})
 
 	Describe("Webhook port extraction", func() {
-		It("should extract webhook port from --webhook-port argument in deployment args", func() {
+		It("keeps only the final webhook port and removes its value from the manager args", func() {
 			deployment := makeDeployment(deploymentOpts{
 				containers: []map[string]any{
 					{
 						keyName:  valManager,
 						keyImage: valControllerImage,
 						keyArgs: []any{
-							"--webhook-port=9443",
+							"--webhook-port=9443", "--webhook-port", "9555", "--leader-elect",
 						},
 					},
 				},
@@ -586,7 +586,8 @@ var _ = Describe("DeploymentExtractor", func() {
 
 			config, err := (&DeploymentExtractor{}).ExtractDeploymentConfig(deployment)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(config.WebhookPort).To(Equal(9443))
+			Expect(config.WebhookPort).To(Equal(9555))
+			Expect(config.Manager.Args).To(ConsistOf("--leader-elect"))
 		})
 
 		It("should prioritize --webhook-port argument over container ports", func() {
@@ -612,7 +613,8 @@ var _ = Describe("DeploymentExtractor", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(config.WebhookPort).To(Equal(8443))
 
-			portFromDeployment := extractWebhookPortFromDeployment(deployment)
+			portFromDeployment, disabled := extractWebhookPortFromDeployment(deployment)
+			Expect(disabled).To(BeFalse())
 			Expect(portFromDeployment).To(Equal(8443))
 		})
 	})

@@ -102,7 +102,7 @@ func (d *DeploymentExtractor) ExtractDeploymentConfig(deployment *unstructured.U
 		}
 		extractContainerImage(container, extracted)
 		extractContainerArgs(container, extracted)
-		extractContainerPorts(container, extracted)
+		config.WebhookPort, _ = extractWebhookPortFromDeployment(deployment)
 		extractContainerResources(container, extracted)
 		extractContainerSecurityContext(container, extracted)
 
@@ -112,9 +112,6 @@ func (d *DeploymentExtractor) ExtractDeploymentConfig(deployment *unstructured.U
 
 	config.Manager = convertToManagerConfig(extracted)
 
-	if webhookPort, ok := extracted["webhookPort"].(int); ok {
-		config.WebhookPort = webhookPort
-	}
 	if metricsPort, ok := extracted["metricsPort"].(int); ok {
 		config.MetricsPort = metricsPort
 	}
@@ -416,7 +413,8 @@ func extractContainerArgs(container map[string]any, config map[string]any) {
 	}
 
 	filteredArgs := make([]any, 0, len(argsList))
-	for _, rawArg := range argsList {
+	for i := 0; i < len(argsList); i++ {
+		rawArg := argsList[i]
 		strArg, ok := rawArg.(string)
 		if !ok {
 			filteredArgs = append(filteredArgs, rawArg)
@@ -435,13 +433,12 @@ func extractContainerArgs(container map[string]any, config map[string]any) {
 		if strings.Contains(strArg, "--health-probe-bind-address") {
 			continue
 		}
-		// Extract port from webhook-port. The arg itself is filtered out.
-		if strings.Contains(strArg, "--webhook-port") {
-			if port := ExtractPortFromArg(strArg); port > 0 {
-				if _, exists := config["webhookPort"]; !exists {
-					config["webhookPort"] = port
-				}
-			}
+		// Helm supplies the port. Consume the value in both --flag=value and --flag value forms.
+		if strArg == "--webhook-port" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(strArg, "--webhook-port=") {
 			continue
 		}
 		if strings.Contains(strArg, "--webhook-cert-path") ||
@@ -500,37 +497,6 @@ func ExtractMetricsSecureFromArg(arg string) (bool, bool) {
 		return false, false
 	}
 	return secure, true
-}
-
-func extractContainerPorts(container map[string]any, config map[string]any) {
-	portsField, found, err := unstructured.NestedFieldNoCopy(container, "ports")
-	if !found || err != nil {
-		return
-	}
-
-	ports, ok := portsField.([]any)
-	if !ok {
-		return
-	}
-
-	for _, p := range ports {
-		portMap, ok := p.(map[string]any)
-		if !ok {
-			continue
-		}
-
-		name, _ := portMap["name"].(string)
-		containerPort, ok := toInt(portMap["containerPort"])
-		if !ok {
-			continue
-		}
-
-		if isWebhookPortName(name) {
-			if _, exists := config["webhookPort"]; !exists {
-				config["webhookPort"] = containerPort
-			}
-		}
-	}
 }
 
 func extractContainerResources(container map[string]any, config map[string]any) {

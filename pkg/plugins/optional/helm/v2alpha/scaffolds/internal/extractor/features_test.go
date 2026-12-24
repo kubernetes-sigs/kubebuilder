@@ -324,6 +324,34 @@ var _ = Describe("FeaturesExtractor", func() {
 			Expect(features.WebhookPort).To(Equal(9444))
 		})
 
+		const (
+			disabledPort = "--webhook-port=-1"
+			defaultPort  = "--webhook-port=9443"
+			customPort   = "--webhook-port=9444"
+		)
+		DescribeTable("uses the last webhook port and keeps a usable port when disabled",
+			func(args []string, disabled bool, port int) {
+				features := featuresExtractor.DetectFeatures(&ResourceSet{
+					Deployment:            deploymentWithManagerArgs(args...),
+					Services:              []*unstructured.Unstructured{newWebhookService(9555)},
+					WebhookConfigurations: []*unstructured.Unstructured{newValidatingWebhookConfig()},
+				}, "test-project", "test-system")
+
+				Expect(features.HasWebhooks).To(BeTrue())
+				Expect(features.WebhookDisabled).To(Equal(disabled))
+				Expect(features.WebhookPort).To(Equal(port))
+			},
+			Entry("disabled", []string{disabledPort}, true, 9555),
+			Entry("disabled by another negative port", []string{"--webhook-port=-2"}, true, 9555),
+			Entry("zero uses the controller-runtime default", []string{disabledPort, "--webhook-port=0"}, false, 9443),
+			Entry("disabled in octal", []string{"--webhook-port=-01"}, true, 9555),
+			Entry("disabled in hexadecimal", []string{"--webhook-port=-0x1"}, true, 9555),
+			Entry("disabled last", []string{defaultPort, disabledPort}, true, 9555),
+			Entry("disabled with separate value", []string{defaultPort, "--webhook-port", "-1"}, true, 9555),
+			Entry("enabled last", []string{disabledPort, customPort}, false, 9444),
+			Entry("changed port", []string{defaultPort, customPort}, false, 9444),
+		)
+
 		It("detects a conversion webhook when no admission webhook configurations exist", func() {
 			deployment := makeDeployment(deploymentOpts{
 				containers: []map[string]any{{keyName: valManager, keyImage: valControllerImage}},

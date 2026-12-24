@@ -370,6 +370,13 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 		})
 	})
 
+	templateChart := func(setArgs ...string) (string, error) {
+		chartPath := filepath.Join(tmpDir, outputDir, "chart")
+		args := append([]string{"template", "my-release", chartPath, "--namespace", "my-namespace"}, setArgs...)
+		out, err := exec.Command("helm", args...).CombinedOutput()
+		return string(out), err
+	}
+
 	// helmTemplate scaffolds kustomizeYAML into a chart and runs `helm template`, returning the
 	// combined output. Specs are skipped when helm is not on PATH.
 	helmTemplate := func(kustomizeYAML string, setArgs ...string) (string, error) {
@@ -383,10 +390,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 		scaffolderBase.InjectFS(fs)
 		Expect(scaffolderBase.Scaffold()).To(Succeed())
 
-		chartPath := filepath.Join(tmpDir, outputDir, "chart")
-		args := append([]string{"template", "my-release", chartPath, "--namespace", "my-namespace"}, setArgs...)
-		out, err := exec.Command("helm", args...).CombinedOutput()
-		return string(out), err
+		return templateChart(setArgs...)
 	}
 
 	// serviceAccountDoc returns the ServiceAccount YAML document from a multi-document render.
@@ -1542,6 +1546,95 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(args).NotTo(ContainElement("--webhook-port=-1"), "rendered manager args: %v", args)
 			Expect(containerPortNames(rendered)).To(ContainElement("webhook-server"))
 			Expect(rendered).To(ContainSubstring("containerPort: 9444"))
+		})
+
+		It("uses the last port and consumes its separate value even with external webhook configurations", func() {
+			input := createBasicKustomizeOutput("test-project") + `        args:
+        - --webhook-port=-1
+        - --webhook-port
+        - "9555"
+        - --leader-elect
+`
+			rendered := render(input, "--set", "webhook.enabled=true")
+			Expect(managerContainerArgs(rendered)).To(ContainElements("--webhook-port=9555", "--leader-elect"))
+			chart, err := helmChartLoader.LoadDir(filepath.Join(tmpDir, outputDir, "chart"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(chart.Values["manager"]).To(HaveKeyWithValue("args", ConsistOf("--leader-elect")))
+			Expect(chart.Values["webhook"]).To(HaveKeyWithValue("enabled", false))
+		})
+
+		DescribeTable("preserves webhook ports expanded by Kubernetes when the server is enabled",
+			func(argument, value string) {
+				input := strings.Replace(createKustomizeWithWebhookServer("test-project"),
+					"--webhook-port=9443", "--webhook-port=-1\n        - "+argument, 1)
+				args, err := renderedContainerArgs(render(input), "manager")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(args).To(ContainElement("--webhook-port=" + value))
+				Expect(managerContainerArgs(render(input, "--set", "webhook.enabled=false"))).
+					To(ContainElement("--webhook-port=-1"))
+			},
+			Entry("environment variable", "--webhook-port=$(WEBHOOK_PORT)", "$(WEBHOOK_PORT)"),
+			Entry("numeric prefix", "--webhook-port=9$(PORT_SUFFIX)", "9$(PORT_SUFFIX)"),
+			Entry("separate argument", "--webhook-port\n        - $(WEBHOOK_PORT)", "$(WEBHOOK_PORT)"),
+			Entry("quoted value", "--webhook-port\n        - '$(PORT: NUMBER)'", "$(PORT: NUMBER)"),
+			Entry("quoted argument", "'--webhook-port=$(PORT: NUMBER)'", "$(PORT: NUMBER)"),
+			Entry("literal braces", "--webhook-port=$({{PORT}})", "$({{PORT}})"),
+			Entry("literal braces in a separate argument", "--webhook-port\n        - $({{PORT}})", "$({{PORT}})"),
+			Entry("quoted apostrophe", "--webhook-port\n        - '$(IT''S: {{PORT}})'", "$(IT'S: {{PORT}})"),
+		)
+
+		It("keeps a named webhook Service target in sync with the manager port", func() {
+			input := strings.NewReplacer(
+				"name: webhook-server", "name: webhook",
+				"name: health", "name: webhook-debug",
+				"targetPort: 9443", "targetPort: webhook",
+			).Replace(createKustomizeWithWebhookServer("test-project"))
+			enabled := render(input, "--set", "webhook.port=9555")
+			Expect(enabled).To(ContainSubstring("targetPort: webhook"))
+			Expect(managerContainerArgs(enabled)).To(ContainElement("--webhook-port=9555"))
+			Expect(renderedContainer(enabled, "manager")["ports"]).To(ContainElement(And(
+				HaveKeyWithValue("name", "webhook"), HaveKeyWithValue("containerPort", int64(9555)))))
+			disabled, err := templateChart("--set", "webhook.enabled=false")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(containerPortNames(disabled)).To(ConsistOf("webhook-debug"))
+		})
+
+		It("uses the controller-runtime default for zero even when the container declares another port", func() {
+			input := strings.NewReplacer(
+				"--webhook-port=9443", "--webhook-port=0",
+				"containerPort: 9443", "containerPort: 9555",
+			).Replace(createKustomizeWithWebhookServer("test-project"))
+			rendered := render(input)
+			Expect(managerContainerArgs(rendered)).To(ContainElement("--webhook-port=9443"))
+			Expect(rendered).To(ContainSubstring("containerPort: 9443"))
+			Expect(rendered).To(ContainSubstring("targetPort: 9443"))
+		})
+
+		It("keeps the server off by default for a negative webhook port", func() {
+			input := strings.Replace(createKustomizeWithWebhookServer("test-project"),
+				"--webhook-port=9443", "--webhook-port=-2", 1)
+			rendered := render(input)
+			chart, err := helmChartLoader.LoadDir(filepath.Join(tmpDir, outputDir, "chart"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(chart.Values["webhook"]).To(HaveKeyWithValue("enabled", false))
+			Expect(managerContainerArgs(rendered)).To(ContainElement("--webhook-port=-1"))
+			Expect(containerPortNames(rendered)).NotTo(ContainElement("webhook-server"))
+			Expect(rendered).NotTo(ContainSubstring("-webhook-service"))
+			Expect(rendered).NotTo(ContainSubstring("kind: ValidatingWebhookConfiguration"))
+
+			portOnly, err := templateChart("--set", "webhook.port=9444,networkPolicy.enabled=true")
+			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", portOnly)
+			Expect(managerContainerArgs(portOnly)).To(ContainElement("--webhook-port=-1"))
+			Expect(portOnly).NotTo(ContainSubstring("-allow-webhook-traffic"))
+
+			enabled, err := templateChart("--set", "webhook.enabled=true,webhook.port=9444,networkPolicy.enabled=true")
+			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", enabled)
+			Expect(managerContainerArgs(enabled)).To(ContainElement("--webhook-port=9444"))
+			Expect(managerContainerArgs(enabled)).NotTo(ContainElement("--webhook-port=-1"))
+			Expect(enabled).To(ContainSubstring("containerPort: 9444"))
+			Expect(enabled).To(ContainSubstring("targetPort: 9444"))
+			Expect(enabled).To(ContainSubstring("kind: ValidatingWebhookConfiguration"))
+			Expect(enabled).To(ContainSubstring("-allow-webhook-traffic"))
 		})
 
 		// managerDeployment returns the rendered Deployment document.
@@ -3049,7 +3142,11 @@ rules:
 }
 
 func createKustomizeWithWebhooks(projectName string) string {
-	return createBasicKustomizeOutput(projectName) + `---
+	return createBasicKustomizeOutput(projectName) + webhookResources(projectName)
+}
+
+func webhookResources(projectName string) string {
+	return `---
 apiVersion: v1
 kind: Service
 metadata:
@@ -3285,30 +3382,7 @@ spec:
 // createKustomizeWithWebhookServer builds a project with admission webhooks whose manager exposes the
 // webhook-server port and passes --webhook-port.
 func createKustomizeWithWebhookServer(projectName string) string {
-	return createKustomizeWithWebhooks(projectName) + `---
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  labels:
-    app.kubernetes.io/managed-by: kustomize
-    app.kubernetes.io/name: ` + projectName + `
-    control-plane: controller-manager
-  name: ` + projectName + `-controller-manager
-  namespace: ` + projectName + `-system
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      control-plane: controller-manager
-  template:
-    metadata:
-      labels:
-        control-plane: controller-manager
-    spec:
-      containers:
-      - name: manager
-        image: controller:latest
-        args:
+	return createBasicKustomizeOutput(projectName) + `        args:
         - --leader-elect
         - --health-probe-bind-address=:8081
         - --webhook-port=9443
@@ -3319,7 +3393,7 @@ spec:
         - containerPort: 9443
           name: webhook-server
           protocol: TCP
-`
+` + webhookResources(projectName)
 }
 
 // createKustomizeWithHealthProbe returns a project whose manager serves its health probes on
