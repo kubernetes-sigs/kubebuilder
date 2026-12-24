@@ -252,6 +252,42 @@ var _ = Describe("Manager environment in generated charts", func() {
 		))
 	})
 
+	It("adds envFrom through values when the manager has no imports", func() {
+		Expect(generateEnvChart(project, createBasicKustomizeOutput(sampleProject))).To(Succeed())
+		Expect(manager()).NotTo(HaveKey("envFrom"))
+		updated := manager(setFlag, "manager.envFrom[0].configMapRef.name=settings")
+		Expect(updated["envFrom"]).To(HaveExactElements(fields{"configMapRef": fields{"name": "settings"}}))
+	})
+
+	It("adds, replaces and clears envFrom through values on the same chart", func() {
+		const secret = samplePrefix + "credentials"
+		manifests := createBasicKustomizeOutput(sampleProject) + `        envFrom:
+        - configMapRef: {name: defaults}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ` + secret + "\n"
+		Expect(generateEnvChart(project, manifests)).To(Succeed())
+
+		defaults := fields{"configMapRef": fields{"name": "defaults"}}
+		Expect(manager()["envFrom"]).To(HaveExactElements(defaults))
+		override := `manager.envFrom=[{"prefix":"APP_","secretRef":{"name":"` + secret + `"}},
+			{"configMapRef":{"name":"settings","optional":true}}]`
+		updated := manager(setFlag, "fullnameOverride=fleet", "--set-json", override, setFlag, "manager.env.MODE=debug")
+		Expect(updated["envFrom"]).To(HaveExactElements(
+			fields{"prefix": "APP_", "secretRef": fields{"name": "fleet-credentials"}},
+			fields{"configMapRef": fields{"name": "settings", "optional": true}},
+		))
+		Expect(updated["env"]).To(HaveExactElements(literal("MODE", "debug")))
+		Expect(manager("--set-json", "manager.envFrom=[]")).NotTo(HaveKey("envFrom"))
+		Expect(manager()["envFrom"]).To(HaveExactElements(defaults))
+
+		output, err := templateEnvChart(project, setFlag, "manager.envFrom=invalid")
+		Expect(err).To(HaveOccurred())
+		Expect(string(output)).To(ContainSubstring("manager.envFrom must be a list"))
+	})
+
 	It("keeps literal text in names, values, prefixes and file paths", func() {
 		manifests := createBasicKustomizeOutput(sampleProject) + `        env:
         - {name: MODE, value: plain}

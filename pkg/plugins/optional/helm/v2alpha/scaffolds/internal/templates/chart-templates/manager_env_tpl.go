@@ -141,16 +141,23 @@ without changing the expressions that Kubernetes will expand.
 {{- $envEntries = append $envEntries (dict "name" $name "value" (index $envByName $name)) }}
 {{- end }}
 
+{{- $envFrom := list }}
 <% if .EnvFrom -%>
-{{- $envFrom := include "<% .ProjectName %>.managerEnvFrom" . | mustFromJson }}
+{{- $envFrom = include "<% .ProjectName %>.managerEnvFrom" . | mustFromJson }}
 <% end -%>
+{{- if ne .Values.manager.envFrom nil }}
+{{- if not (kindIs "slice" .Values.manager.envFrom) }}
+{{- fail "manager.envFrom must be a list" }}
+{{- end }}
+{{- $envFrom = deepCopy .Values.manager.envFrom }}
+{{- end }}
 <% if .References -%>
 {{- /* Use the same names in env and envFrom as in the rendered resources. */}}
 {{- $resourceNames := include "<% .ProjectName %>.managerEnvReferences" . | fromYaml }}
 {{- $kindBySelector := dict
   "secretKeyRef" "Secret" "secretRef" "Secret"
   "configMapKeyRef" "ConfigMap" "configMapRef" "ConfigMap" }}
-{{- range $entry := <% if .EnvFrom %>concat $envFrom <% end %>$envEntries }}
+{{- range $entry := concat $envFrom $envEntries }}
 {{- range $selector, $reference := ($entry.valueFrom | default $entry) }}
 {{- $kind := index $kindBySelector $selector }}
 {{- if $kind }}
@@ -163,9 +170,9 @@ without changing the expressions that Kubernetes will expand.
 {{- end }}
 
 <% end -%>
-<% if .EnvFrom -%>
-envFrom: {{- include "<% .ProjectName %>.managerEnvYaml" $envFrom | nindent 2 }}
-<% end -%>
+{{- with $envFrom }}
+envFrom: {{- include "<% .ProjectName %>.managerEnvYaml" . | nindent 2 }}
+{{- end }}
 {{- with $envEntries }}
 env: {{- include "<% .ProjectName %>.managerEnvYaml" . | nindent 2 }}
 {{- end }}

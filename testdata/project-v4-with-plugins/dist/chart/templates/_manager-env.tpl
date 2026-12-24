@@ -75,6 +75,16 @@ without changing the expressions that Kubernetes will expand.
 {{- $envEntries = append $envEntries (dict "name" $name "value" (index $envByName $name)) }}
 {{- end }}
 
+{{- $envFrom := list }}
+{{- if ne .Values.manager.envFrom nil }}
+{{- if not (kindIs "slice" .Values.manager.envFrom) }}
+{{- fail "manager.envFrom must be a list" }}
+{{- end }}
+{{- $envFrom = deepCopy .Values.manager.envFrom }}
+{{- end }}
+{{- with $envFrom }}
+envFrom: {{- include "project-v4-with-plugins.managerEnvYaml" . | nindent 2 }}
+{{- end }}
 {{- with $envEntries }}
 env: {{- include "project-v4-with-plugins.managerEnvYaml" . | nindent 2 }}
 {{- end }}

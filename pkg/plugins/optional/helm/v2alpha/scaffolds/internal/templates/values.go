@@ -245,6 +245,15 @@ func (f *HelmValues) addDeploymentConfig(buf *bytes.Buffer) error {
 		return err
 	}
 
+	buf.WriteString(`  ## Import all keys from ConfigMaps and Secrets. This list replaces the manager's envFrom.
+  ## Omit it to use the project's imports, or set it to [] to clear them.
+  ##
+  # envFrom:
+  #   - configMapRef:
+  #       name: settings
+
+`)
+
 	// Image pull secrets
 	f.addImagePullSecretsSection(buf)
 
