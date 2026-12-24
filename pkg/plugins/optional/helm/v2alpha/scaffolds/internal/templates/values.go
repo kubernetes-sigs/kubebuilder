@@ -20,10 +20,12 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	yamlv3 "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
@@ -58,7 +60,11 @@ func (f *HelmValues) SetTemplateDefaults() error {
 
 	// The scaffolding engine reads the body as a Go template. A value from config/ may have {{, so
 	// every {{ is written as text.
-	f.TemplateBody = strings.ReplaceAll(f.generateValues(), "{{", `{{ "{{" }}`)
+	values, err := f.generateValues()
+	if err != nil {
+		return err
+	}
+	f.TemplateBody = strings.ReplaceAll(values, "{{", `{{ "{{" }}`)
 
 	f.IfExistsAction = machinery.SkipFile
 	if f.Force {
@@ -69,7 +75,7 @@ func (f *HelmValues) SetTemplateDefaults() error {
 }
 
 // generateValues creates values.yaml using string buffer approach
-func (f *HelmValues) generateValues() string {
+func (f *HelmValues) generateValues() (string, error) {
 	var buf bytes.Buffer
 
 	// Header comments
@@ -104,7 +110,9 @@ manager:
 	f.addImageSection(&buf)
 
 	// Deployment configuration
-	f.addDeploymentConfig(&buf)
+	if err := f.addDeploymentConfig(&buf); err != nil {
+		return "", err
+	}
 
 	// RBAC configuration
 	f.addRBACSection(&buf)
@@ -191,7 +199,7 @@ networkPolicy:
 `)
 	fmt.Fprintf(&buf, "  enabled: %t\n\n", networkPolicyEnabled)
 
-	return buf.String()
+	return buf.String(), nil
 }
 
 // addImageSection adds the image configuration
@@ -225,7 +233,7 @@ func (f *HelmValues) addImageSection(buf *bytes.Buffer) {
 }
 
 // addDeploymentConfig adds extracted deployment configuration
-func (f *HelmValues) addDeploymentConfig(buf *bytes.Buffer) {
+func (f *HelmValues) addDeploymentConfig(buf *bytes.Buffer) error {
 	// Args
 	f.addArgsSection(buf)
 
@@ -233,7 +241,9 @@ func (f *HelmValues) addDeploymentConfig(buf *bytes.Buffer) {
 	f.addHealthProbeSection(buf)
 
 	// Environment variables
-	f.addEnvSection(buf)
+	if err := f.addEnvSection(buf); err != nil {
+		return err
+	}
 
 	// Image pull secrets
 	f.addImagePullSecretsSection(buf)
@@ -273,6 +283,7 @@ func (f *HelmValues) addDeploymentConfig(buf *bytes.Buffer) {
 
 	// Extra volumes and volume mounts
 	f.addExtraVolumesSection(buf)
+	return nil
 }
 
 // addArgsSection adds the args configuration
@@ -286,21 +297,65 @@ func (f *HelmValues) addArgsSection(buf *bytes.Buffer) {
 	}
 }
 
-// addEnvSection adds the environment variables configuration
-func (f *HelmValues) addEnvSection(buf *bytes.Buffer) {
-	if f.Extraction != nil && len(f.Extraction.Values.Manager.Env) > 0 {
-		buf.WriteString("  ## Environment variables\n")
-		buf.WriteString("  ##\n")
-		buf.WriteString("  env:\n")
-		f.marshalAndIndent(buf, f.Extraction.Values.Manager.Env, "env")
-		buf.WriteString("\n")
+// addEnvSection shows the manager defaults by name.
+func (f *HelmValues) addEnvSection(buf *bytes.Buffer) error {
+	buf.WriteString(`  ## Use --set manager.env.LOG_LEVEL=debug to add or override a variable.
+  ## Set a string or a Kubernetes valueFrom source. Use null to remove a variable.
+  ##
+`)
+	if f.Extraction == nil || len(f.Extraction.Values.Manager.Env) == 0 {
+		buf.WriteString(`  # env:
+  #   LOG_LEVEL: info
+  #   TOKEN:
+  #     secretKeyRef:
+  #       name: credentials
+  #       key: token
 
-		// Add envOverrides when env exists
-		buf.WriteString("  ## Env overrides (--set manager.envOverrides.VAR=value)\n")
-		buf.WriteString("  ## Same name in env above: this value takes precedence.\n")
-		buf.WriteString("  ##\n")
-		buf.WriteString("  envOverrides: {}\n\n")
+`)
+		return nil
 	}
+	env, err := managerEnvNode(f.Extraction.Values.Manager.Env)
+	if err != nil {
+		return err
+	}
+	var content bytes.Buffer
+	encoder := yamlv3.NewEncoder(&content)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(env); err != nil {
+		return fmt.Errorf("encode manager.env: %w", err)
+	}
+	buf.WriteString("  env:\n")
+	f.indentYAML(buf, content.Bytes())
+	buf.WriteString("\n")
+	return nil
+}
+
+// managerEnvNode matches Helm's string key order, including VAR_10 before VAR_2.
+// Quote strings before encoding so indentation preserves tabs and blank lines.
+func managerEnvNode(value any) (*yamlv3.Node, error) {
+	var node yamlv3.Node
+	switch v := value.(type) {
+	case string:
+		node = yamlv3.Node{Kind: yamlv3.ScalarNode, Tag: "!!str", Style: yamlv3.DoubleQuotedStyle, Value: v}
+	case map[string]any:
+		node.Kind = yamlv3.MappingNode
+		for _, name := range slices.Sorted(maps.Keys(v)) {
+			var key yamlv3.Node
+			if err := key.Encode(name); err != nil {
+				return nil, fmt.Errorf("encode manager.env key %q: %w", name, err)
+			}
+			child, err := managerEnvNode(v[name])
+			if err != nil {
+				return nil, err
+			}
+			node.Content = append(node.Content, &key, child)
+		}
+	default:
+		if err := node.Encode(v); err != nil {
+			return nil, fmt.Errorf("encode manager.env value: %w", err)
+		}
+	}
+	return &node, nil
 }
 
 // addImagePullSecretsSection adds image pull secrets configuration

@@ -167,8 +167,7 @@ All Kubernetes resources from `dist/install.yaml` are converted using the **temp
 Static chart files use standard Machinery Go templates:
 - `Chart.yaml` - **Never overwrites** (`IfExistsAction = SkipFile`)
 - `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore` - Respect `--force` flag
-- `_labels.tpl` - **Always overwrites**
-- Generated from Go templates, not kustomize output
+- `_labels.tpl` and `_manager-env.tpl` - **Always overwrite**. Use Machinery to inject the project name and any extracted data.
 
 **Important:** Never delete the `templates/` directory. Let Machinery overwrite files in place.
 
@@ -193,6 +192,23 @@ When modifying what appears in values.yaml:
 
 **Action:** Preserve this placement. Do not move CRDs to `crds/` directory.
 
+### Manager environment variables
+
+- Use the `HelmManagerEnv` Machinery builder in `templates/chart-templates/manager_env_tpl.go`.
+  Keep the rendering rules in `templates/_manager-env.tpl`. The Deployment calls the helper once.
+- Write the selected manager's variables to `manager.env` in `values.yaml`. Show a commented
+  example only when the manager has none. Sort the file by name. After Helm merges values,
+  render plain values and sources first, then order `$(NAME)` references by dependency.
+  Break ties by name. Ignore escaped dollars and retain cycles in name order.
+- Let Helm merge the map. A scalar sets a string, a source map sets `valueFrom` and `null`
+  removes a name. Clear the old selector with `null` when switching sources.
+- Preserve `envFrom` order. Resolve local Secrets and ConfigMaps with the same naming rules
+  as the resources. Treat user text as data.
+- Compare complete entries in real Helm renders. Test additions, removals, source changes,
+  similar names, literal text and references to earlier and later variables.
+  Check upgrades with both `--reset-values` and `--reuse-values`. See the
+  [manager environment guide](../../../docs/book/src/plugins/available/helm-v2-alpha.md#manager-environment-variables).
+
 ### Labels, Annotations and Selectors
 
 Do not change these rules:
@@ -211,7 +227,7 @@ The plugin uses Kubebuilder's Machinery framework for file management:
 
 **Overwrite only with `--force`:** `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `.github/workflows/test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`, `prometheus/controller-manager-metrics-monitor.yaml` (the last three only when the plugin adds them as defaults; converted from kustomize, they are always overwritten)
 
-**Always overwrite:** `templates/_labels.tpl` and every other `templates/` resource converted from kustomize (manager, rbac, webhook, etc.)
+**Always overwrite:** `templates/_labels.tpl`, `templates/_manager-env.tpl` and resources converted from kustomize.
 
 **Important:** Use Machinery's `IfExistsAction` to control overwrite behavior. Never delete the `templates/` directory or individual files - let Machinery overwrite them in place. This preserves file timestamps and avoids breaking user workflows (e.g., open editors, file watchers).
 

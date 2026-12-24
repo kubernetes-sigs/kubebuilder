@@ -34,6 +34,16 @@ manager:
   ##
   healthProbeBindAddress: ":8081"
 
+  ## Use --set manager.env.LOG_LEVEL=debug to add or override a variable.
+  ## Set a string or a Kubernetes valueFrom source. Use null to remove a variable.
+  ##
+  # env:
+  #   LOG_LEVEL: info
+  #   TOKEN:
+  #     secretKeyRef:
+  #       name: credentials
+  #       key: token
+
   ## Image pull secrets
   ##
   # imagePullSecrets:

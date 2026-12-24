@@ -2325,9 +2325,6 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			By("verifying the manager's resources are templated")
 			Expect(managerStr).To(ContainSubstring(".Values.manager.resources"))
 
-			By("verifying the manager's env is templated")
-			Expect(managerStr).To(ContainSubstring(".Values.manager.env"))
-
 			By("verifying the manager's args are templated")
 			Expect(managerStr).To(ContainSubstring(".Values.manager.args"))
 
@@ -2399,7 +2396,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 
 		It("should not template an extra deployment that has a container named manager", func() {
 			kustomizeYAML := strings.Replace(createKustomizeWithExtraOperatorDeployment("test-project"),
-				"      - name: worker\n", "      - name: manager\n", 1)
+				"      - name: worker\n", "      - name: manager\n        env: [{name: MODE, value: extra}]\n", 1)
 			Expect(kustomizeYAML).NotTo(ContainSubstring("- name: worker"), "the extra deployment must look like a manager")
 			Expect(setupKustomizeFile(manifestsFile, kustomizeYAML)).To(Succeed())
 
@@ -2426,12 +2423,15 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Expect(extraStr).To(ContainSubstring("--webhook-port=9443"))
 
 			By("rendering the chart with the manager turned off")
-			rendered, err := helmTemplate(kustomizeYAML, "--set", "manager.enabled=false")
+			rendered, err := helmTemplate(kustomizeYAML, "--set", "manager.enabled=false,manager.env.MODE=changed")
 			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", rendered)
 			deployments, err := renderedResourcesByKind(rendered, "Deployment")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(deployments).To(HaveLen(1))
 			Expect(deployments[0].GetName()).To(HaveSuffix("test-project-some-operator"))
+			Expect(containerNamed(deployments[0], "manager")["env"]).To(HaveExactElements(
+				map[string]any{"name": "MODE", "value": "extra"},
+			))
 		})
 	})
 

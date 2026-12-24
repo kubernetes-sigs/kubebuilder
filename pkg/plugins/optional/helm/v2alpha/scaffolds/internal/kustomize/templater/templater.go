@@ -145,6 +145,18 @@ func (t *Templater) applyCommonSubstitutions(yamlContent string, resource *unstr
 	return appliers.SubstituteRBACValues(t.detectedPrefix, t.chartName, yamlContent)
 }
 
+// RenderResourceName returns the template for metadata.name when the common substitutions
+// change it. A namespace or certificate name inside the name can change even without a prefix.
+func (t *Templater) RenderResourceName(resource *unstructured.Unstructured) (string, bool) {
+	content, _ := yaml.Marshal(map[string]any{"metadata": map[string]string{"name": resource.GetName()}})
+	for line := range strings.SplitSeq(t.applyCommonSubstitutions(string(content), resource), "\n") {
+		if name, found := strings.CutPrefix(line, "  name: "); found && strings.Contains(name, "{{") {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 // RenderLabels returns labels as "key: value" lines, with the substitutions the chart applies to
 // the resource, so selectors the chart adds match the rendered labels.
 func (t *Templater) RenderLabels(labels map[string]string, resource *unstructured.Unstructured) []string {

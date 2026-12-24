@@ -116,6 +116,9 @@ spec:
           {{- else }}
           []
           {{- end }}
+        {{- with include "project.managerEnv" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
       securityContext:
         {{- if .Values.manager.podSecurityContext }}
         {{- toYaml .Values.manager.podSecurityContext | nindent 8 }}

@@ -137,6 +137,11 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 		&templates.HelmIgnore{OutputDir: s.config.OutputDir, Force: s.config.Force},
 		&charttemplates.HelmHelpers{OutputDir: s.config.OutputDir, Force: s.config.Force},
 		&charttemplates.HelmLabels{OutputDir: s.config.OutputDir},
+		&charttemplates.HelmManagerEnv{
+			OutputDir:  s.config.OutputDir,
+			EnvFrom:    extraction.Values.Manager.EnvFrom,
+			References: chartConverter.ManagerEnvReferences(),
+		},
 		&charttemplates.Notes{
 			OutputDir: s.config.OutputDir,
 			Force:     s.config.Force,

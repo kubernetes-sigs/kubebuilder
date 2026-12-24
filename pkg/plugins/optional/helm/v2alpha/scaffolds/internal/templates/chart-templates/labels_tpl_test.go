@@ -19,7 +19,6 @@ package charttemplates
 import (
 	"maps"
 	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -93,10 +92,7 @@ func decodeRendered(content string) renderedObject {
 // renderHelper renders body with .Values.labels set to labels, and returns the helper output.
 func renderHelper(body string, labels any) string {
 	rendered := renderChart(map[string]any{valuesKeyLabels: labels}, &helperTemplate{body: body})
-	output := rendered["templates/helper.yaml"]
-	ExpectWithOffset(1, output).To(HavePrefix("begin["))
-	ExpectWithOffset(1, output).To(HaveSuffix("]end"))
-	return strings.TrimSuffix(strings.TrimPrefix(output, "begin["), "]end")
+	return helperOutput(rendered)
 }
 
 // decodeHelperMap decodes the map a helper renders, and checks that every value is a YAML string.

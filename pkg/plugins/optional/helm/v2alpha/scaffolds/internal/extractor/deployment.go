@@ -46,7 +46,8 @@ type ManagerConfig struct {
 	Tolerations                   []any
 	Affinity                      map[string]any
 	Args                          []any
-	Env                           []any
+	Env                           map[string]any
+	EnvFrom                       []map[string]any
 	SecurityContext               map[string]any
 	PodSecurityContext            map[string]any
 	ImagePullSecrets              []any
@@ -96,7 +97,9 @@ func (d *DeploymentExtractor) ExtractDeploymentConfig(deployment *unstructured.U
 			return config, fmt.Errorf("no manager container found in Deployment %q", deployment.GetName())
 		}
 
-		extractContainerEnv(container, extracted)
+		if err := extractContainerEnv(container, extracted); err != nil {
+			return config, fmt.Errorf("deployment %q: %w", deployment.GetName(), err)
+		}
 		extractContainerImage(container, extracted)
 		extractContainerArgs(container, extracted)
 		extractContainerPorts(container, extracted)
@@ -148,9 +151,8 @@ func convertToManagerConfig(configMap map[string]any) ManagerConfig {
 	if args, ok := configMap["args"].([]any); ok {
 		cfg.Args = args
 	}
-	if env, ok := configMap["env"].([]any); ok {
-		cfg.Env = env
-	}
+	cfg.Env, _ = configMap["env"].(map[string]any)
+	cfg.EnvFrom, _ = configMap["envFrom"].([]map[string]any)
 	if securityContext, ok := configMap["securityContext"].(map[string]any); ok {
 		cfg.SecurityContext = securityContext
 	}
@@ -322,10 +324,9 @@ func findManagerContainer(deployment *unstructured.Unstructured, specMap map[str
 	return firstContainer
 }
 
-// RemoveExtractedVolumes removes custom volumes and mounts from the deployment manifest.
-// Must be called after ExtractDeploymentConfig: extraction captures them in values.yaml first,
-// then this removes them from the manifest so they are injected only via Helm values at install time.
-func (d *DeploymentExtractor) RemoveExtractedVolumes(deployment *unstructured.Unstructured) {
+// RemoveExtractedFields removes fields rendered by the chart from the original Deployment.
+// Call this after ExtractDeploymentConfig captures the defaults.
+func (d *DeploymentExtractor) RemoveExtractedFields(deployment *unstructured.Unstructured) {
 	if deployment == nil {
 		return
 	}
@@ -344,6 +345,8 @@ func (d *DeploymentExtractor) RemoveExtractedVolumes(deployment *unstructured.Un
 	if container == nil {
 		return
 	}
+	delete(container, "env")
+	delete(container, "envFrom")
 	if mounts, found, err := unstructured.NestedFieldNoCopy(container, "volumeMounts"); found && err == nil {
 		if mountsList, ok := mounts.([]any); ok {
 			container["volumeMounts"] = retainSystemEntries(mountsList)
@@ -365,20 +368,6 @@ func retainSystemEntries(entries []any) []any {
 		}
 	}
 	return result
-}
-
-func extractContainerEnv(container map[string]any, config map[string]any) {
-	env, found, err := unstructured.NestedFieldNoCopy(container, "env")
-	if !found || err != nil {
-		return
-	}
-
-	envList, ok := env.([]any)
-	if !ok || len(envList) == 0 {
-		return
-	}
-
-	config["env"] = envList
 }
 
 func extractContainerImage(container map[string]any, config map[string]any) {

@@ -31,12 +31,17 @@ import (
 const testProjectName = "test-project"
 
 var _ = Describe("HelmValues", func() {
+	generateValues := func(values *HelmValues) string {
+		GinkgoHelper()
+		result, err := values.generateValues()
+		Expect(err).NotTo(HaveOccurred())
+		return result
+	}
+
 	// The scaffolding engine reads the body of the file as a Go template.
 	It("should write {{ text of a value from config/ to values.yaml as it is", func() {
 		values := &HelmValues{Extraction: &extractor.Extraction{Values: extractor.ValuesConfig{
-			Manager: extractor.ManagerConfig{Env: []any{
-				map[string]any{"name": "MESSAGE", "value": "Promoting {{ .Spec.Branch }}"},
-			}},
+			Manager: extractor.ManagerConfig{Args: []any{"--message=Promoting {{ .Spec.Branch }}"}},
 		}}}
 		values.ProjectName = testProjectName
 		Expect(values.SetTemplateDefaults()).To(Succeed())
@@ -46,8 +51,8 @@ var _ = Describe("HelmValues", func() {
 		var written strings.Builder
 		Expect(body.Execute(&written, nil)).To(Succeed())
 
-		Expect(written.String()).To(Equal(values.generateValues()))
-		Expect(written.String()).To(ContainSubstring("value: Promoting {{ .Spec.Branch }}"))
+		Expect(written.String()).To(Equal(generateValues(values)))
+		Expect(written.String()).To(ContainSubstring("--message=Promoting {{ .Spec.Branch }}"))
 	})
 
 	Describe("NetworkPolicy section", func() {
@@ -57,7 +62,7 @@ var _ = Describe("HelmValues", func() {
 			}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("networkPolicy:\n  enabled: false"))
 		})
@@ -72,7 +77,7 @@ var _ = Describe("HelmValues", func() {
 			}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("networkPolicy:\n  enabled: true"))
 		})
@@ -87,7 +92,7 @@ var _ = Describe("HelmValues", func() {
 			}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("networkPolicy:\n  enabled: false"))
 		})
@@ -98,7 +103,7 @@ var _ = Describe("HelmValues", func() {
 			values := &HelmValues{Extraction: nil}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("prometheus:\n  enabled: false"))
 		})
@@ -113,7 +118,7 @@ var _ = Describe("HelmValues", func() {
 			}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("prometheus:\n  enabled: true"))
 		})
@@ -122,7 +127,7 @@ var _ = Describe("HelmValues", func() {
 			values := &HelmValues{Extraction: nil}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("prometheus:\n  enabled: false\n\n" +
 				"  ## Custom ServiceMonitor labels\n  ##\n  # labels: {}\n\n" +
@@ -142,7 +147,7 @@ var _ = Describe("HelmValues", func() {
 		}
 
 		It("should document the optional labels and annotations keys as commented placeholders", func() {
-			result := crdValues().generateValues()
+			result := generateValues(crdValues())
 
 			Expect(result).To(ContainSubstring("crd:\n" +
 				"  # Install CRDs with the chart\n  enabled: true\n" +
@@ -155,7 +160,7 @@ var _ = Describe("HelmValues", func() {
 
 		It("should set no labels or annotations by default", func() {
 			var rendered map[string]any
-			Expect(yaml.Unmarshal([]byte(crdValues().generateValues()), &rendered)).To(Succeed())
+			Expect(yaml.Unmarshal([]byte(generateValues(crdValues())), &rendered)).To(Succeed())
 
 			Expect(rendered["crd"]).To(Equal(map[string]any{"enabled": true, "keep": true}))
 		})
@@ -167,7 +172,7 @@ var _ = Describe("HelmValues", func() {
 			values.ProjectName = testProjectName
 
 			var rendered map[string]any
-			Expect(yaml.Unmarshal([]byte(values.generateValues()), &rendered)).To(Succeed())
+			Expect(yaml.Unmarshal([]byte(generateValues(values)), &rendered)).To(Succeed())
 
 			Expect(rendered["serviceAccount"]).To(Equal(map[string]any{"enabled": true}))
 		})
@@ -178,7 +183,7 @@ var _ = Describe("HelmValues", func() {
 			values := &HelmValues{Extraction: nil}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("  secure: true"))
 		})
@@ -193,7 +198,7 @@ var _ = Describe("HelmValues", func() {
 			}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("  secure: true"))
 		})
@@ -210,7 +215,7 @@ var _ = Describe("HelmValues", func() {
 			}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring("  secure: false"))
 		})
@@ -224,7 +229,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(result).NotTo(ContainSubstring("roleNamespaces:"))
 				Expect(result).To(ContainSubstring("rbac:"))
@@ -240,7 +245,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(result).NotTo(ContainSubstring("roleNamespaces:"))
 				Expect(result).To(ContainSubstring("rbac:"))
@@ -258,7 +263,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(result).NotTo(ContainSubstring("roleNamespaces:"))
 				Expect(result).To(ContainSubstring("rbac:"))
@@ -280,7 +285,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(result).To(ContainSubstring("roleNamespaces:"))
 				Expect(result).To(ContainSubstring(`"leader-election-role": "test-namespace"`))
@@ -300,7 +305,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(result).To(ContainSubstring("roleNamespaces:"))
 				Expect(result).To(ContainSubstring(`"leader-election-role": "namespace-1"`))
@@ -322,7 +327,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				// Verify values are quoted (prevent "true" -> true boolean)
 				Expect(result).To(ContainSubstring(`"role-1": "true"`))
@@ -351,7 +356,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(extractSection(result, "metrics:")).To(
 					ContainSubstring(fmt.Sprintf("port: %d", wantMetrics)))
@@ -377,7 +382,7 @@ var _ = Describe("HelmValues", func() {
 			}
 			values.ProjectName = testProjectName
 
-			result := values.generateValues()
+			result := generateValues(values)
 
 			Expect(result).To(ContainSubstring(
 				"\n  ## Empty: no flag, the manager's default :9440. \"0\": turns the server"))
@@ -397,7 +402,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(result).To(ContainSubstring("\n  healthProbeBindAddress: \":8081\"\n"))
 			})
@@ -413,7 +418,7 @@ var _ = Describe("HelmValues", func() {
 				}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				webhookSection := extractSection(result, "webhook:")
 				Expect(webhookSection).To(ContainSubstring("enabled: false"))
@@ -426,7 +431,7 @@ var _ = Describe("HelmValues", func() {
 				values := &HelmValues{}
 				values.ProjectName = testProjectName
 
-				result := values.generateValues()
+				result := generateValues(values)
 
 				Expect(result).To(ContainSubstring("\n  healthProbeBindAddress: \":8081\"\n"))
 				Expect(result).NotTo(ContainSubstring("\nhealthProbeBindAddress:"))

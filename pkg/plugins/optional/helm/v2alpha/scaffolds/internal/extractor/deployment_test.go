@@ -21,6 +21,7 @@ import (
 	. "github.com/onsi/gomega"
 	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const (
@@ -126,6 +127,90 @@ func parsedValue(scalar string) any {
 }
 
 var _ = Describe("DeploymentExtractor", func() {
+	Describe("reading the manager environment", func() {
+		const keyEnv = "env"
+		const keyEnvFrom = "envFrom"
+		It("maps the manager defaults by name and leaves the sidecar unchanged", func() {
+			variables := parsedValue(`
+- name: BUSYBOX_IMAGE
+  value: busybox:1.36.1
+- name: MEMCACHED_IMAGE
+  value: memcached:1.6
+- name: URL
+  value: "$(BUSYBOX_IMAGE) {{ .Spec.Branch }}"
+- name: A
+  valueFrom:
+    futureRef: {key: item, optional: false}
+`)
+			imports := []any{map[string]any{"prefix": "TEST_", "secretRef": map[string]any{keyName: "one"}}}
+			manager := map[string]any{
+				keyName:    valCustomName,
+				keyEnv:     runtime.DeepCopyJSONValue(variables),
+				keyEnvFrom: runtime.DeepCopyJSONValue(imports),
+			}
+			sidecar := map[string]any{
+				keyName:    valSidecar,
+				keyEnv:     runtime.DeepCopyJSONValue(variables),
+				keyEnvFrom: runtime.DeepCopyJSONValue(imports),
+			}
+			d := makeDeployment(deploymentOpts{
+				containers:  []map[string]any{sidecar, manager},
+				annotations: map[string]string{annotationDefaultContainer: valCustomName},
+			})
+			extraction, err := NewExtractor().Extract(&ResourceSet{Deployment: d}, "test")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(extraction.Values.Manager.Env).To(Equal(map[string]any{
+				"BUSYBOX_IMAGE":   "busybox:1.36.1",
+				"MEMCACHED_IMAGE": "memcached:1.6",
+				"URL":             "$(BUSYBOX_IMAGE) {{ .Spec.Branch }}",
+				"A":               map[string]any{"futureRef": map[string]any{"key": "item", "optional": false}},
+			}))
+			Expect(extraction.Values.Manager.EnvFrom).To(HaveExactElements(imports...))
+			Expect(manager).NotTo(HaveKey(keyEnv))
+			Expect(manager).NotTo(HaveKey(keyEnvFrom))
+			Expect(sidecar).To(HaveKeyWithValue(keyEnv, variables))
+			Expect(sidecar).To(HaveKeyWithValue(keyEnvFrom, imports))
+		})
+
+		It("counts only active selectors without modifying the input", func() {
+			variables := parsedValue("[{name: X, valueFrom: {fieldRef: {fieldPath: metadata.name}, secretKeyRef: null}}]")
+			imports := parsedValue("[{secretRef: {name: supplied}, configMapRef: null}]")
+			manager := map[string]any{keyName: valManager, keyEnv: variables, keyEnvFrom: imports}
+			d := makeDeployment(deploymentOpts{containers: []map[string]any{manager}})
+			cfg, err := (&DeploymentExtractor{}).ExtractDeploymentConfig(d)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.Manager.Env).To(Equal(parsedValue("{X: {fieldRef: {fieldPath: metadata.name}}}")))
+			Expect(cfg.Manager.EnvFrom).To(HaveExactElements(parsedValue("{secretRef: {name: supplied}}")))
+			Expect(manager[keyEnv]).To(HaveExactElements(HaveKeyWithValue("valueFrom", HaveKey("secretKeyRef"))))
+			Expect(manager[keyEnvFrom]).To(HaveExactElements(HaveKey("configMapRef")))
+		})
+
+		DescribeTable("reports invalid source data without changing the Deployment",
+			func(field string, input any, problem string) {
+				container := map[string]any{keyName: valManager, field: input}
+				before, err := yaml.Marshal(container)
+				Expect(err).NotTo(HaveOccurred())
+				d := makeDeployment(deploymentOpts{containers: []map[string]any{container}})
+				_, err = NewExtractor().Extract(&ResourceSet{Deployment: d}, "test")
+				Expect(err).To(MatchError(And(
+					ContainSubstring(valTestDeploy), ContainSubstring("manager."+field), ContainSubstring(problem),
+				)))
+				after, err := yaml.Marshal(container)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(after).To(Equal(before))
+			},
+			Entry("a source without a selector", keyEnv, parsedValue("[{name: FLAG, valueFrom: {}}]"), "one source"),
+			Entry("an empty selector", keyEnv, parsedValue("[{name: FLAG, valueFrom: {secretKeyRef: {}}}]"), "secretKeyRef"),
+			Entry("cleared selector", keyEnv, parsedValue("[{name: FLAG, valueFrom: {fieldRef: null}}]"), "one source"),
+			Entry("cleared import", keyEnvFrom, parsedValue("[{secretRef: null}]"), "one source"),
+			Entry("non-ASCII name", keyEnv, parsedValue("[{name: café}]"), "invalid name"),
+			Entry("a repeat across sources", keyEnv,
+				parsedValue("[{name: X}, {name: X, valueFrom: {fieldRef: {fieldPath: metadata.name}}}]"), "duplicate name"),
+			Entry("non-string prefix", keyEnvFrom, parsedValue("[{prefix: 2, secretRef: {name: config}}]"), "prefix"),
+			Entry("missing object name", keyEnvFrom, parsedValue("[{configMapRef: {optional: true}}]"), "name"),
+		)
+	})
+
 	Describe("reading the replicas of the manager Deployment", func() {
 		var (
 			deployment *unstructured.Unstructured
@@ -255,7 +340,7 @@ var _ = Describe("DeploymentExtractor", func() {
 				}},
 			})
 
-			ext.RemoveExtractedVolumes(d)
+			ext.RemoveExtractedFields(d)
 
 			spec := podSpec(d)
 			volumes, _, _ := unstructured.NestedFieldNoCopy(spec, "volumes")
@@ -282,7 +367,7 @@ var _ = Describe("DeploymentExtractor", func() {
 				}},
 			})
 
-			ext.RemoveExtractedVolumes(d)
+			ext.RemoveExtractedFields(d)
 
 			spec := podSpec(d)
 			volumes, _, _ := unstructured.NestedFieldNoCopy(spec, "volumes")
@@ -315,7 +400,7 @@ var _ = Describe("DeploymentExtractor", func() {
 				}},
 			})
 
-			ext.RemoveExtractedVolumes(d)
+			ext.RemoveExtractedFields(d)
 
 			spec := podSpec(d)
 			volumes, _, _ := unstructured.NestedFieldNoCopy(spec, "volumes")
@@ -345,7 +430,7 @@ var _ = Describe("DeploymentExtractor", func() {
 				},
 			})
 
-			ext.RemoveExtractedVolumes(d)
+			ext.RemoveExtractedFields(d)
 
 			spec := podSpec(d)
 			containers, _, _ := unstructured.NestedFieldNoCopy(spec, "containers")
@@ -362,7 +447,7 @@ var _ = Describe("DeploymentExtractor", func() {
 		})
 
 		It("should do nothing when there is no Deployment", func() {
-			Expect(func() { ext.RemoveExtractedVolumes(nil) }).NotTo(Panic())
+			Expect(func() { ext.RemoveExtractedFields(nil) }).NotTo(Panic())
 		})
 	})
 
@@ -714,7 +799,7 @@ var _ = Describe("DeploymentExtractor", func() {
 				},
 			})
 
-			(&DeploymentExtractor{}).RemoveExtractedVolumes(deployment)
+			(&DeploymentExtractor{}).RemoveExtractedFields(deployment)
 
 			spec := podSpec(deployment)
 			volumes := spec["volumes"].([]any)
