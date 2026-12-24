@@ -17,8 +17,6 @@ limitations under the License.
 package internal
 
 import (
-	"bytes"
-	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -300,26 +298,6 @@ var _ = Describe("ChartScaffolder", func() {
 			Expect(err.Error()).To(ContainSubstring("unable to generate the chart"))
 			Expect(err.Error()).To(ContainSubstring("could not identify the controller-manager"))
 			Expect(err.Error()).To(ContainSubstring("control-plane: controller-manager"))
-		})
-
-		// The metrics Service of manifestsWithoutNetworkPolicy has no labels, so the ServiceMonitor
-		// keeps the scaffolded selector and the generation says how to fix it.
-		It("should warn and keep the scaffolded selector when the metrics Service has no labels", func() {
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			DeferCleanup(slog.SetDefault, previous)
-			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
-			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithoutNetworkPolicy), 0o600)).To(Succeed())
-
-			fs := executeChartScaffolder(manifestsPath)
-
-			Expect(logs.String()).To(SatisfyAll(
-				ContainSubstring("metrics Service has no labels, so the ServiceMonitor cannot select it"),
-				ContainSubstring("service=test-project-controller-manager-metrics-service")))
-			content, err := afero.ReadFile(fs, serviceMonitorPath)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(content)).To(HaveSuffix(managerMetricsSelector))
 		})
 
 		It("should select the metrics Service by its name and control-plane labels only", func() {

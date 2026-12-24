@@ -475,8 +475,8 @@ var _ = Describe("Labels and annotations from kustomize customizations (rendered
 			case object.GetKind() == "NetworkPolicy" && strings.Contains(object.GetName(), "-traffic"):
 				Expect(labelSelector(object).Matches(labels.Set(renderedPods))).To(BeTrue(),
 					"NetworkPolicy %s does not select the manager pods %v", object.GetName(), renderedPods)
-			// With no metrics Service in config/, the ServiceMonitor has nothing to select.
-			case object.GetKind() == kindServiceMonitor && metricsService != nil:
+			case object.GetKind() == kindServiceMonitor:
+				Expect(metricsService).NotTo(BeEmpty(), "the ServiceMonitor needs a metrics Service")
 				Expect(labelSelector(object).Matches(labels.Set(metricsService))).To(BeTrue(),
 					"the ServiceMonitor does not select the metrics Service %v", metricsService)
 			}
@@ -830,6 +830,10 @@ func customizationEntries() []any {
 		{"no metrics Service", kustomizeOverlay{prefix: prefix, edits: map[string]string{
 			"- metrics_service.yaml": "#- metrics_service.yaml",
 		}}},
+		{"a different namePrefix without a metrics Service", kustomizeOverlay{prefix: "deck-", edits: edits(map[string]string{
+			"namePrefix: " + prefix:  "namePrefix: deck-",
+			"- metrics_service.yaml": "#- metrics_service.yaml",
+		})}},
 	}
 
 	set := func(values ...string) []string {

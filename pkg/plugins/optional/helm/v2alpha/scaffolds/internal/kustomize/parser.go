@@ -60,6 +60,8 @@ type ParsedResources struct {
 
 	// Monitoring resources
 	ServiceMonitors []*unstructured.Unstructured
+	// Only the fallback metrics Service selects labels that Helm adds to the manager pods.
+	metricsServiceHelmLabels []string
 
 	// Network policy resources
 	NetworkPolicies []*unstructured.Unstructured

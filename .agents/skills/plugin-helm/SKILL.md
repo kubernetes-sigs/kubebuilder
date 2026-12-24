@@ -192,6 +192,12 @@ When modifying what appears in values.yaml:
 
 **Action:** Preserve this placement. Do not move CRDs to `crds/` directory.
 
+### Metrics and monitoring
+
+- Include a metrics Service template even if the Kustomize output omits it. In that case, keep metrics disabled by default.
+- Test the same packaged chart with different Helm values. Check the manager arguments, Service ports,
+  ServiceMonitor endpoints and NetworkPolicy selectors together.
+
 ### Manager environment variables
 
 - Use the `HelmManagerEnv` Machinery builder in `templates/chart-templates/manager_env_tpl.go`.

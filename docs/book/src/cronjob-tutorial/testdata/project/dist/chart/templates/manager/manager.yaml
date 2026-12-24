@@ -72,14 +72,14 @@ spec:
         # Set -1 to disable the webhook server
         - --webhook-port=-1
         {{- end }}
-        {{- range .Values.manager.args }}
-        - {{ tpl . $ }}
-        {{- end }}
         {{- if and .Values.certManager.enabled .Values.metrics.enabled .Values.metrics.secure }}
         - --metrics-cert-path=/tmp/k8s-metrics-server/metrics-certs
         {{- end }}
         {{- if and .Values.certManager.enabled .Values.webhook.enabled }}
         - --webhook-cert-path=/tmp/k8s-webhook-server/serving-certs
+        {{- end }}
+        {{- range .Values.manager.args }}
+        - {{ tpl . $ | quote }}
         {{- end }}
         command:
         - /manager

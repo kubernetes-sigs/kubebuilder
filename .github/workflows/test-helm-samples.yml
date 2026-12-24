@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - "testdata/project-v4-with-plugins/**"
+      - "pkg/plugins/optional/helm/v2alpha/**"
       - ".github/workflows/test-helm-samples.yml"
   pull_request:
     paths:
       - "testdata/project-v4-with-plugins/**"
+      - "pkg/plugins/optional/helm/v2alpha/**"
       - ".github/workflows/test-helm-samples.yml"
 
 permissions: {}
@@ -26,6 +28,8 @@ jobs:
         working-directory: testdata/project-v4-with-plugins
     env:
       IMG: controller:latest
+      HELM_NAMESPACE: project-v4-with-plugins-system
+      HELM_CHART_DIR: dist/metrics/chart
       CERT_MANAGER_VERSION: v1.21.3
       PROMETHEUS_OPERATOR_CRDS_VERSION: 32.0.2
     steps:
@@ -34,9 +38,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Enable Prometheus in kustomize (testdata sample)
+      - name: Include a ServiceMonitor without a metrics Service
         run: |
           sed -i 's/^#- \.\.\/prometheus/- ..\/prometheus/' config/default/kustomization.yaml
+          sed -i '/^- metrics_service\.yaml$/d' config/default/kustomization.yaml
 
       - name: Build kubebuilder CLI
         working-directory: .
@@ -52,10 +57,10 @@ jobs:
           go mod tidy
           make all
 
-      - name: Rebuild installer and regenerate Helm chart (v2-alpha)
+      - name: Generate a fresh chart from the installer
         run: |
           make build-installer
-          ../../bin/kubebuilder edit --plugins=helm/v2-alpha --force
+          ../../bin/kubebuilder edit --plugins=helm/v2-alpha --output-dir=dist/metrics
 
       - name: Install kind
         working-directory: .
@@ -82,14 +87,14 @@ jobs:
           echo "$PWD/bin" >> "$GITHUB_PATH"
 
       - name: Lint Helm Chart
-        run: helm lint ./dist/chart
+        run: helm lint "$HELM_CHART_DIR"
 
       - name: Install cert-manager via Helm (wait for readiness)
         run: |
           helm repo add jetstack https://charts.jetstack.io
           helm repo update
           helm install cert-manager jetstack/cert-manager \
-            --version ${CERT_MANAGER_VERSION} \
+            --version "${CERT_MANAGER_VERSION}" \
             --namespace cert-manager \
             --create-namespace \
             --set crds.enabled=true \
@@ -101,11 +106,22 @@ jobs:
           helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
           helm repo update
           helm install prometheus-crds prometheus-community/prometheus-operator-crds \
-            --version ${PROMETHEUS_OPERATOR_CRDS_VERSION}
+            --namespace default \
+            --version "${PROMETHEUS_OPERATOR_CRDS_VERSION}"
 
-      - name: Deploy manager via Helm
+      - name: Deploy with metrics disabled
         run: |
           make helm-deploy HELM_EXTRA_ARGS="--set prometheus.enabled=true"
+          services=$(kubectl get services -n "$HELM_NAMESPACE" -o name)
+          [[ "$services" != *-metrics-service* ]]
+          monitors=$(kubectl get servicemonitors.monitoring.coreos.com -n "$HELM_NAMESPACE" -o name)
+          test -z "$monitors"
+
+      - name: Enable metrics and monitoring on the same chart
+        run: |
+          make helm-deploy HELM_EXTRA_ARGS="--set metrics.enabled=true,prometheus.enabled=true"
+          kubectl get services -n "$HELM_NAMESPACE" -o name | grep -- '-metrics-service$'
+          kubectl get servicemonitors.monitoring.coreos.com -n "$HELM_NAMESPACE" -o name | grep -- '-metrics-monitor$'
 
       - name: Check Helm release status
         run: |

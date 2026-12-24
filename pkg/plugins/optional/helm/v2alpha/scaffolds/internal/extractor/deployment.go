@@ -401,6 +401,49 @@ func extractContainerImage(container map[string]any, config map[string]any) {
 	}
 }
 
+// normalizeManagerArgs keeps only flags in the working Deployment. Go's flag
+// parser stops at -- or the first positional argument. Return that suffix unchanged.
+func normalizeManagerArgs(deployment *unstructured.Unstructured) []string {
+	if deployment == nil {
+		return nil
+	}
+	container := findManagerContainer(deployment, extractDeploymentSpec(deployment))
+	args, found, err := unstructured.NestedStringSlice(container, "args")
+	if !found || err != nil {
+		return nil
+	}
+	normalized := make([]any, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-") {
+			container["args"] = normalized
+			return args[i:]
+		}
+		flag := strings.TrimPrefix(arg[1:], "-")
+		name, value, inline := strings.Cut(flag, "=")
+		switch name {
+		case "metrics-bind-address", "health-probe-bind-address", "webhook-port", "webhook-cert-path", "metrics-cert-path":
+			if !inline && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			arg = "--" + name + "=" + value
+		case "metrics-secure":
+			arg = "--" + flag
+		case "webhook-cert-name", "webhook-cert-key", "metrics-cert-name", "metrics-cert-key",
+			"zap-encoder", "zap-log-level", "zap-stacktrace-level", "zap-time-encoding":
+			if !inline && i+1 < len(args) {
+				normalized = append(normalized, arg)
+				i++
+				arg = args[i]
+			}
+		}
+		normalized = append(normalized, arg)
+	}
+	container["args"] = normalized
+	return nil
+}
+
 func extractContainerArgs(container map[string]any, config map[string]any) {
 	args, found, err := unstructured.NestedFieldNoCopy(container, "args")
 	if !found || err != nil {
@@ -422,12 +465,8 @@ func extractContainerArgs(container map[string]any, config map[string]any) {
 		}
 
 		// Extract port from metrics-bind-address. The arg itself is filtered out.
-		if strings.Contains(strArg, "--metrics-bind-address") {
-			if port := ExtractPortFromArg(strArg); port > 0 {
-				if _, exists := config["metricsPort"]; !exists {
-					config["metricsPort"] = port
-				}
-			}
+		if strings.HasPrefix(strArg, "--metrics-bind-address=") {
+			config["metricsPort"] = ExtractPortFromArg(strArg)
 			continue
 		}
 		if strings.Contains(strArg, "--health-probe-bind-address") {

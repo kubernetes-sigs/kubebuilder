@@ -108,6 +108,11 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 		return nil, fmt.Errorf("unable to generate the chart: %w", err)
 	}
 
+	// Keep metrics off by default when config/ omits the Service. Include its template
+	// so Helm can enable the endpoint and the Service together.
+	metricsService, selectorErr := resources.EnsureMetricsService(
+		extraction.Metadata.DetectedPrefix, extraction.Metadata.ManagerNamespace)
+
 	chartConverter := kustomize.NewChartConverter(
 		resources,
 		extraction.Metadata.DetectedPrefix,
@@ -148,15 +153,14 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 		},
 	}
 
-	// Add generic ServiceMonitor only if kustomize output doesn't provide one
-	if !extraction.Features.HasPrometheus {
-		metricsServiceName := extraction.Metadata.DetectedPrefix + "-controller-manager-metrics-service"
-		metricsServiceName, serviceSelector, found := chartConverter.MetricsService(metricsServiceName)
-		if found && len(serviceSelector) == 0 {
-			slog.Warn("metrics Service has no labels, so the ServiceMonitor cannot select it. "+
-				"Add a label to it in config/ and generate the chart again", "service", metricsServiceName)
-		}
-
+	if selectorErr != nil {
+		builders = append(builders, &kustomize.DynamicTemplate{
+			RelativePath: kustomize.MetricsServicePath,
+			OutputDir:    s.config.OutputDir,
+			Content:      fmt.Sprintf("{{- if .Values.metrics.enabled }}{{ fail %q }}{{ end }}", selectorErr.Error()),
+		})
+	} else if !extraction.Features.HasPrometheus {
+		metricsServiceName, serviceSelector := chartConverter.ServiceMonitorTarget(metricsService)
 		builders = append(builders, &charttemplates.ServiceMonitor{
 			OutputDir:   s.config.OutputDir,
 			ServiceName: metricsServiceName,

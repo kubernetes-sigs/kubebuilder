@@ -56,9 +56,12 @@ type editSubcommand struct {
 func (p *editSubcommand) UpdateMetadata(cliMeta plugin.CLIMetadata, subcmdMeta *plugin.SubcommandMetadata) {
 	subcmdMeta.Description = `Generate a Helm chart from your project's Kustomize output.
 
-The command reads 'make build-installer' output from dist/install.yaml by default. It adds default
-ServiceMonitor and NetworkPolicy templates when they are missing. On the first run, it also adds
-Helm deployment targets to the Makefile.`
+The command reads 'make build-installer' output from dist/install.yaml by default. It adds
+templates for the metrics Service, ServiceMonitor and NetworkPolicies when they are missing.
+On the first run, it also adds Helm deployment targets to the Makefile.
+
+After generation, use Helm values to configure a release. You can enable metrics and
+Prometheus monitoring without running this command again.`
 
 	subcmdMeta.Examples = fmt.Sprintf(`# Generate Helm chart from default manifests (dist/install.yaml) to default output (dist/)
   %[1]s edit --plugins=%[2]s
