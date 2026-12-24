@@ -21,6 +21,7 @@ package v1alpha1
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -74,6 +75,20 @@ var _ = Describe("deploy-image event recorder", func() {
 			By("building after go/v4 replaces the controller with --force")
 			Expect(project.CreateAPI("--group", "crew", "--version", "v1", "--kind", "Captain",
 				"--resource=false", "--controller", "--force", "--make=false")).To(Succeed())
+			Expect(project.Make("build")).To(Succeed())
+
+			By("checking that cmd/main.go still sets up the controller once")
+			setup := "controller.CaptainReconciler{"
+			if multigroup {
+				setup = "crewcontroller.CaptainReconciler{"
+			}
+			main, err = os.ReadFile(filepath.Join(project.Dir, "cmd", "main.go"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.Count(string(main), setup)).To(Equal(1))
+
+			By("building after go/v4 replaces the API and the controller with --force")
+			Expect(project.CreateAPI("--group", "crew", "--version", "v1", "--kind", "Captain",
+				"--resource", "--controller", "--force", "--make=false")).To(Succeed())
 			Expect(project.Make("build")).To(Succeed())
 		},
 		Entry("when a controller name ends with the Deploy Image kind", "crew", "NightlyCaptain", false),

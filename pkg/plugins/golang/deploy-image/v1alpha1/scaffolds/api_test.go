@@ -31,20 +31,26 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/deploy-image/v1alpha1/scaffolds/internal/templates/api"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/deploy-image/v1alpha1/scaffolds/internal/templates/controllers"
 )
+
+// memcachedResource returns the resource that the template tests scaffold.
+func memcachedResource() resource.Resource {
+	return resource.Resource{
+		GVK: resource.GVK{
+			Group:   "example.com",
+			Domain:  "test.io",
+			Version: "v1alpha1",
+			Kind:    "Memcached",
+		},
+		Plural: "memcacheds",
+		API:    &resource.API{CRDVersion: "v1", Namespaced: true},
+	}
+}
 
 var _ = Describe("Types template", func() {
 	scaffoldTypes := func(skipApplyConfig bool) string {
-		res := resource.Resource{
-			GVK: resource.GVK{
-				Group:   "example.com",
-				Domain:  "test.io",
-				Version: "v1alpha1",
-				Kind:    "Memcached",
-			},
-			Plural: "memcacheds",
-			API:    &resource.API{CRDVersion: "v1", Namespaced: true},
-		}
+		res := memcachedResource()
 		cfg := cfgv3.New()
 		Expect(cfg.SetRepository("sigs.k8s.io/kubebuilder/test")).To(Succeed())
 
@@ -69,6 +75,35 @@ var _ = Describe("Types template", func() {
 	It("should scaffold no SSA markers when the project does not use SSA", func() {
 		Expect(scaffoldTypes(false)).NotTo(ContainSubstring("+kubebuilder:ac:generate"))
 	})
+})
+
+var _ = Describe("Controller template", func() {
+	DescribeTable("should set the event recorder in SetupWithManager",
+		func(multigroup bool, controllerPath string) {
+			res := memcachedResource()
+			cfg := cfgv3.New()
+			Expect(cfg.SetRepository("sigs.k8s.io/kubebuilder/test")).To(Succeed())
+			if multigroup {
+				Expect(cfg.SetMultiGroup()).To(Succeed())
+			}
+
+			fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
+			scaffold := machinery.NewScaffold(fs,
+				machinery.WithConfig(cfg),
+				machinery.WithBoilerplate("/* boilerplate */"),
+				machinery.WithResource(&res),
+			)
+			Expect(scaffold.Execute(&controllers.Controller{})).To(Succeed())
+
+			content, err := afero.ReadFile(fs.FS, controllerPath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(ContainSubstring(`r.Recorder = mgr.GetEventRecorder("memcached-controller")`))
+		},
+		Entry("in a single group project", false,
+			filepath.Join("internal", "controller", "memcached_controller.go")),
+		Entry("in a multigroup project", true,
+			filepath.Join("internal", "controller", "example.com", "memcached_controller.go")),
+	)
 })
 
 var _ = Describe("hasSSAInPackage", func() {

@@ -78,6 +78,11 @@ var _ = Describe("kubebuilder", func() {
 			generateDeployImage(kbc)
 			runDeployImageTests(kbc, "")
 		})
+
+		It("should generate a runnable multigroup project with deploy-image/v1-alpha", func() {
+			generateDeployImage(kbc, "--multigroup")
+			runDeployImageTests(kbc, "")
+		})
 	})
 })
 
@@ -102,8 +107,9 @@ func generateDeployImageWithOptions(kbc *utils.TestContext) {
 }
 
 // generateDeployImage implements a go/v4 plugin project and scaffold an API using the deploy image plugin
-func generateDeployImage(kbc *utils.TestContext) {
-	initDeployImageProject(kbc)
+// The initOptions are extra flags for kubebuilder init.
+func generateDeployImage(kbc *utils.TestContext, initOptions ...string) {
+	initDeployImageProject(kbc, initOptions...)
 
 	By("creating API definition with deploy-image/v1-alpha plugin")
 	err := kbc.CreateAPI(
@@ -119,13 +125,13 @@ func generateDeployImage(kbc *utils.TestContext) {
 	Expect(err).NotTo(HaveOccurred(), "Failed to create API definition")
 }
 
-func initDeployImageProject(kbc *utils.TestContext) {
+func initDeployImageProject(kbc *utils.TestContext, initOptions ...string) {
 	By("initializing a project")
-	err := kbc.Init(
+	err := kbc.Init(append([]string{
 		"--plugins", "go/v4",
 		"--project-version", "3",
 		"--domain", kbc.Domain,
-	)
+	}, initOptions...)...)
 	Expect(err).NotTo(HaveOccurred(), "Failed to initialize project")
 }
 
@@ -405,6 +411,13 @@ func runDeployImageTests(kbc *utils.TestContext, port string) {
 		g.Expect(kbc.Kubectl.Get(true, "events", "--field-selector=type=Normal,reason=Finalizing",
 			"-o", "jsonpath={.items[*].message}",
 		)).To(ContainSubstring(fmt.Sprintf("Custom Resource %s is being deleted from the namespace", name)))
+	}).Should(Succeed())
+
+	By("validating that the Event names the controller of the kind")
+	Eventually(func(g Gomega) {
+		g.Expect(kbc.Kubectl.Get(true, "events", "--field-selector=type=Normal,reason=Finalizing",
+			"-o", "jsonpath={.items[*].reportingComponent}",
+		)).To(ContainSubstring(kind + "-controller"))
 	}).Should(Succeed())
 
 	// kubectl returns the error text as its output too, so the error is checked on its own
