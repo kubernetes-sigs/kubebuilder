@@ -36,6 +36,9 @@ type HelmManagerEnv struct {
 	OutputDir  string
 	EnvFrom    []map[string]any
 	References map[string]string
+
+	// Force overwrites an existing _manager-env.tpl.
+	Force bool
 }
 
 // SetTemplateDefaults implements machinery.Template.
@@ -51,7 +54,11 @@ func (f *HelmManagerEnv) SetTemplateDefaults() error {
 	// Leave Helm actions intact when Machinery renders the chart.
 	f.SetDelim("<%", "%>")
 	f.TemplateBody = helmManagerEnvTemplate
-	f.IfExistsAction = machinery.OverwriteFile
+	if f.Force {
+		f.IfExistsAction = machinery.OverwriteFile
+	} else {
+		f.IfExistsAction = machinery.SkipFile
+	}
 	return nil
 }
 

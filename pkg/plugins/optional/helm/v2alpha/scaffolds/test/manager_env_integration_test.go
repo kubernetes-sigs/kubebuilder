@@ -453,7 +453,7 @@ var _ = Describe("Manager environment in generated charts", func() {
 		}
 	})
 
-	It("keeps packaged values until --force refreshes the project defaults", func() {
+	It("keeps manager variables and imports until --force refreshes the project defaults", func() {
 		plain := createBasicKustomizeOutput(sampleProject)
 		Expect(generateEnvChart(project, plain)).To(Succeed())
 		setPackagedEnv(fields{"MODE": "custom"})
@@ -463,13 +463,24 @@ var _ = Describe("Manager environment in generated charts", func() {
           value: default
         - name: EXTRA
           value: added
+        envFrom:
+        - secretRef: {name: credentials}
 `
+		By("keeping the edited values and existing helper without --force")
 		Expect(generateEnvChart(project, updated)).To(Succeed())
-		Expect(manager()["env"]).To(Equal([]any{literal("MODE", "custom")}))
+		container := manager()
+		Expect(container["env"]).To(Equal([]any{literal("MODE", "custom")}))
+		Expect(container).NotTo(HaveKey("envFrom"))
+
+		By("importing the updated environment with --force")
 		Expect(generateEnvChart(project, updated, "--force")).To(Succeed())
-		Expect(manager()["env"]).To(Equal([]any{literal("EXTRA", "added"), literal("MODE", "default")}))
+		container = manager()
+		Expect(container["env"]).To(Equal([]any{literal("EXTRA", "added"), literal("MODE", "default")}))
+		Expect(container["envFrom"]).To(HaveExactElements(fields{"secretRef": fields{"name": "credentials"}}))
+
+		By("removing variables and imports that are no longer in the manifests")
 		Expect(generateEnvChart(project, plain, "--force")).To(Succeed())
-		Expect(manager()).NotTo(HaveKey("env"))
+		Expect(manager()).NotTo(Or(HaveKey("env"), HaveKey("envFrom")))
 	})
 
 	It("rejects malformed or ambiguous values before the chart reaches Kubernetes", func() {

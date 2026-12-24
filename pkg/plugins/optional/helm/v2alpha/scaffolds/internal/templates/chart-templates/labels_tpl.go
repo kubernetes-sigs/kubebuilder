@@ -26,14 +26,16 @@ import (
 
 var _ machinery.Template = &HelmLabels{}
 
-// HelmLabels scaffolds _labels.tpl with the helpers that render labels and annotations. It always
-// overwrites the file, so the helpers match the templates that call them.
+// HelmLabels scaffolds _labels.tpl with the helpers that render labels and annotations.
 type HelmLabels struct {
 	machinery.TemplateMixin
 	machinery.ProjectNameMixin
 
 	// OutputDir specifies the output directory for the chart
 	OutputDir string
+
+	// Force overwrites an existing _labels.tpl.
+	Force bool
 }
 
 // SetTemplateDefaults sets the default template configuration
@@ -48,7 +50,11 @@ func (f *HelmLabels) SetTemplateDefaults() error {
 
 	// A raw string keeps the Helm actions intact in the chart.
 	f.TemplateBody = "{{`" + fmt.Sprintf(helmLabelsTemplate, f.ProjectName) + "`}}\n"
-	f.IfExistsAction = machinery.OverwriteFile
+	if f.Force {
+		f.IfExistsAction = machinery.OverwriteFile
+	} else {
+		f.IfExistsAction = machinery.SkipFile
+	}
 
 	return nil
 }

@@ -63,7 +63,7 @@ Helm deployment targets to the Makefile.`
 	subcmdMeta.Examples = fmt.Sprintf(`# Generate Helm chart from default manifests (dist/install.yaml) to default output (dist/)
   %[1]s edit --plugins=%[2]s
 
-# Generate Helm chart and overwrite existing files (useful for updates)
+# Refresh the chart defaults and helpers. Back up your edits first.
   %[1]s edit --plugins=%[2]s --force
 
 # Generate Helm chart from a custom manifests file
@@ -79,12 +79,14 @@ Helm deployment targets to the Makefile.`
   make build-installer  # Generate dist/install.yaml with latest changes
   %[1]s edit --plugins=%[2]s  # Generate/update Helm chart in dist/chart/
 
-**NOTE**: Chart.yaml is never overwritten (contains user-managed version info).
-Without --force, the plugin also preserves values.yaml, NOTES.txt, _helpers.tpl, .helmignore,
-.github/workflows/test-chart.yml, and default NetworkPolicy and ServiceMonitor templates.
-Templates from the kustomize output and templates/_labels.tpl always regenerate. Do not edit
-_labels.tpl, and keep your own helpers in another file. Use --force to regenerate all files
-except Chart.yaml.
+The plugin creates missing files and regenerates templates from the Kustomize output.
+It never overwrites Chart.yaml.
+
+Without --force, the plugin preserves values.yaml, .helmignore, NOTES.txt, _helpers.tpl,
+_labels.tpl, _manager-env.tpl, .github/workflows/test-chart.yml, and the default
+NetworkPolicy and ServiceMonitor templates.
+
+Back up your edits before using --force to refresh these files.
 
 The generated chart structure mirrors your config/ directory:
 <output>/chart/
@@ -95,6 +97,7 @@ The generated chart structure mirrors your config/ directory:
     ├── NOTES.txt
     ├── _helpers.tpl
     ├── _labels.tpl
+    ├── _manager-env.tpl
     ├── rbac/
     ├── manager/
     ├── webhook/
@@ -104,7 +107,8 @@ The generated chart structure mirrors your config/ directory:
 }
 
 func (p *editSubcommand) BindFlags(fs *pflag.FlagSet) {
-	fs.BoolVar(&p.force, "force", false, "If set, regenerate all files except Chart.yaml")
+	fs.BoolVar(&p.force, "force", false, "If set, overwrite values.yaml, chart helpers, "+
+		"and all other scaffolded files except Chart.yaml")
 	fs.StringVar(&p.manifestsFile, "manifests", DefaultManifestsFile,
 		"Path to the YAML file containing Kubernetes manifests from kustomize output "+
 			"(e.g., dist/install.yaml). Defaults to dist/install.yaml if unset")
