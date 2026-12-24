@@ -17,10 +17,14 @@ limitations under the License.
 package controllers
 
 import (
+	"fmt"
+	"hash/fnv"
 	log "log/slog"
 	"path/filepath"
+	"strings"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
 )
 
 var _ machinery.Template = &Controller{}
@@ -40,27 +44,84 @@ type Controller struct {
 
 	// Port is the container port of the operand, empty when the custom resource has none
 	Port string
+
+	// ControllerName is the name of the controller, empty for the default one: the kind in lowercase
+	ControllerName string
 }
 
 // SetTemplateDefaults implements machinery.Template
 func (f *Controller) SetTemplateDefaults() error {
+	f.setDefaults("_controller.go", controllerTemplate)
+	return nil
+}
+
+func (f *Controller) setDefaults(suffix, body string) {
+	if f.ControllerName == "" {
+		f.ControllerName = resource.DefaultControllerName(f.Resource.Kind)
+	}
 	if f.Path == "" {
+		file := resource.NormalizeFileName(f.ControllerName) + suffix
 		if f.MultiGroup && f.Resource.Group != "" {
-			f.Path = filepath.Join("internal", "controller", "%[group]", "%[kind]_controller.go")
+			f.Path = filepath.Join("internal", "controller", "%[group]", file)
 		} else {
-			f.Path = filepath.Join("internal", "controller", "%[kind]_controller.go")
+			f.Path = filepath.Join("internal", "controller", file)
 		}
 	}
 	f.Path = f.Resource.Replacer().Replace(f.Path)
 	log.Info(f.Path)
-
-	log.Info("creating import for resource", "resource_path", f.Resource.Path)
-	f.TemplateBody = controllerTemplate
-
-	// This one is to overwrite the controller if it exist
+	f.TemplateBody = body
 	f.IfExistsAction = machinery.OverwriteFile
+}
 
-	return nil
+// ControllerRuntimeName matches the name go/v4 passes to Named.
+func (f *Controller) ControllerRuntimeName() string {
+	return resource.GetControllerName(f.ControllerName, f.Resource.Kind, f.Resource.Group, f.MultiGroup)
+}
+
+// ReconcilerName returns the name of the reconciler struct, as the go/v4 plugin names it.
+func (f *Controller) ReconcilerName() string {
+	return resource.NormalizeReconcilerName(f.ControllerName, f.Resource.Kind)
+}
+
+// ControllerIdentifier scopes package-level helpers to the generated reconciler.
+func (f *Controller) ControllerIdentifier() string {
+	return strings.TrimSuffix(f.ReconcilerName(), "Reconciler")
+}
+
+// ConstantPrefix is the unexported prefix for this controller's constants.
+func (f *Controller) ConstantPrefix() string {
+	name := f.ControllerIdentifier()
+	return strings.ToLower(name[:1]) + name[1:]
+}
+
+// ImageEnv returns the manager variable that supplies this controller's image.
+func (f *Controller) ImageEnv() string {
+	// Default controllers keep the original variable, even in multigroup projects.
+	if f.ControllerName == "" || f.ControllerName == resource.DefaultControllerName(f.Resource.Kind) {
+		return strings.ToUpper(f.Resource.Kind) + "_IMAGE"
+	}
+	name := f.ControllerName
+	if f.MultiGroup {
+		name = f.Resource.Group + "-" + name
+	}
+	name = strings.NewReplacer("-", "_", ".", "_").Replace(name)
+	return strings.ToUpper(name) + "_IMAGE"
+}
+
+// RecorderName keeps the controller name unless the group prefix makes it too long for an Event.
+func (f *Controller) RecorderName() string {
+	return boundedName(f.ControllerRuntimeName())
+}
+
+// Event reportingController names without a slash and test namespaces have a 63-byte limit.
+// Keep a hash of the full name so names that differ only at the end stay distinct.
+func boundedName(name string) string {
+	if len(name) <= 63 {
+		return name
+	}
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(name))
+	return fmt.Sprintf("%s-%08x", name[:54], hash.Sum32())
 }
 
 //nolint:lll
@@ -100,12 +161,12 @@ import (
 	{{- end }}
 )
 
-const {{ lower .Resource.Kind }}Finalizer = "{{ .Resource.Group }}.{{ .Resource.Domain }}/finalizer"
+const {{ .ConstantPrefix }}Finalizer = "{{ .Resource.Group }}.{{ .Resource.Domain }}/finalizer"
 
-const {{ lower .Resource.Kind }}ContainerName = "{{ lower .Resource.Kind }}"
+const {{ .ConstantPrefix }}ContainerName = "{{ lower .Resource.Kind }}"
 
-// {{ .Resource.Kind }}Reconciler reconciles a {{ .Resource.Kind }} object
-type {{ .Resource.Kind }}Reconciler struct {
+// {{ .ReconcilerName }} reconciles a {{ .Resource.Kind }} object
+type {{ .ReconcilerName }} struct {
 	client.Client
 	Scheme *runtime.Scheme
 	Recorder events.EventRecorder
@@ -137,7 +198,7 @@ type {{ .Resource.Kind }}Reconciler struct {
 // - About Operator Pattern: https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
 // - About Controllers: https://kubernetes.io/docs/concepts/architecture/controller/
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@{{ .ControllerRuntimeVersion }}/pkg/reconcile
-func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+func (r *{{ .ReconcilerName }}) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
 	// Fetch the {{ .Resource.Kind }}
@@ -176,9 +237,9 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 	// Add the finalizer, so that the controller can run its cleanup before the {{ .Resource.Kind }} is deleted.
 	// The API server rejects a new finalizer on an object that is being deleted.
 	// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers
-	if cr{{ .Resource.Kind }}.GetDeletionTimestamp() == nil && !controllerutil.ContainsFinalizer(cr{{ .Resource.Kind }}, {{ lower .Resource.Kind }}Finalizer) {
+	if cr{{ .Resource.Kind }}.GetDeletionTimestamp() == nil && !controllerutil.ContainsFinalizer(cr{{ .Resource.Kind }}, {{ .ConstantPrefix }}Finalizer) {
 		log.Info("Adding finalizer for {{ .Resource.Kind }}")
-		controllerutil.AddFinalizer(cr{{ .Resource.Kind }}, {{ lower .Resource.Kind }}Finalizer)
+		controllerutil.AddFinalizer(cr{{ .Resource.Kind }}, {{ .ConstantPrefix }}Finalizer)
 		if err = r.Update(ctx, cr{{ .Resource.Kind }}); err != nil {
 			log.Error(err, "Failed to update custom resource to add finalizer")
 			return ctrl.Result{}, err
@@ -227,7 +288,7 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 		// The new Deployment has no status yet, so Available and Progressing are Unknown. Degraded is
 		// False, which clears a failure that an earlier reconcile reported. The controller watches the
 		// Deployment (see SetupWithManager), so a change of its status runs the reconcile again.
-		if setConditionsFor{{ .Resource.Kind }}(cr{{ .Resource.Kind }}, dep) {
+		if setConditionsFor{{ .ControllerIdentifier }}(cr{{ .Resource.Kind }}, dep) {
 			if err := r.Status().Update(ctx, cr{{ .Resource.Kind }}); err != nil {
 				log.Error(err, "Failed to update {{ .Resource.Kind }} status")
 				return ctrl.Result{}, err
@@ -241,7 +302,7 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 		return ctrl.Result{}, err
 	}
 
-	// Update only the fields that the {{ .Resource.Kind }} owns (see setOwnedFieldsFor{{ .Resource.Kind }})
+	// Update only the fields that the {{ .Resource.Kind }} owns (see setOwnedFieldsFor{{ .ControllerIdentifier }})
 	// More info: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md
 	var dep *appsv1.Deployment
 	if !metav1.IsControlledBy(found, cr{{ .Resource.Kind }}) {
@@ -254,7 +315,7 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 	if err == nil {
 		// Change a copy, so that it can be compared with the Deployment that was read
 		desired := found.DeepCopy()
-		setOwnedFieldsFor{{ .Resource.Kind }}(desired, dep)
+		setOwnedFieldsFor{{ .ControllerIdentifier }}(desired, dep)
 		if !equality.Semantic.DeepEqual(found.Spec, desired.Spec) {
 			log.Info("Updating the Deployment",
 				"Deployment.Namespace", desired.Namespace, "Deployment.Name", desired.Name)
@@ -279,7 +340,7 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 		conditionTypes := []string{typeAvailable, typeProgressing}
 		changed := false
 		if metav1.IsControlledBy(found, cr{{ .Resource.Kind }}) {
-			available := availableConditionFor{{ .Resource.Kind }}(found)
+			available := availableConditionFor{{ .ControllerIdentifier }}(found)
 			available.ObservedGeneration = cr{{ .Resource.Kind }}.Generation
 			changed = meta.SetStatusCondition(&cr{{ .Resource.Kind }}.Status.Conditions, available)
 			conditionTypes = []string{typeProgressing}
@@ -294,7 +355,7 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 
 	// Copy the status of the Deployment to the conditions of the {{ .Resource.Kind }}. Write the status only when a
 	// condition changed, because every write runs the reconcile again.
-	if setConditionsFor{{ .Resource.Kind }}(cr{{ .Resource.Kind }}, found) {
+	if setConditionsFor{{ .ControllerIdentifier }}(cr{{ .Resource.Kind }}, found) {
 		if err := r.Status().Update(ctx, cr{{ .Resource.Kind }}); err != nil {
 			log.Error(err, "Failed to update {{ .Resource.Kind }} status")
 			return ctrl.Result{}, err
@@ -307,10 +368,10 @@ func (r *{{ .Resource.Kind }}Reconciler) Reconcile(ctx context.Context, req ctrl
 // finalize{{ .Resource.Kind }} runs the finalizer operations of a {{ .Resource.Kind }} that is being deleted, and then removes
 // its finalizer, so that the API server deletes it.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
-func (r *{{ .Resource.Kind }}Reconciler) finalize{{ .Resource.Kind }}(ctx context.Context, cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (ctrl.Result, error) {
+func (r *{{ .ReconcilerName }}) finalize{{ .Resource.Kind }}(ctx context.Context, cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
-	if controllerutil.ContainsFinalizer(cr{{ .Resource.Kind }}, {{ lower .Resource.Kind }}Finalizer) {
+	if controllerutil.ContainsFinalizer(cr{{ .Resource.Kind }}, {{ .ConstantPrefix }}Finalizer) {
 		log.Info("Performing finalizer operations for {{ .Resource.Kind }} before deleting CR")
 
 		// Run the finalizer operations. The API server deletes the {{ .Resource.Kind }} only after the finalizer
@@ -348,7 +409,7 @@ func (r *{{ .Resource.Kind }}Reconciler) finalize{{ .Resource.Kind }}(ctx contex
 		}
 
 		log.Info("Removing finalizer for {{ .Resource.Kind }} after successfully performing the operations")
-		if ok:= controllerutil.RemoveFinalizer(cr{{ .Resource.Kind }}, {{ lower .Resource.Kind }}Finalizer); !ok{
+		if ok:= controllerutil.RemoveFinalizer(cr{{ .Resource.Kind }}, {{ .ConstantPrefix }}Finalizer); !ok{
 			err := fmt.Errorf("finalizer for {{ .Resource.Kind }} was not removed")
 			log.Error(err, "Failed to remove finalizer for {{ .Resource.Kind }}")
 			return ctrl.Result{}, err
@@ -366,7 +427,7 @@ func (r *{{ .Resource.Kind }}Reconciler) finalize{{ .Resource.Kind }}(ctx contex
 // doFinalizerOperationsFor{{ .Resource.Kind }} runs the cleanup that must finish before the {{ .Resource.Kind }} is deleted
 //
 //nolint:unparam // TODO(user): return the error of a cleanup step that fails
-func (r *{{ .Resource.Kind }}Reconciler) doFinalizerOperationsFor{{ .Resource.Kind }}(ctx context.Context,
+func (r *{{ .ReconcilerName }}) doFinalizerOperationsFor{{ .Resource.Kind }}(ctx context.Context,
 	cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) error {
 	log := logf.FromContext(ctx)
 	log.Info("Running the finalizer operations")
@@ -390,10 +451,10 @@ func (r *{{ .Resource.Kind }}Reconciler) doFinalizerOperationsFor{{ .Resource.Ki
 }
 
 // deploymentFor{{ .Resource.Kind }} returns the Deployment of the {{ .Resource.Kind }}
-func (r *{{ .Resource.Kind }}Reconciler) deploymentFor{{ .Resource.Kind }}(
+func (r *{{ .ReconcilerName }}) deploymentFor{{ .Resource.Kind }}(
 	cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (*appsv1.Deployment, error) {
 	// Get the Operand image
-	image, err := imageFor{{ .Resource.Kind }}()
+	image, err := imageFor{{ .ControllerIdentifier }}()
 	if err != nil {
     	return nil, err
 	}
@@ -408,11 +469,11 @@ func (r *{{ .Resource.Kind }}Reconciler) deploymentFor{{ .Resource.Kind }}(
 			// The selector cannot change after the Deployment is created, so it has no version label
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates
 			Selector: &metav1.LabelSelector{
-				MatchLabels: labelsFor{{ .Resource.Kind }}(cr{{ .Resource.Kind }}.Name),
+				MatchLabels: labelsFor{{ .ControllerIdentifier }}(cr{{ .Resource.Kind }}.Name),
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels: labelsWithVersionFor{{ .Resource.Kind }}(cr{{ .Resource.Kind }}.Name, image),
+					Labels: labelsWithVersionFor{{ .ControllerIdentifier }}(cr{{ .Resource.Kind }}.Name, image),
 				},
 				Spec: corev1.PodSpec{
 					// TODO(user): Uncomment the following code to configure the nodeAffinity expression
@@ -470,7 +531,7 @@ func (r *{{ .Resource.Kind }}Reconciler) deploymentFor{{ .Resource.Kind }}(
 // reconcile failed. It writes the status only when a condition changed, so a reconcile that fails
 // again in the same way does not write it again. changed is true when the caller already changed a
 // condition.
-func (r *{{ .Resource.Kind }}Reconciler) setFailedConditionsFor{{ .Resource.Kind }}(ctx context.Context, cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }},
+func (r *{{ .ReconcilerName }}) setFailedConditionsFor{{ .Resource.Kind }}(ctx context.Context, cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }},
 	changed bool, reason, message string, conditionTypes ...string) error {
 	for _, conditionType := range conditionTypes {
 		if meta.SetStatusCondition(&cr{{ .Resource.Kind }}.Status.Conditions, metav1.Condition{Type: conditionType,
@@ -490,17 +551,17 @@ func (r *{{ .Resource.Kind }}Reconciler) setFailedConditionsFor{{ .Resource.Kind
 	return r.Status().Update(ctx, cr{{ .Resource.Kind }})
 }
 
-// setConditionsFor{{ .Resource.Kind }} sets the conditions from the Deployment, and returns true when one of them
+// setConditionsFor{{ .ControllerIdentifier }} sets the conditions from the Deployment, and returns true when one of them
 // changed. observedGeneration is the generation of the {{ .Resource.Kind }} they were set from.
 // More info: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-func setConditionsFor{{ .Resource.Kind }}(cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}, deployment *appsv1.Deployment) bool {
+func setConditionsFor{{ .ControllerIdentifier }}(cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}, deployment *appsv1.Deployment) bool {
 	changed := false
 	// TODO(user): To report another condition, add its type and reasons in conditions.go, a function
 	// that returns it, and a call to that function to this list.
 	for _, condition := range []metav1.Condition{
-		availableConditionFor{{ .Resource.Kind }}(deployment),
-		progressingConditionFor{{ .Resource.Kind }}(deployment),
-		degradedConditionFor{{ .Resource.Kind }}(deployment),
+		availableConditionFor{{ .ControllerIdentifier }}(deployment),
+		progressingConditionFor{{ .ControllerIdentifier }}(deployment),
+		degradedConditionFor{{ .ControllerIdentifier }}(deployment),
 	} {
 		condition.ObservedGeneration = cr{{ .Resource.Kind }}.Generation
 		if meta.SetStatusCondition(&cr{{ .Resource.Kind }}.Status.Conditions, condition) {
@@ -510,11 +571,11 @@ func setConditionsFor{{ .Resource.Kind }}(cr{{ .Resource.Kind }} *{{ .Resource.I
 	return changed
 }
 
-// degradedConditionFor{{ .Resource.Kind }} returns Degraded for a reconcile that did not fail: True while the
+// degradedConditionFor{{ .ControllerIdentifier }} returns Degraded for a reconcile that did not fail: True while the
 // Deployment reports that it cannot create its Pods, for example when a ResourceQuota refuses them, and
 // False otherwise. A ReplicaFailure of a spec the Deployment controller did not observe yet is not reported.
 // More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
-func degradedConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) metav1.Condition {
+func degradedConditionFor{{ .ControllerIdentifier }}(deployment *appsv1.Deployment) metav1.Condition {
 	if deployment.Status.ObservedGeneration >= deployment.Generation {
 		for _, deploymentCondition := range deployment.Status.Conditions {
 			if deploymentCondition.Type == appsv1.DeploymentReplicaFailure &&
@@ -530,9 +591,9 @@ func degradedConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) met
 		Message: "The {{ .Resource.Kind }} was reconciled"}
 }
 
-// availableConditionFor{{ .Resource.Kind }} returns Available as the Deployment reports it, or Unknown until it does
+// availableConditionFor{{ .ControllerIdentifier }} returns Available as the Deployment reports it, or Unknown until it does
 // More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status
-func availableConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) metav1.Condition {
+func availableConditionFor{{ .ControllerIdentifier }}(deployment *appsv1.Deployment) metav1.Condition {
 	condition := metav1.Condition{Type: typeAvailable,
 		Status: metav1.ConditionUnknown, Reason: reasonReconciling,
 		Message: fmt.Sprintf("Waiting for the Deployment (%s) to report its availability", deployment.Name)}
@@ -556,11 +617,11 @@ func availableConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) me
 	return condition
 }
 
-// progressingConditionFor{{ .Resource.Kind }} returns Progressing as the Deployment reports it. It is Unknown until the
+// progressingConditionFor{{ .ControllerIdentifier }} returns Progressing as the Deployment reports it. It is Unknown until the
 // Deployment controller observes the latest spec, because until then the Deployment reports the
 // previous rollout.
 // More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
-func progressingConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) metav1.Condition {
+func progressingConditionFor{{ .ControllerIdentifier }}(deployment *appsv1.Deployment) metav1.Condition {
 	condition := metav1.Condition{Type: typeProgressing,
 		Status: metav1.ConditionUnknown, Reason: reasonReconciling,
 		Message: fmt.Sprintf("Waiting for the Deployment (%s) to report its progress", deployment.Name)}
@@ -589,12 +650,12 @@ func progressingConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) 
 	return condition
 }
 
-// setOwnedFieldsFor{{ .Resource.Kind }} sets on the Deployment the fields that the {{ .Resource.Kind }} owns, with the
+// setOwnedFieldsFor{{ .ControllerIdentifier }} sets on the Deployment the fields that the {{ .Resource.Kind }} owns, with the
 // values that deploymentFor{{ .Resource.Kind }} returns:
 //   - From the {{ .Resource.Kind }} spec: the replicas{{ if not (isEmptyStr .Port) }} and the container port{{ end }}.
 //     When the spec changes, its new value is applied.
 //   - From the code: the labels that it sets on the Pod template, runAsNonRoot and the seccomp profile of the Pod,
-//     and the rest of the container, such as its image (from the {{ upper .Resource.Kind }}_IMAGE environment
+//     and the rest of the container, such as its image (from the {{ .ImageEnv }} environment
 //     variable of the manager), image pull policy and security settings.
 //
 // A change made by hand to these fields, such as another image pull policy, a port or resources added to the
@@ -602,7 +663,7 @@ func progressingConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) 
 // with kubectl set env, and so are the other fields of the Deployment, such as kubectl rollout pause, a label added to
 // the Pod template, the fsGroup of the Pod, a toleration or another container. The selector cannot change after the
 // Deployment is created, so it is not set.
-func setOwnedFieldsFor{{ .Resource.Kind }}(deployment, desired *appsv1.Deployment) {
+func setOwnedFieldsFor{{ .ControllerIdentifier }}(deployment, desired *appsv1.Deployment) {
 	deployment.Spec.Replicas = desired.Spec.Replicas
 	// Remove the version label first, because the new image may have no tag
 	delete(deployment.Spec.Template.Labels, "app.kubernetes.io/version")
@@ -642,13 +703,13 @@ func setOwnedFieldsFor{{ .Resource.Kind }}(deployment, desired *appsv1.Deploymen
 	deployment.Spec.Template.Spec.Containers = append(deployment.Spec.Template.Spec.Containers, operand)
 }
 
-// labelsFor{{ .Resource.Kind }} returns the labels that select the Pods of the Deployment. They must never change,
+// labelsFor{{ .ControllerIdentifier }} returns the labels that select the Pods of the Deployment. They must never change,
 // because the selector cannot change. The instance label keeps apart the Pods of two {{ .Resource.Kind }}s in the
 // same namespace. Its value is the name of the {{ .Resource.Kind }}. A label value has at most 63 characters, so a
 // longer name is cut and gets a hash of the whole name, which keeps two long names apart. The "_" before the hash
 // cannot be in the name of a {{ .Resource.Kind }}, so the result is never the name of another one.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/
-func labelsFor{{ .Resource.Kind }}(name string) map[string]string {
+func labelsFor{{ .ControllerIdentifier }}(name string) map[string]string {
 	if len(name) > 63 {
 		hash := fnv.New32a()
 		_, _ = hash.Write([]byte(name))
@@ -660,19 +721,19 @@ func labelsFor{{ .Resource.Kind }}(name string) map[string]string {
 	}
 }
 
-// labelsWithVersionFor{{ .Resource.Kind }} returns the selector labels and, when the image has a tag, the version label
-func labelsWithVersionFor{{ .Resource.Kind }}(name, image string) map[string]string {
-	labels := labelsFor{{ .Resource.Kind }}(name)
-	if version, ok := versionLabelFor{{ .Resource.Kind }}(image); ok {
+// labelsWithVersionFor{{ .ControllerIdentifier }} returns the selector labels and, when the image has a tag, the version label
+func labelsWithVersionFor{{ .ControllerIdentifier }}(name, image string) map[string]string {
+	labels := labelsFor{{ .ControllerIdentifier }}(name)
+	if version, ok := versionLabelFor{{ .ControllerIdentifier }}(image); ok {
 		labels["app.kubernetes.io/version"] = version
 	}
 	return labels
 }
 
-// versionLabelFor{{ .Resource.Kind }} returns the tag of the image. It returns false when the image has no tag, such
+// versionLabelFor{{ .ControllerIdentifier }} returns the tag of the image. It returns false when the image has no tag, such
 // as example.com/image, or when the tag is not a valid label value.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
-func versionLabelFor{{ .Resource.Kind }}(image string) (string, bool) {
+func versionLabelFor{{ .ControllerIdentifier }}(image string) (string, bool) {
 	// Remove the digest, such as @sha256:<digest>
 	if i := strings.LastIndex(image, "@"); i >= 0 {
 		image = image[:i]
@@ -690,10 +751,10 @@ func versionLabelFor{{ .Resource.Kind }}(image string) (string, bool) {
 	return tag, true
 }
 
-// imageFor{{ .Resource.Kind }} returns the Operand image. config/manager/manager.yaml sets it on the manager, in the
-// {{ upper .Resource.Kind }}_IMAGE environment variable.
-func imageFor{{ .Resource.Kind }}() (string, error) {
-	var imageEnvVar = "{{ upper .Resource.Kind }}_IMAGE"
+// imageFor{{ .ControllerIdentifier }} returns the Operand image. config/manager/manager.yaml sets it on the manager, in the
+// {{ .ImageEnv }} environment variable.
+func imageFor{{ .ControllerIdentifier }}() (string, error) {
+	var imageEnvVar = "{{ .ImageEnv }}"
     image, found := os.LookupEnv(imageEnvVar)
 	// An empty value sets no image, so it is reported as a failure, as when the variable is not set
     if !found || strings.TrimSpace(image) == "" {
@@ -704,9 +765,9 @@ func imageFor{{ .Resource.Kind }}() (string, error) {
 
 // SetupWithManager sets up the controller with the Manager. The controller watches the {{ .Resource.Kind }} and
 // the Deployment that the {{ .Resource.Kind }} owns. A change of either of them runs the reconcile.
-func (r *{{ .Resource.Kind }}Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+func (r *{{ .ReconcilerName }}) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Recorder == nil {
-		r.Recorder = mgr.GetEventRecorder("{{ lower .Resource.Kind }}-controller")
+		r.Recorder = mgr.GetEventRecorder("{{ .RecorderName }}")
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
@@ -717,11 +778,7 @@ func (r *{{ .Resource.Kind }}Reconciler) SetupWithManager(mgr ctrl.Manager) erro
 		// Uncomment the following line adding a pointer to an instance of the controlled resource as an argument
 		// For().
 		{{- end }}
-		{{- if and (.MultiGroup) (not (isEmptyStr .Resource.Group)) }}
-		Named("{{ lower .Resource.Group }}-{{ lower .Resource.Kind }}").
-		{{- else }}
-		Named("{{ lower .Resource.Kind }}").
-		{{- end }}
+		Named("{{ .ControllerRuntimeName }}").
 		// Run the reconcile when the Deployment of a {{ .Resource.Kind }} changes. Owns finds the {{ .Resource.Kind }} from the
 		// ownerRef of the Deployment.
 		// TODO(user): For each other resource that the controller creates, such as a Service, set its

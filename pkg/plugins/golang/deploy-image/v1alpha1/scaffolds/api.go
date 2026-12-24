@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	log "log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -117,9 +118,10 @@ func (s *apiScaffolder) Scaffold() error {
 		return fmt.Errorf("error updating config/samples: %w", err)
 	}
 
-	controller := &controllers.Controller{
+	controller := controllers.Controller{
 		ControllerRuntimeVersion: golangv4scaffolds.ControllerRuntimeVersion,
 		Port:                     s.port,
+		ControllerName:           s.controllerName(),
 	}
 
 	if err := scaffold.Execute(
@@ -128,23 +130,61 @@ func (s *apiScaffolder) Scaffold() error {
 		return fmt.Errorf("error scaffolding controller status reasons: %w", err)
 	}
 
-	if err := scaffold.Execute(
-		controller,
-	); err != nil {
+	test := &controllers.ControllerTest{Controller: controller}
+	if err := scaffold.Execute(&controller); err != nil {
 		return fmt.Errorf("error scaffolding controller: %w", err)
 	}
 
-	if err := s.updateControllerCode(*controller); err != nil {
+	if err := s.updateControllerCode(controller); err != nil {
 		return fmt.Errorf("error updating controller: %w", err)
 	}
 
-	if err := scaffold.Execute(
-		&controllers.ControllerTest{Port: s.port},
-	); err != nil {
+	if err := scaffold.Execute(test); err != nil {
 		return fmt.Errorf("error creating controller/**_controller_test.go: %w", err)
 	}
 
-	return s.addEnvVarIntoManager()
+	if err := s.registerOtherTestAPIs(filepath.Join(filepath.Dir(controller.Path), "suite_test.go")); err != nil {
+		return fmt.Errorf("error registering APIs in the controller test suite: %w", err)
+	}
+
+	return s.addEnvVarIntoManager(controller.ImageEnv())
+}
+
+// registerOtherTestAPIs adds the other controllers' APIs to the fresh suite written by go/v4 with force.
+func (s *apiScaffolder) registerOtherTestAPIs(path string) error {
+	resources, err := s.config.GetResources()
+	if err != nil {
+		return fmt.Errorf("get project resources: %w", err)
+	}
+	for _, res := range resources {
+		if res.Core || !res.HasController() || res.Path == "" || res.Path == s.resource.Path {
+			continue
+		}
+		if s.config.IsMultiGroup() && res.Group != s.resource.Group {
+			continue
+		}
+		alias := res.ImportAlias()
+		if err := util.InsertCodeIfNotExist(path, machinery.NewMarkerFor(path, "imports").String(),
+			fmt.Sprintf("\n\t%s %q", alias, res.Path)); err != nil {
+			return fmt.Errorf("import %s: %w", res.Path, err)
+		}
+		if err := util.InsertCodeIfNotExist(path, machinery.NewMarkerFor(path, "scheme").String(),
+			fmt.Sprintf("\n\terr = %s.AddToScheme(scheme.Scheme)\n\tExpect(err).NotTo(HaveOccurred())\n", alias)); err != nil {
+			return fmt.Errorf("register %s: %w", res.Path, err)
+		}
+	}
+	return nil
+}
+
+// controllerName returns the name of the controller to scaffold: the last one the resource records,
+// which is the one that --controller-name asked for, or the default one.
+func (s *apiScaffolder) controllerName() string {
+	names := s.resource.Controllers.GetControllerNames()
+	if len(names) == 0 {
+		return resource.DefaultControllerName(s.resource.Kind)
+	}
+
+	return names[len(names)-1]
 }
 
 // hasSSAInPackage checks if another kind in the same group/version has SSA enabled.
@@ -166,23 +206,30 @@ func (s *apiScaffolder) hasSSAInPackage() bool {
 	return false
 }
 
-// addEnvVarIntoManager will update the config/manager/manager.yaml by adding
-// a new ENV VAR for to store the image informed which will be used in the
-// controller to create the Pod for the Kind
-func (s *apiScaffolder) addEnvVarIntoManager() error {
+// addEnvVarIntoManager keeps the existing value when controllers share an image variable.
+func (s *apiScaffolder) addEnvVarIntoManager(name string) error {
 	managerPath := filepath.Join("config", "manager", "manager.yaml")
-	err := util.ReplaceInFile(managerPath, `env:`, `env:`)
+	content, err := os.ReadFile(managerPath)
 	if err != nil {
+		return fmt.Errorf("read manager manifest: %w", err)
+	}
+	manager := string(content)
+	entry := fmt.Sprintf(envVarTemplate, name, s.image)
+	if strings.Contains(manager, "- name: "+name+"\n") {
+		if !strings.Contains(manager, entry) {
+			log.Warn("keeping the existing image. Use --controller-name to configure a separate image", "variable", name)
+		}
+		return nil
+	}
+	if !strings.Contains(manager, "env:") {
 		if err = util.InsertCode(managerPath, `name: manager`, "\n        env:"); err != nil {
-			return fmt.Errorf("error scaffolding env key in config/manager/manager.yaml")
+			return fmt.Errorf("add manager environment: %w", err)
 		}
 	}
 
-	if err = util.InsertCode(managerPath, `env:`,
-		fmt.Sprintf(envVarTemplate, strings.ToUpper(s.resource.Kind), s.image)); err != nil {
-		return fmt.Errorf("error scaffolding env key in config/manager/manager.yaml")
+	if err := util.InsertCode(managerPath, "env:", entry); err != nil {
+		return fmt.Errorf("add image variable %s to the manager: %w", name, err)
 	}
-
 	return nil
 }
 
@@ -201,7 +248,7 @@ func (s *apiScaffolder) scaffoldCreateAPI() error {
 
 // updateControllerCode will update the code generate on the template to add the Container information
 func (s *apiScaffolder) updateControllerCode(controller controllers.Controller) error {
-	containerName := strings.ToLower(s.resource.Kind) + "ContainerName"
+	containerName := controller.ConstantPrefix() + "ContainerName"
 
 	if err := util.ReplaceInFile(
 		controller.Path,
@@ -338,5 +385,5 @@ const portTemplate = `
 // envVarTemplate writes the image as a quoted string, so that YAML does not read an image such as
 // [fd00::1]:5000/busybox:v1 as a list.
 const envVarTemplate = `
-        - name: %s_IMAGE
+        - name: %s
           value: %q`
