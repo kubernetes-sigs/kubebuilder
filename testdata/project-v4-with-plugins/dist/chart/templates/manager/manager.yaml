@@ -13,7 +13,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   {{- with .Values.manager.strategy }}
-  strategy: {{ toYaml . | nindent 6 }}
+  strategy: {{ toYaml . | nindent 4 }}
   {{- end }}
   replicas: {{ .Values.manager.replicas }}
   selector:
@@ -34,23 +34,23 @@ spec:
         {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $ "manifest" $podManifestLabels "values" $managerPodValues.labels) | nindent 8 }}
     spec:
       {{- with .Values.manager.topologySpreadConstraints }}
-      topologySpreadConstraints: {{ tpl (toYaml .) $ | nindent 10 }}
+      topologySpreadConstraints: {{ tpl (toYaml .) $ | nindent 6 }}
       {{- end }}
       {{- with .Values.manager.priorityClassName }}
       priorityClassName: {{ . | quote }}
       {{- end }}
       {{- with .Values.manager.tolerations }}
-      tolerations: {{ toYaml . | nindent 10 }}
+      tolerations: {{ toYaml . | nindent 6 }}
       {{- end }}
       {{- with .Values.manager.affinity }}
-      affinity: {{ tpl (toYaml .) $ | nindent 10 }}
+      affinity: {{ tpl (toYaml .) $ | nindent 8 }}
       {{- end }}
       {{- with .Values.manager.nodeSelector }}
-      nodeSelector: {{ toYaml . | nindent 10 }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.manager.imagePullSecrets }}
       imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
+      {{- toYaml . | nindent 6 }}
       {{- end }}
       containers:
       - args:
@@ -82,18 +82,18 @@ spec:
         - /manager
         env:
         {{- if or .Values.manager.env (and (kindIs "map" .Values.manager.envOverrides) (not (empty .Values.manager.envOverrides))) }}
-          {{- if .Values.manager.env }}
-          {{- toYaml .Values.manager.env | nindent 10 }}
-          {{- end }}
-          {{- if kindIs "map" .Values.manager.envOverrides }}
-          {{- range $name, $value := .Values.manager.envOverrides }}
-          - name: {{ $name }}
-            value: {{ $value | quote }}
-          {{ end }}
-          {{- end }}
-          {{- else }}
+        {{- if .Values.manager.env }}
+        {{- toYaml .Values.manager.env | nindent 8 }}
+        {{- end }}
+        {{- if kindIs "map" .Values.manager.envOverrides }}
+        {{- range $name, $value := .Values.manager.envOverrides }}
+        - name: {{ $name }}
+          value: {{ $value | quote }}
+        {{ end }}
+        {{- end }}
+        {{- else }}
           []
-          {{- end }}
+        {{- end }}
         image: "{{ .Values.manager.image.repository | default "controller" }}{{- if not (contains "@" (.Values.manager.image.repository | default "controller")) }}:{{ .Values.manager.image.tag | default .Chart.AppVersion }}{{- end }}"
         {{- with .Values.manager.image.pullPolicy }}
         imagePullPolicy: {{ . }}
@@ -139,14 +139,14 @@ spec:
           {}
           {{- end }}
         volumeMounts:
-          {{- if .Values.manager.extraVolumeMounts }}
-          {{- toYaml .Values.manager.extraVolumeMounts | nindent 10 }}
-          {{- end }}
-          {{- if and .Values.certManager.enabled .Values.webhook.enabled }}
-          - mountPath: /tmp/k8s-webhook-server/serving-certs
-            name: webhook-certs
-            readOnly: true
-          {{- end }}
+        {{- if .Values.manager.extraVolumeMounts }}
+        {{- toYaml .Values.manager.extraVolumeMounts | nindent 8 }}
+        {{- end }}
+        {{- if and .Values.certManager.enabled .Values.webhook.enabled }}
+        - mountPath: /tmp/k8s-webhook-server/serving-certs
+          name: webhook-certs
+          readOnly: true
+        {{- end }}
       securityContext:
         {{- if .Values.manager.podSecurityContext }}
         {{- toYaml .Values.manager.podSecurityContext | nindent 8 }}
@@ -158,12 +158,12 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.manager.terminationGracePeriodSeconds }}
       {{- end }}
       volumes:
-        {{- if .Values.manager.extraVolumes }}
-        {{- toYaml .Values.manager.extraVolumes | nindent 8 }}
-        {{- end }}
-        {{- if and .Values.certManager.enabled .Values.webhook.enabled }}
-        - name: webhook-certs
-          secret:
-            secretName: webhook-server-cert
-        {{- end }}
+      {{- if .Values.manager.extraVolumes }}
+      {{- toYaml .Values.manager.extraVolumes | nindent 6 }}
+      {{- end }}
+      {{- if and .Values.certManager.enabled .Values.webhook.enabled }}
+      - name: webhook-certs
+        secret:
+          secretName: webhook-server-cert
+      {{- end }}
 {{- end }}

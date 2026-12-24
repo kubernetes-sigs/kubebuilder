@@ -1,8 +1,8 @@
 name: Lint GitHub Actions Workflows
 on:
   pull_request:
-    paths: 
-     - '**/workflows/*.yml'
+    paths:
+      - '**/workflows/*.yml'
 
 permissions: {}
 
@@ -22,7 +22,7 @@ jobs:
         with:
           advanced-security: false
           version: 1.32.0
-  
+
   scaffolded-workflows:
     permissions:
       contents: read
@@ -69,7 +69,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-          
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -92,4 +92,4 @@ jobs:
         run: |
           git diff --name-only --diff-filter=d origin/${GITHUB_BASE_REF} HEAD \
           | grep -E 'workflows/.*\.ya?ml$' \
-          | xargs -r pinact run --diff --check --verify              
+          | xargs -r pinact run --diff --check --verify

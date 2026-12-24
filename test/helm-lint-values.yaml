@@ -1,0 +1,38 @@
+# Values that make the charts render what they leave out by default: the templates that a
+# value turns on, and the lists and maps that are empty. "make yamllint-helm" renders every
+# sample chart with them, so that the indentation of all of it is checked too.
+networkPolicy:
+  enabled: true
+prometheus:
+  enabled: true
+manager:
+  imagePullSecrets:
+    - name: registry-credentials
+  tolerations:
+    - key: example.com/dedicated
+      operator: Exists
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+  nodeSelector:
+    kubernetes.io/os: linux
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: kubernetes.io/arch
+                operator: In
+                values:
+                  - amd64
+  strategy:
+    type: Recreate
+  envOverrides:
+    EXAMPLE: value
+  extraVolumes:
+    - name: scratch
+      emptyDir: {}
+  extraVolumeMounts:
+    - name: scratch
+      mountPath: /scratch

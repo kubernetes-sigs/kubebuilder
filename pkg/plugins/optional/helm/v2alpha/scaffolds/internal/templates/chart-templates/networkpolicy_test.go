@@ -88,7 +88,7 @@ var _ = Describe("NetworkPolicy", func() {
 				Expect(rendered).To(ContainSubstring("kind: NetworkPolicy"))
 				Expect(rendered).To(ContainSubstring("  name: " + name + "\n"))
 				Expect(decodeRendered(rendered).Metadata.Labels).To(Equal(chartLabels))
-				Expect(rendered).To(ContainSubstring("        - port: " + port + "\n"))
+				Expect(rendered).To(ContainSubstring("    - port: " + port + "\n"))
 
 				off := renderChart(map[string]any{
 					"networkPolicy": map[string]any{valuesKeyEnabled: true},

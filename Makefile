@@ -149,10 +149,21 @@ lint-fmt: golangci-lint ## Verify Go code is formatted
 	$(GOLANGCI_LINT) fmt --diff
 
 
-# Lint all YAML: testdata files (yamllint-yaml) + Helm-rendered charts (yamllint-helm).
-# Repo YAML uses .yamllint; Helm output uses .yamllint-helm.
-# Covers the testdata samples and the docs samples under docs/book/src/**/testdata.
-YAMLLINT_FILES := $(shell find testdata $(wildcard docs/book/src/*/testdata) -name '*.yaml' ! -path '*/.helm-rendered.yaml' \( ! -path '*/dist/*' -o -path '*/dist/chart/Chart.yaml' -o -path '*/dist/chart/values.yaml' \) 2>/dev/null)
+# Lint all YAML (yamllint-yaml) and the Helm-rendered charts (yamllint-helm).
+# Each kind of file follows the convention of the tool that reads it:
+# - .yamllint: the Kubernetes manifests of the samples (testdata and docs/book/src/**/testdata),
+#   with the PROJECT and .yamlfmt files. List items go at the column of their key, as kubectl,
+#   kustomize and controller-gen write them.
+# - .yamllint-indented: the GitHub workflows and the configuration of tools (*.yml) of the
+#   samples, the Chart.yaml and values.yaml of their Helm charts, and the YAML of this
+#   repository. List items are indented under their key.
+# - .yamllint-helm: the output of "helm template" for each chart, with its default values
+#   and with the values of HELM_LINT_VALUES, which set the lists and maps that are empty by default.
+SAMPLE_DIRS := testdata $(wildcard docs/book/src/*/testdata)
+YAMLLINT_FILES := $(shell find $(SAMPLE_DIRS) ! -path '*/bin/*' ! -path '*/dist/chart/*' \( -name '*.yaml' -o -name PROJECT -o -name .yamlfmt \) 2>/dev/null)
+YAMLLINT_INDENTED_FILES := $(shell find $(SAMPLE_DIRS) ! -path '*/bin/*' \( -name '*.yml' -o -path '*/dist/chart/Chart.yaml' -o -path '*/dist/chart/values.yaml' \) 2>/dev/null) \
+	$(shell git ls-files '*.yml' '*.yaml' '.yamllint*' ':(exclude)testdata' ':(exclude,glob)docs/book/src/*/testdata/**' 2>/dev/null)
+HELM_LINT_VALUES := test/helm-lint-values.yaml
 HELM_CHARTS := $(shell find testdata docs/book -type d -path '*/dist/chart' 2>/dev/null)
 
 .PHONY: yamllint yamllint-yaml yamllint-helm
@@ -160,11 +171,26 @@ yamllint: yamllint-yaml yamllint-helm
 
 yamllint-yaml:
 	@docker run --rm $$(tty -s && echo "-it" || echo) -v $(PWD):/data -w /data cytopia/yamllint:$(YAMLLINT_IMAGE_TAG) $(YAMLLINT_FILES) -c .yamllint --no-warnings
+	@docker run --rm $$(tty -s && echo "-it" || echo) -v $(PWD):/data -w /data cytopia/yamllint:$(YAMLLINT_IMAGE_TAG) $(YAMLLINT_INDENTED_FILES) -c .yamllint-indented --no-warnings
 
 yamllint-helm: helm
 	@for chart in $(HELM_CHARTS); do \
-	  $(HELM) template release $$chart --namespace=release-system 2>/dev/null | \
-	  docker run --rm -i -v $(PWD):/data -w /data cytopia/yamllint:$(YAMLLINT_IMAGE_TAG) -c .yamllint-helm --no-warnings - || { echo "yamllint-helm: $$chart failed"; exit 1; }; \
+	  for values in "" "--values $(HELM_LINT_VALUES)"; do \
+	    rendered=$$($(HELM) template release $$chart --namespace=release-system $$values) || { echo "yamllint-helm: $$chart failed to render $$values"; exit 1; }; \
+	    printf '%s\n' "$$rendered" | \
+	    docker run --rm -i -v $(PWD):/data -w /data cytopia/yamllint:$(YAMLLINT_IMAGE_TAG) -c .yamllint-helm --no-warnings - || { echo "yamllint-helm: $$chart failed $$values"; exit 1; }; \
+	  done; \
+	done
+
+# Every sample has the .yamlfmt that Kubebuilder scaffolds. Formatting a sample with it must
+# change nothing: the scaffolds are in the style that the file asks for, so users can format
+# their projects and the commands that edit the manifests still find what they look for.
+YAMLFMT_PROJECTS = $(dir $(shell find testdata $(wildcard docs/book/src/*/testdata) -name .yamlfmt 2>/dev/null))
+
+.PHONY: yamlfmt-samples
+yamlfmt-samples: yamlfmt ## Check that the samples follow the .yamlfmt scaffolded in them
+	@for project in $(YAMLFMT_PROJECTS); do \
+	  (cd $$project && $(YAMLFMT) -lint) || { echo "yamlfmt-samples: $$project is not formatted as its .yamlfmt asks"; exit 1; }; \
 	done
 
 # All Kubebuilder-generated samples (go/v4, kustomize, helm use machinery defaults 0755/0644).
@@ -310,7 +336,7 @@ kube-linter: helm install-kube-linter ## Lint all Helm charts with kube-linter
 verify: verify-lint verify-license verify-sample-permissions verify-testdata verify-docs verify-helm verify-external-plugin-gomod ## Run all verification checks
 
 .PHONY: verify-lint
-verify-lint: verify-lint-config lint-fmt yamllint-yaml lint-project-rules ## Run linting checks (config, format, YAML, project rules on integration files). Note: the full golangci-lint run is done via CI action for PR comments
+verify-lint: verify-lint-config lint-fmt yamllint-yaml yamlfmt-samples lint-project-rules ## Run linting checks (config, format, YAML, project rules on integration files). Note: the full golangci-lint run is done via CI action for PR comments
 
 .PHONY: verify-lint-config
 verify-lint-config: golangci-lint ## Verify golangci-lint linter configuration
@@ -352,6 +378,7 @@ GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint
 HELM ?= $(LOCALBIN)/helm
 KIND ?= $(LOCALBIN)/kind
 KUBE_LINTER ?= $(LOCALBIN)/kube-linter
+YAMLFMT ?= $(LOCALBIN)/yamlfmt
 
 ## Tool Versions
 GO_APIDIFF_VERSION ?= v0.8.3
@@ -360,6 +387,11 @@ HELM_VERSION ?= v4.3.1
 KIND_VERSION ?= v0.33.0
 YAMLLINT_IMAGE_TAG ?= 1-0.14
 KUBE_LINTER_VERSION ?= v0.8.3
+YAMLFMT_VERSION ?= v0.21.0
+
+.PHONY: yamlfmt
+yamlfmt: $(LOCALBIN) ## Download yamlfmt locally if necessary
+	$(call go-install-tool,$(YAMLFMT),github.com/google/yamlfmt/cmd/yamlfmt,$(YAMLFMT_VERSION))
 
 .PHONY: kind
 kind: $(LOCALBIN) ## Download kind locally if necessary

@@ -18,9 +18,9 @@ spec:
       app.kubernetes.io/name: {{ include "project.name" . | quote }}
       control-plane: controller-manager
   policyTypes:
-    - Ingress
+  - Ingress
   ingress:
-    - ports:
-        - port: {{ .Values.webhook.port }}
-          protocol: TCP
+  - ports:
+    - port: {{ .Values.webhook.port }}
+      protocol: TCP
 {{- end }}

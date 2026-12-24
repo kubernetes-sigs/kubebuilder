@@ -13,7 +13,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   {{- with .Values.manager.strategy }}
-  strategy: {{ toYaml . | nindent 6 }}
+  strategy: {{ toYaml . | nindent 4 }}
   {{- end }}
   replicas: {{ .Values.manager.replicas }}
   selector:
@@ -34,23 +34,23 @@ spec:
         {{- include "project.mergedLabels" (dict "context" $ "manifest" $podManifestLabels "values" $managerPodValues.labels) | nindent 8 }}
     spec:
       {{- with .Values.manager.topologySpreadConstraints }}
-      topologySpreadConstraints: {{ tpl (toYaml .) $ | nindent 10 }}
+      topologySpreadConstraints: {{ tpl (toYaml .) $ | nindent 6 }}
       {{- end }}
       {{- with .Values.manager.priorityClassName }}
       priorityClassName: {{ . | quote }}
       {{- end }}
       {{- with .Values.manager.tolerations }}
-      tolerations: {{ toYaml . | nindent 10 }}
+      tolerations: {{ toYaml . | nindent 6 }}
       {{- end }}
       {{- with .Values.manager.affinity }}
-      affinity: {{ tpl (toYaml .) $ | nindent 10 }}
+      affinity: {{ tpl (toYaml .) $ | nindent 8 }}
       {{- end }}
       {{- with .Values.manager.nodeSelector }}
-      nodeSelector: {{ toYaml . | nindent 10 }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.manager.imagePullSecrets }}
       imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
+      {{- toYaml . | nindent 6 }}
       {{- end }}
       containers:
       - args:
@@ -111,11 +111,11 @@ spec:
           {}
           {{- end }}
         volumeMounts:
-          {{- if .Values.manager.extraVolumeMounts }}
-          {{- toYaml .Values.manager.extraVolumeMounts | nindent 10 }}
-          {{- else }}
+        {{- if .Values.manager.extraVolumeMounts }}
+        {{- toYaml .Values.manager.extraVolumeMounts | nindent 8 }}
+        {{- else }}
           []
-          {{- end }}
+        {{- end }}
       securityContext:
         {{- if .Values.manager.podSecurityContext }}
         {{- toYaml .Values.manager.podSecurityContext | nindent 8 }}
@@ -127,9 +127,9 @@ spec:
       terminationGracePeriodSeconds: {{ .Values.manager.terminationGracePeriodSeconds }}
       {{- end }}
       volumes:
-        {{- if .Values.manager.extraVolumes }}
-        {{- toYaml .Values.manager.extraVolumes | nindent 8 }}
-        {{- else }}
+      {{- if .Values.manager.extraVolumes }}
+      {{- toYaml .Values.manager.extraVolumes | nindent 6 }}
+      {{- else }}
         []
-        {{- end }}
+      {{- end }}
 {{- end }}

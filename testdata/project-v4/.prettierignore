@@ -1,0 +1,7 @@
+# Kubernetes manifests keep list items at the same column as their key, as kubectl,
+# kustomize and controller-gen write them. Prettier cannot keep that style, and Kubebuilder
+# edits these files when you create APIs and webhooks. Use yamlfmt with the .yamlfmt of this
+# project to format them.
+config/
+# Generated manifests and charts
+dist/

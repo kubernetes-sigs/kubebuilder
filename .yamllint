@@ -11,17 +11,21 @@ rules:
   line-length:
     max: 120
     allow-non-breakable-words: true
-    # Generated CRDs and Prometheus manifests often have long lines
+    # Generated CRDs and Prometheus manifests often have long lines. So do the manifests that
+    # "make build-installer" generates, and two files of this repository whose long lines are
+    # a message and a name template that cannot be wrapped.
     ignore: |
       **/config/crd/bases/*.yaml
       **/config/prometheus/*.yaml
+      **/dist/install.yaml
+      .github/workflows/apidiff.yml
+      build/.goreleaser.yml
   indentation:
     spaces: 2
-    # Kubernetes manifests often use list items at same indent as key (rules:\n- apiGroups:)
-    indent-sequences: whatever
-    # Uncommented replacement blocks in config/default/kustomization.yaml use 1-space for list items
-    ignore: |
-      **/config/default/kustomization.yaml
+    # Kubernetes manifests put list items at the same indent as their key (rules:\n- apiGroups:),
+    # as kubectl, kustomize and controller-gen write them. Indented list items are rejected, in
+    # the kustomize manifests and in the manifests that the Helm charts render.
+    indent-sequences: false
   # Kubernetes: prefer true/false over yes/no; do not check keys (e.g. "on" in workflows)
   truthy:
     check-keys: false

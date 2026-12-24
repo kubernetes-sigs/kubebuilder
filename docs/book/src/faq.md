@@ -237,6 +237,36 @@ Without probes, Kubernetes no longer restarts a manager that stops responding, a
 
 If you deploy with the chart from the [helm/v2-alpha][helm-v2-alpha-health] plugin, set `manager.healthProbeBindAddress` to `0` instead. The chart then leaves out the probes itself.
 
+## Can I format the manifests in `config/` with a YAML formatter?
+
+Yes, with [yamlfmt][yamlfmt] and the `.yamlfmt` file scaffolded in your project. Run `yamlfmt` at the root of the project. The file is tested with yamlfmt v0.21.0.
+
+Kubebuilder writes list items at the same column as their key, as `kubectl`, `kustomize` and `controller-gen` do:
+
+```yaml
+resources:
+- manager.yaml
+```
+
+`kubebuilder create api` and `kubebuilder create webhook` add items to these lists and uncomment blocks in these files. The scaffolded `.yamlfmt` keeps this layout, so those commands keep working after you format.
+
+Formatters that indent list items, such as Prettier or yamlfmt with its default settings, change the layout. Kubebuilder then does the following:
+
+- List items that it adds or uncomments take the indentation of the list that they join, at any depth.
+- A commented block is found also after the formatter moved it to the indentation of its list.
+- A block that it cannot find to uncomment is reported with a warning. Enable that block manually.
+- An edit that would leave a file with invalid YAML fails with an error, and the file is not changed.
+
+Prettier has no option to keep list items at the column of their key. The `.prettierignore` scaffolded in your project keeps it away from `config/` and `dist/`.
+
+Each kind of file follows the convention of the tool that reads it:
+
+| Files | List items | Same as |
+|---|---|---|
+| Manifests in `config/` and the templates of the Helm chart | At the column of their key | `kubectl`, `kustomize` and `controller-gen` |
+| `Chart.yaml` and `values.yaml` of the Helm chart | Indented under their key | Most Helm charts. Helm has no rule for it |
+| GitHub workflows and tool configuration (`*.yml`) | Indented under their key | The GitHub and golangci-lint documentation |
+
 [k8s-obj-creation]: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/#how-to-create-objects
 [gvk]: ./cronjob-tutorial/gvks.md
 [project-file-def]: ./reference/project-config.md
@@ -253,3 +283,4 @@ If you deploy with the chart from the [helm/v2-alpha][helm-v2-alpha-health] plug
 [podman-registries-conf-d]: https://github.com/containers/image/blob/main/docs/containers-registries.conf.d.5.md
 [podman-shortnames]: https://github.com/containers/shortnames
 [docker-arg-from]: https://docs.docker.com/reference/dockerfile/#understand-how-arg-and-from-interact
+[yamlfmt]: https://github.com/google/yamlfmt

@@ -293,43 +293,43 @@ project to use certificates managed by CertManager.
       # [CERTMANAGER] To enable cert-manager, uncomment all sections with 'CERTMANAGER' prefix.
       # Uncomment the following replacements to add the cert-manager CA injection annotations
       #replacements:
-      # - source: # Uncomment the following block to enable certificates for metrics
-      #     kind: Service
-      #     version: v1
-      #     name: controller-manager-metrics-service
-      #     fieldPath: metadata.name
-      #   targets:
-      #     - select:
-      #         kind: Certificate
-      #         group: cert-manager.io
-      #         version: v1
-      #         name: metrics-certs
-      #       fieldPaths:
-      #         - spec.dnsNames.0
-      #         - spec.dnsNames.1
-      #       options:
-      #         delimiter: '.'
-      #         index: 0
-      #         create: true
+      #- source: # Uncomment the following block to enable certificates for metrics
+      #    kind: Service
+      #    version: v1
+      #    name: controller-manager-metrics-service
+      #    fieldPath: metadata.name
+      #  targets:
+      #  - select:
+      #      kind: Certificate
+      #      group: cert-manager.io
+      #      version: v1
+      #      name: metrics-certs
+      #    fieldPaths:
+      #    - spec.dnsNames.0
+      #    - spec.dnsNames.1
+      #    options:
+      #      delimiter: '.'
+      #      index: 0
+      #      create: true
       #
-      # - source:
-      #     kind: Service
-      #     version: v1
-      #     name: controller-manager-metrics-service
-      #     fieldPath: metadata.namespace
-      #   targets:
-      #     - select:
-      #         kind: Certificate
-      #         group: cert-manager.io
-      #         version: v1
-      #         name: metrics-certs
-      #       fieldPaths:
-      #         - spec.dnsNames.0
-      #         - spec.dnsNames.1
-      #       options:
-      #         delimiter: '.'
-      #         index: 1
-      #         create: true
+      #- source:
+      #    kind: Service
+      #    version: v1
+      #    name: controller-manager-metrics-service
+      #    fieldPath: metadata.namespace
+      #  targets:
+      #  - select:
+      #      kind: Certificate
+      #      group: cert-manager.io
+      #      version: v1
+      #      name: metrics-certs
+      #    fieldPaths:
+      #    - spec.dnsNames.0
+      #    - spec.dnsNames.1
+      #    options:
+      #      delimiter: '.'
+      #      index: 1
+      #      create: true
       #
       ```
 
@@ -342,9 +342,9 @@ project to use certificates managed by CertManager.
       # Additionally, ensure that you uncomment the [METRICS WITH CERTMANAGER] patch under config/default/kustomization.yaml
       # to mount the "metrics-server-cert" secret in the Manager Deployment.
       patches:
-        - path: monitor_tls_patch.yaml
-          target:
-            kind: ServiceMonitor
+      - path: monitor_tls_patch.yaml
+        target:
+          kind: ServiceMonitor
       ```
 
     > **NOTE** that the `ServiceMonitor` patch above ensures that if you enable the Prometheus integration,

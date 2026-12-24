@@ -429,4 +429,211 @@ version: "3"
 			Expect(found).To(BeFalse())
 		})
 	})
+
+	Describe("YAML files", func() {
+		const (
+			// scaffolded is a kustomization as Kubebuilder scaffolds it
+			scaffolded = `resources:
+- role.yaml
+#- ../webhook
+patches:
+- path: manager_patch.yaml
+#- path: webhook_patch.yaml
+#  target:
+#    kind: Deployment
+`
+			// formatted is the same kustomization after a formatter indented its lists
+			formatted = `resources:
+  - role.yaml
+#- ../webhook
+patches:
+  - path: manager_patch.yaml
+#- path: webhook_patch.yaml
+#  target:
+#    kind: Deployment
+`
+		)
+		var path string
+
+		write := func(name, content string) {
+			path = filepath.Join(GinkgoT().TempDir(), name)
+			Expect(os.WriteFile(path, []byte(content), 0o644)).To(Succeed())
+		}
+		read := func() string {
+			content, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			return string(content)
+		}
+
+		Context("with every list indented and the commented blocks moved, as formatters leave them", func() {
+			const reformatted = `resources:
+  - role.yaml
+  #- ../webhook
+patches:
+  - path: manager_patch.yaml
+  #- path: webhook_patch.yaml
+  #  target:
+  #    kind: Deployment
+replacements:
+  - source:
+      kind: Certificate
+    targets:
+      - select:
+          name: captains
+#  - select:
+#      name: sailors
+`
+			BeforeEach(func() { write("kustomization.yaml", reformatted) })
+
+			It("should uncomment a block that was moved to the indentation of its list", func() {
+				Expect(UncommentCode(path, "#- path: webhook_patch.yaml\n#  target:\n#    kind: Deployment", "#")).
+					To(Succeed())
+				Expect(read()).To(ContainSubstring("  - path: manager_patch.yaml\n" +
+					"  - path: webhook_patch.yaml\n    target:\n      kind: Deployment\nreplacements:"))
+			})
+
+			It("should uncomment an item of a nested list at the column of the items next to it", func() {
+				Expect(UncommentCode(path, "#  - select:\n#      name: sailors\n", "#")).To(Succeed())
+				Expect(read()).To(HaveSuffix("      - select:\n          name: captains\n" +
+					"      - select:\n          name: sailors\n"))
+			})
+
+			It("should comment code that is indented, after its indentation", func() {
+				Expect(CommentCode(path, "- role.yaml", "#")).To(Succeed())
+				Expect(read()).To(HavePrefix("resources:\n  #- role.yaml\n  #- ../webhook\n"))
+
+				Expect(UncommentCode(path, "#- role.yaml", "#")).To(Succeed())
+				Expect(read()).To(Equal(reformatted))
+			})
+
+			It("should not insert code that the file has with the indentation of its list", func() {
+				Expect(InsertCodeIfNotExist(path, "resources:", "\n- role.yaml")).To(Succeed())
+				Expect(AppendCodeIfNotExist(path, "#- ../webhook")).To(Succeed())
+				Expect(read()).To(Equal(reformatted))
+			})
+
+			It("should insert code after a target that was moved to the indentation of its list", func() {
+				Expect(InsertCode(path, "#- ../webhook", "\n- ../certmanager")).To(Succeed())
+				Expect(read()).To(HavePrefix("resources:\n  - role.yaml\n  #- ../webhook\n  - ../certmanager\npatches:"))
+			})
+		})
+
+		Context("with a workflow, which is scaffolded with indented lists", func() {
+			const workflow = `jobs:
+  test:
+    steps:
+      - name: Build
+        with:
+          targets:
+            - all
+#      - name: Deploy
+#        run: make deploy
+`
+			BeforeEach(func() { write("test.yml", workflow) })
+
+			It("should uncomment a step where it is, as it is written for that layout", func() {
+				Expect(UncommentCode(path, "#      - name: Deploy\n#        run: make deploy", "#")).To(Succeed())
+				Expect(read()).To(HaveSuffix("            - all\n      - name: Deploy\n        run: make deploy\n"))
+			})
+		})
+
+		Context("with lists at column 0, as scaffolded", func() {
+			BeforeEach(func() { write("kustomization.yaml", scaffolded) })
+
+			It("should insert list items at column 0", func() {
+				Expect(InsertCode(path, "resources:", "\n- admin_role.yaml")).To(Succeed())
+				Expect(read()).To(HavePrefix("resources:\n- admin_role.yaml\n- role.yaml\n"))
+			})
+
+			It("should uncomment list items at column 0", func() {
+				Expect(UncommentCode(path, "#- ../webhook", "#")).To(Succeed())
+				Expect(read()).To(ContainSubstring("- role.yaml\n- ../webhook\npatches:"))
+			})
+		})
+
+		Context("with lists that a formatter indented", func() {
+			BeforeEach(func() { write("kustomization.yaml", formatted) })
+
+			It("should insert list items indented as the list", func() {
+				Expect(InsertCode(path, "resources:", "\n- admin_role.yaml")).To(Succeed())
+				Expect(read()).To(HavePrefix("resources:\n  - admin_role.yaml\n  - role.yaml\n"))
+			})
+
+			It("should insert list items only once", func() {
+				Expect(InsertCodeIfNotExist(path, "resources:", "\n- admin_role.yaml")).To(Succeed())
+				Expect(InsertCodeIfNotExist(path, "resources:", "\n- admin_role.yaml")).To(Succeed())
+				Expect(strings.Count(read(), "admin_role.yaml")).To(Equal(1))
+			})
+
+			It("should append list items only once", func() {
+				Expect(AppendCodeIfNotExist(path, "- path: other_patch.yaml\n")).To(Succeed())
+				Expect(AppendCodeIfNotExist(path, "- path: other_patch.yaml\n")).To(Succeed())
+				Expect(strings.Count(read(), "other_patch.yaml")).To(Equal(1))
+			})
+
+			It("should append list items indented as the last list", func() {
+				Expect(AppendCodeIfNotExist(path, "- path: other_patch.yaml\n")).To(Succeed())
+				Expect(read()).To(HaveSuffix("#    kind: Deployment\n  - path: other_patch.yaml\n"))
+			})
+
+			It("should uncomment a list item indented as the list", func() {
+				Expect(UncommentCode(path, "#- ../webhook", "#")).To(Succeed())
+				Expect(read()).To(ContainSubstring("  - role.yaml\n  - ../webhook\npatches:"))
+			})
+
+			It("should uncomment the lines that continue a list item indented with it", func() {
+				target := "#- path: webhook_patch.yaml\n#  target:\n#    kind: Deployment"
+				Expect(UncommentCode(path, target, "#")).To(Succeed())
+				Expect(read()).To(HaveSuffix(
+					"  - path: manager_patch.yaml\n  - path: webhook_patch.yaml\n    target:\n      kind: Deployment\n"))
+			})
+
+			It("should keep a commented item where a formatter indented it", func() {
+				write("kustomization.yaml", "resources:\n  - role.yaml\n  #- ../webhook\n")
+				Expect(UncommentCode(path, "#- ../webhook", "#")).To(Succeed())
+				Expect(read()).To(Equal("resources:\n  - role.yaml\n  - ../webhook\n"))
+			})
+
+			It("should insert what is nested in a list item indented with the list", func() {
+				Expect(InsertCode(path, "- path: manager_patch.yaml", "\n  target:\n    kind: Deployment")).
+					To(Succeed())
+				Expect(read()).To(ContainSubstring(
+					"  - path: manager_patch.yaml\n    target:\n      kind: Deployment\n"))
+			})
+		})
+
+		Context("with an edit that would break the file", func() {
+			BeforeEach(func() { write("kustomization.yaml", formatted) })
+
+			DescribeTable("should return an error and leave the file unchanged",
+				func(edit func() error) {
+					Expect(edit()).To(MatchError(ContainSubstring("invalid YAML")))
+					Expect(read()).To(Equal(formatted))
+				},
+				Entry("when inserting", func() error {
+					return InsertCode(path, "  - role.yaml", "\n  key: [unclosed")
+				}),
+				Entry("when appending", func() error {
+					return AppendCodeIfNotExist(path, "  key: [unclosed\n")
+				}),
+				Entry("when commenting", func() error {
+					return CommentCode(path, "resources:", "#")
+				}),
+			)
+		})
+
+		It("should return an error and leave the file unchanged when uncommenting would break it", func() {
+			content := "resources:\n  - role.yaml\n#  key: [unclosed\n"
+			write("kustomization.yaml", content)
+
+			Expect(UncommentCode(path, "#  key: [unclosed", "#")).To(MatchError(ContainSubstring("invalid YAML")))
+			Expect(read()).To(Equal(content))
+		})
+
+		It("should not change how files that are not YAML are edited", func() {
+			write("notes.txt", formatted)
+			Expect(InsertCode(path, "resources:", "\n- admin_role.yaml")).To(Succeed())
+			Expect(read()).To(HavePrefix("resources:\n- admin_role.yaml\n  - role.yaml\n"))
+		})
+	})
 })

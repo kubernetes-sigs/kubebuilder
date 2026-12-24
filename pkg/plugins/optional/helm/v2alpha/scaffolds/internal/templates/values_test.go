@@ -50,6 +50,25 @@ var _ = Describe("HelmValues", func() {
 		Expect(written.String()).To(ContainSubstring("value: Promoting {{ .Spec.Branch }}"))
 	})
 
+	// values.yaml has one style: the items of a list are indented under its key.
+	It("should indent the items of every list under their key", func() {
+		values := &HelmValues{Extraction: &extractor.Extraction{Values: extractor.ValuesConfig{
+			Manager: extractor.ManagerConfig{
+				Args: []any{"--leader-elect"},
+				SecurityContext: map[string]any{
+					"capabilities": map[string]any{"drop": []any{"ALL"}},
+				},
+			},
+		}}}
+		values.ProjectName = testProjectName
+
+		result := values.generateValues()
+
+		Expect(result).To(ContainSubstring("  args:\n    - --leader-elect\n"))
+		Expect(result).To(ContainSubstring("  securityContext:\n    capabilities:\n      drop:\n        - ALL\n"))
+		Expect(result).To(ContainSubstring("  # imagePullSecrets:\n  #   - name: myregistrykey\n"))
+	})
+
 	Describe("NetworkPolicy section", func() {
 		It("should default networkPolicy.enabled to false when no NetworkPolicy resources exist", func() {
 			values := &HelmValues{
