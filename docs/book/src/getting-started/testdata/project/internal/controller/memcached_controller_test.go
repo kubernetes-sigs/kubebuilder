@@ -32,47 +32,40 @@ import (
 
 var _ = Describe("Memcached Controller", func() {
 	Context("When reconciling a resource", func() {
-		const (
-			resourceName      = "test-resource"
-			resourceNamespace = "default"
-		)
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: resourceNamespace,
-		}
-		memcached := &cachev1alpha1.Memcached{}
+		var typeNamespacedName types.NamespacedName
 
 		BeforeEach(func(ctx SpecContext) {
-			By("creating the custom resource for the Kind Memcached")
-			err := k8sClient.Get(ctx, typeNamespacedName, memcached)
-			if err != nil && errors.IsNotFound(err) {
-				resource := &cachev1alpha1.Memcached{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: resourceNamespace,
-					},
-					Spec: cachev1alpha1.MemcachedSpec{
-						Size: new(int32(1)),
-					},
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
-			}
-		})
+			const (
+				resourceNamePrefix = "test-resource-"
+				resourceNamespace  = "default"
+			)
 
-		AfterEach(func(ctx SpecContext) {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			// envtest runs no controllers and no garbage collector. If your controller adds a finalizer
-			// or creates other resources, remove the finalizer and delete those resources here.
-			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
-			By("Checking if the resource instance Memcached exists")
-			resource := &cachev1alpha1.Memcached{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
-			if err == nil {
-				By("Cleanup the specific resource instance Memcached")
-				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
+			By("creating the custom resource for the Kind Memcached")
+			resource := &cachev1alpha1.Memcached{
+				ObjectMeta: metav1.ObjectMeta{
+					GenerateName: resourceNamePrefix,
+				},
+				Spec: cachev1alpha1.MemcachedSpec{
+					Size: new(int32(1)),
+				},
 			}
+			namespaced, err := k8sClient.IsObjectNamespaced(resource)
+			Expect(err).NotTo(HaveOccurred(),
+				"If the Memcached CRD is missing, run 'make manifests' to generate it in config/crd/bases.")
+
+			if namespaced {
+				resource.Namespace = resourceNamespace
+			}
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			typeNamespacedName = types.NamespacedName{Name: resource.Name, Namespace: resource.Namespace}
+
+			DeferCleanup(func(ctx SpecContext) {
+				By("deleting the Memcached resource")
+				// By default, envtest does not run the Kubernetes garbage collector.
+				// TODO(user): Remove any finalizers your controller adds and delete resources it creates.
+				// See https://book.kubebuilder.io/reference/envtest.html#testing-considerations
+				Expect(k8sClient.Delete(ctx, resource)).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
+			})
 		})
 		It("should successfully reconcile the resource", func(ctx SpecContext) {
 			By("Reconciling the created resource")
@@ -98,6 +91,7 @@ var _ = Describe("Memcached Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("Checking the latest Status Condition added to the Memcached instance")
+			memcached := &cachev1alpha1.Memcached{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, memcached)).To(Succeed())
 			var conditions []metav1.Condition
 			Expect(memcached.Status.Conditions).To(ContainElement(

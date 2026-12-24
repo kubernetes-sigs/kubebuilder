@@ -46,21 +46,24 @@ type Controller struct {
 	ControllerName string
 }
 
+func controllerPath(multiGroup bool, group, fileName string) string {
+	if !multiGroup {
+		group = ""
+	}
+	return filepath.Join("internal", "controller", group, fileName)
+}
+
+func controllerFileStem(name string) string {
+	if name == "" {
+		return "%[kind]_controller"
+	}
+	return resource.NormalizeFileName(name) + "_controller"
+}
+
 // SetTemplateDefaults implements machinery.Template
 func (f *Controller) SetTemplateDefaults() error {
 	if f.Path == "" {
-		fileName := "%[kind]_controller.go"
-		if f.ControllerName != "" {
-			// Normalize controller name for file naming (hyphens to underscores)
-			normalizedName := resource.NormalizeFileName(f.ControllerName)
-			fileName = normalizedName + "_controller.go"
-		}
-
-		if f.MultiGroup && f.Resource.Group != "" {
-			f.Path = filepath.Join("internal", "controller", "%[group]", fileName)
-		} else {
-			f.Path = filepath.Join("internal", "controller", fileName)
-		}
+		f.Path = controllerPath(f.MultiGroup, f.Resource.Group, controllerFileStem(f.ControllerName)+".go")
 	}
 
 	f.Path = f.Resource.Replacer().Replace(f.Path)

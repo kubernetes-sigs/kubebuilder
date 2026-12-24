@@ -90,13 +90,6 @@ func (s *apiScaffolder) Scaffold() error {
 		}
 	}
 
-	// Initialize the machinery.Scaffold that will write the files to disk
-	scaffold := machinery.NewScaffold(s.fs,
-		machinery.WithConfig(s.config),
-		machinery.WithBoilerplate(string(boilerplate)),
-		machinery.WithResource(&s.resource),
-	)
-
 	// Keep track of these values before the update
 	doAPI := s.resource.HasAPI()
 	doController := s.resource.HasController()
@@ -110,6 +103,25 @@ func (s *apiScaffolder) Scaffold() error {
 	if err := s.config.UpdateResource(s.resource); err != nil {
 		return fmt.Errorf("error updating resource: %w", err)
 	}
+
+	// With --resource=false, use the API and import path recorded in PROJECT.
+	templateResource := s.resource
+	if doController && !doAPI {
+		recorded, err := s.config.GetResource(s.resource.GVK)
+		if err != nil {
+			return fmt.Errorf("error loading controller resource: %w", err)
+		}
+		templateResource = recorded
+	}
+	if doController && templateResource.HasAPI() && templateResource.Path == "" {
+		templateResource.Path = resource.APIPackagePath(s.config.GetRepository(),
+			templateResource.Group, templateResource.Version, s.config.IsMultiGroup())
+	}
+	scaffold := machinery.NewScaffold(s.fs,
+		machinery.WithConfig(s.config),
+		machinery.WithBoilerplate(string(boilerplate)),
+		machinery.WithResource(&templateResource),
+	)
 
 	if doAPI {
 		if err := scaffold.Execute(
@@ -140,15 +152,16 @@ func (s *apiScaffolder) Scaffold() error {
 		}
 	}
 
+	controllerName := s.controllerName()
 	if doController {
 		if err := scaffold.Execute(
 			&controllers.SuiteTest{Force: s.force},
 			&controllers.Controller{
 				ControllerRuntimeVersion: ControllerRuntimeVersion,
 				Force:                    s.force,
-				ControllerName:           s.controllerName(),
+				ControllerName:           controllerName,
 			},
-			&controllers.ControllerTest{Force: s.force, DoAPI: doAPI},
+			&controllers.ControllerTest{Force: s.force, ControllerName: controllerName},
 		); err != nil {
 			return fmt.Errorf("error scaffolding controller: %w", err)
 		}
@@ -158,7 +171,7 @@ func (s *apiScaffolder) Scaffold() error {
 		&cmd.MainUpdater{
 			WireResource:   doAPI,
 			WireController: doController,
-			ControllerName: s.controllerName(),
+			ControllerName: controllerName,
 		},
 	); err != nil {
 		return fmt.Errorf("error updating cmd/main.go: %w", err)

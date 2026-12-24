@@ -1118,13 +1118,18 @@ repo: github.com/example/test
 
 				Expect(createAPI(crewGroup, "v1", captainKind, args...)).To(Succeed())
 
-				Expect(files()).NotTo(HaveKey(controllerFile("later")))
+				all := files()
+				Expect(all).NotTo(HaveKey(controllerFile("later")))
 				for _, name := range []string{captainCtrl, captainBackup} {
 					file := controllerFile(resource.NormalizeFileName(name))
+					test := strings.TrimSuffix(file, ".go") + "_test.go"
 					if slices.Contains(scaffolded, name) {
-						Expect(files()).To(HaveKey(file))
+						Expect(all).To(HaveKey(file))
+						reconciler := resource.NormalizeReconcilerName(name, captainKind)
+						Expect(all).To(HaveKeyWithValue(test, ContainSubstring("&"+reconciler+"{")))
 					} else {
-						Expect(files()).NotTo(HaveKey(file))
+						Expect(all).NotTo(HaveKey(file))
+						Expect(all).NotTo(HaveKey(test))
 					}
 				}
 			},
@@ -1135,6 +1140,21 @@ repo: github.com/example/test
 	})
 
 	Context("in a project that records controllers by name", func() {
+		It("should keep an existing suite when adding a controller for a project API", func() {
+			writeProject()
+			Expect(createAPI("apps", "v1", "Deployment", noAPIFlag)).To(Succeed())
+			Expect(createAPI("apps", "v2", captainKind, "--controller=false")).To(Succeed())
+			Expect(createAPI("apps", "v2", captainKind, noAPIFlag, nameFlag, captainBackup)).To(Succeed())
+
+			all := files()
+			suite := all[filepath.Join("internal", "controller", "suite_test.go")]
+			Expect(suite).To(ContainSubstring("ErrorIfCRDPathMissing: false,"))
+			Expect(suite).To(ContainSubstring("appsv2.AddToScheme"))
+			test := all[filepath.Join("internal", "controller", "captain_backup_controller_test.go")]
+			Expect(test).To(ContainSubstring("config/crd/bases"))
+			Expect(test).To(ContainSubstring("&CaptainBackupReconciler{"))
+		})
+
 		DescribeTable("should record the controller it scaffolds",
 			func(multi bool, args, recorded []string) {
 				multiGroup = multi
@@ -1207,13 +1227,20 @@ repo: github.com/example/test
 	DescribeTable("should recreate only the default controller with create api --force and no name",
 		func(controllers string, recorded []string) {
 			writeProject(entry(captainKind, controllers))
-			Expect(afero.WriteFile(fs.FS, controllerFile("captain_backup"), []byte(backupFile), 0o644)).To(Succeed())
+			dir := filepath.Join("internal", "controller")
+			backupTest := filepath.Join(dir, "captain_backup_controller_test.go")
+			defaultTest := filepath.Join(dir, "captain_controller_test.go")
+			for _, file := range []string{controllerFile("captain_backup"), backupTest, defaultTest} {
+				Expect(afero.WriteFile(fs.FS, file, []byte(backupFile), 0o644)).To(Succeed())
+			}
 
 			Expect(createAPI(crewGroup, "v1", captainKind, "--force")).To(Succeed())
 
 			all := files()
 			Expect(all[controllerFile("captain_backup")]).To(Equal(backupFile))
+			Expect(all[backupTest]).To(Equal(backupFile))
 			Expect(all[controllerFile(captainCtrl)]).To(ContainSubstring("type CaptainReconciler struct"))
+			Expect(all[defaultTest]).To(ContainSubstring("&CaptainReconciler{"))
 			Expect(controllersOf(crewGroup, captainKind)).To(Equal(recorded))
 		},
 		Entry("in a project scaffolded by an older release", legacy+named(captainBackup),
