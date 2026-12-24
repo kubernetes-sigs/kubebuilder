@@ -116,6 +116,9 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 		s.config.OutputDir,
 		extraction.Features.RoleNamespaces,
 	)
+	if err := chartConverter.SetManagerEnvironment(extraction.Values.Manager.EnvFrom); err != nil {
+		return nil, fmt.Errorf("unable to convert the manager Deployment: %w", err)
+	}
 
 	// Get builders for kustomize-derived chart templates
 	chartBuilders := chartConverter.GetChartBuilders()
@@ -136,12 +139,8 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 		},
 		&templates.HelmIgnore{OutputDir: s.config.OutputDir, Force: s.config.Force},
 		&charttemplates.HelmHelpers{OutputDir: s.config.OutputDir, Force: s.config.Force},
-		&charttemplates.HelmLabels{OutputDir: s.config.OutputDir},
-		&charttemplates.HelmManagerEnv{
-			OutputDir:  s.config.OutputDir,
-			EnvFrom:    extraction.Values.Manager.EnvFrom,
-			References: chartConverter.ManagerEnvReferences(),
-		},
+		&charttemplates.HelmLabels{OutputDir: s.config.OutputDir, Force: s.config.Force},
+		&charttemplates.HelmManagerEnv{OutputDir: s.config.OutputDir, Force: s.config.Force},
 		&charttemplates.Notes{
 			OutputDir: s.config.OutputDir,
 			Force:     s.config.Force,

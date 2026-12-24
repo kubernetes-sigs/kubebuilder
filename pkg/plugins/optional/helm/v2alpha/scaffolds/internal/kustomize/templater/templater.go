@@ -55,6 +55,7 @@ type Templater struct {
 	managerServiceAccountSet bool
 	// managerDeployment is the Deployment that the parser found to be the manager, or nil.
 	managerDeployment *unstructured.Unstructured
+	managerEnv        appliers.ManagerEnvironment
 	// extraServiceAccounts are the ServiceAccounts that the manager does not run as.
 	extraServiceAccounts []*unstructured.Unstructured
 }
@@ -84,6 +85,11 @@ func (t *Templater) isManagerServiceAccount(resource *unstructured.Unstructured)
 // on which one it is when config/ has more than one Deployment.
 func (t *Templater) SetManagerDeployment(deployment *unstructured.Unstructured) {
 	t.managerDeployment = deployment
+}
+
+// SetManagerEnvironment sets the inputs for the managerEnv helper.
+func (t *Templater) SetManagerEnvironment(environment appliers.ManagerEnvironment) {
+	t.managerEnv = environment
 }
 
 // IsManagerDeployment reports whether resource is the manager Deployment: the one set with
@@ -222,10 +228,13 @@ func (t *Templater) ApplyHelmSubstitutions(yamlContent string, resource *unstruc
 	if resource.GetKind() == common.KindServiceMonitor {
 		yamlContent = appliers.TemplateServiceMonitor(yamlContent)
 	}
-	// Last, as the steps above read labels and annotations from config/, such as the
+	// The steps above read labels and annotations from config/, such as the
 	// kubectl.kubernetes.io/default-container annotation that names the manager container.
 	resourceValues, podValues := t.metadataValues(resource)
 	yamlContent = appliers.TemplateMetadata(t.chartName, yamlContent, resourceValues, podValues)
+	if t.IsManagerDeployment(resource) {
+		yamlContent = t.managerEnv.Apply(yamlContent, appliers.ManagerContainerNameOf(resource), t.chartName)
+	}
 	yamlContent = appliers.CollapseBlankLineAfterIf(yamlContent)
 
 	return yamlContent

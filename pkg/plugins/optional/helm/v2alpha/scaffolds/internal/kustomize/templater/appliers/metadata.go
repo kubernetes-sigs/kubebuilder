@@ -43,7 +43,7 @@ type MetadataValues struct {
 // step wrapped in an "if", such as the helm.sh/resource-policy annotation under crd.keep, keeps
 // that "if". resourceValues apply to the resource's metadata, and podValues to its pod template.
 // podValues without a Labels path, as another workload than the manager has, only leave out its
-// OmittedHelmLabels. It runs last, because other steps read the entries from config/.
+// OmittedHelmLabels.
 func TemplateMetadata(chartName, yamlContent string, resourceValues, podValues MetadataValues) string {
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)

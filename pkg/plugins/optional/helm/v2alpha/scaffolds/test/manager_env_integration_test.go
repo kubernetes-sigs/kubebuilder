@@ -453,6 +453,50 @@ var _ = Describe("Manager environment in generated charts", func() {
 		}
 	})
 
+	DescribeTable("refreshes manager imports and references while keeping the edited helper and values",
+		func(kind, selector string) {
+			plain := createBasicKustomizeOutput(sampleProject)
+			Expect(generateEnvChart(project, plain)).To(Succeed())
+			path := filepath.Join(project.Dir, envChartPath, "templates", "_manager-env.tpl")
+			original, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			edited := append([]byte("{{/* edited by hand */}}\n"), original...)
+			Expect(os.WriteFile(path, edited, 0o644)).To(Succeed())
+
+			const source = samplePrefix + "settings"
+			keyRef := func(name string) fields {
+				return fields{selector + "KeyRef": fields{"name": name, "key": "mode"}}
+			}
+			setPackagedEnv(fields{"MODE": keyRef(source)})
+			resource := fmt.Sprintf(`---
+apiVersion: v1
+kind: %s
+metadata: {name: %s}
+data: {mode: ZGVidWc=}
+`, kind, source)
+			imports := fmt.Sprintf("        envFrom:\n        - %sRef: {name: %s}\n", selector, source)
+
+			By("using the new resource's release name in env and envFrom without --force")
+			Expect(generateEnvChart(project, plain+imports+resource)).To(Succeed())
+			Expect(os.ReadFile(path)).To(Equal(edited))
+			objects := renderEnvChart(project)
+			name := objectNamed(objects, kind, "settings").GetName()
+			Expect(name).NotTo(Equal(source))
+			container := containerNamed(objectNamed(objects, kindDeployment, controllerManager), "manager")
+			Expect(container["envFrom"]).To(HaveExactElements(fields{selector + "Ref": fields{"name": name}}))
+			expected := fields{"name": "MODE", "valueFrom": keyRef(name)}
+			Expect(container["env"]).To(HaveExactElements(expected))
+
+			By("removing the import while keeping the reference from values.yaml")
+			Expect(generateEnvChart(project, plain+resource)).To(Succeed())
+			container = manager()
+			Expect(container).NotTo(HaveKey("envFrom"))
+			Expect(container["env"]).To(HaveExactElements(expected))
+		},
+		Entry("Secret", "Secret", "secret"),
+		Entry("ConfigMap", "ConfigMap", "configMap"),
+	)
+
 	It("keeps packaged values until --force refreshes the project defaults", func() {
 		plain := createBasicKustomizeOutput(sampleProject)
 		Expect(generateEnvChart(project, plain)).To(Succeed())

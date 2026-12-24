@@ -17,10 +17,7 @@ limitations under the License.
 package charttemplates
 
 import (
-	"encoding/json"
-	"fmt"
 	"path/filepath"
-	"strings"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
@@ -33,9 +30,10 @@ type HelmManagerEnv struct {
 	machinery.TemplateMixin
 	machinery.ProjectNameMixin
 
-	OutputDir  string
-	EnvFrom    []map[string]any
-	References map[string]string
+	OutputDir string
+
+	// Force overwrites an existing _manager-env.tpl.
+	Force bool
 }
 
 // SetTemplateDefaults implements machinery.Template.
@@ -51,22 +49,22 @@ func (f *HelmManagerEnv) SetTemplateDefaults() error {
 	// Leave Helm actions intact when Machinery renders the chart.
 	f.SetDelim("<%", "%>")
 	f.TemplateBody = helmManagerEnvTemplate
-	f.IfExistsAction = machinery.OverwriteFile
+	if f.Force {
+		f.IfExistsAction = machinery.OverwriteFile
+	} else {
+		f.IfExistsAction = machinery.SkipFile
+	}
 	return nil
 }
 
-// Imports keeps envFrom entries intact, including literal text that resembles a Helm action.
-func (f *HelmManagerEnv) Imports() (string, error) {
-	imports, err := json.MarshalIndent(f.EnvFrom, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("encode manager environment: %w", err)
-	}
-	return strings.ReplaceAll(string(imports), "{{", "\\u007b\\u007b"), nil
-}
-
 const helmManagerEnvTemplate = `{{/*
-Kubernetes expands references to earlier variables. Order the merged values
-without changing the expressions that Kubernetes will expand.
+Renders the manager's env entries from .Values.manager.env in dependency order
+so Kubernetes can expand $(NAME) references. The Deployment can pass envFrom
+to import keys from Secrets and ConfigMaps. The optional resourceNames map
+resolves references in both lists to the names used by this release.
+Usage: include "<% .ProjectName %>.managerEnv" .
+       include "<% .ProjectName %>.managerEnv" (merge (dict "envFrom" $envFrom
+         "resourceNames" $resourceNames) .)
 */}}
 {{- define "<% .ProjectName %>.managerEnv" -}}
 {{- $envByName := .Values.manager.env }}
@@ -141,16 +139,13 @@ without changing the expressions that Kubernetes will expand.
 {{- $envEntries = append $envEntries (dict "name" $name "value" (index $envByName $name)) }}
 {{- end }}
 
-<% if .EnvFrom -%>
-{{- $envFrom := include "<% .ProjectName %>.managerEnvFrom" . | mustFromJson }}
-<% end -%>
-<% if .References -%>
+{{- $envFrom := .envFrom | default list }}
 {{- /* Use the same names in env and envFrom as in the rendered resources. */}}
-{{- $resourceNames := include "<% .ProjectName %>.managerEnvReferences" . | fromYaml }}
+{{- with $resourceNames := .resourceNames }}
 {{- $kindBySelector := dict
   "secretKeyRef" "Secret" "secretRef" "Secret"
   "configMapKeyRef" "ConfigMap" "configMapRef" "ConfigMap" }}
-{{- range $entry := <% if .EnvFrom %>concat $envFrom <% end %>$envEntries }}
+{{- range $entry := concat $envFrom $envEntries }}
 {{- range $selector, $reference := ($entry.valueFrom | default $entry) }}
 {{- $kind := index $kindBySelector $selector }}
 {{- if $kind }}
@@ -161,35 +156,15 @@ without changing the expressions that Kubernetes will expand.
 {{- end }}
 {{- end }}
 {{- end }}
-
-<% end -%>
-<% if .EnvFrom -%>
-envFrom: {{- include "<% .ProjectName %>.managerEnvYaml" $envFrom | nindent 2 }}
-<% end -%>
+{{- end }}
+{{- with $envFrom }}
+envFrom: {{- include "<% .ProjectName %>.managerEnvYaml" . | nindent 2 }}
+{{- end }}
 {{- with $envEntries }}
 env: {{- include "<% .ProjectName %>.managerEnvYaml" . | nindent 2 }}
 {{- end }}
 {{- end }}
 
-<% if .EnvFrom -%>
-{{/*
-Keeps envFrom sources in the order they appear in the manager Deployment.
-*/}}
-{{- define "<% .ProjectName %>.managerEnvFrom" -}}
-<% .Imports %>
-{{- end }}
-
-<% end -%>
-<% if .References -%>
-{{/*
-Maps each local Secret or ConfigMap to its name in this release.
-*/}}
-{{- define "<% .ProjectName %>.managerEnvReferences" -}}
-<% range $resource, $renderedName := .References %><% $resource %>: <% $renderedName %>
-<% end -%>
-{{- end }}
-
-<% end -%>
 {{/*
 Writes the environment as YAML. Use JSON escapes to preserve control characters
 and the literal text <no value> that Helm removes.

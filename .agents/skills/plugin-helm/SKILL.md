@@ -166,8 +166,7 @@ All Kubernetes resources from `dist/install.yaml` are converted using the **temp
 
 Static chart files use standard Machinery Go templates:
 - `Chart.yaml` - **Never overwrites** (`IfExistsAction = SkipFile`)
-- `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore` - Respect `--force` flag
-- `_labels.tpl` and `_manager-env.tpl` - **Always overwrite**. Use Machinery to inject the project name and any extracted data.
+- `values.yaml`, `NOTES.txt`, `.helmignore` and all three `.tpl` helpers respect the `--force` flag.
 
 **Important:** Never delete the `templates/` directory. Let Machinery overwrite files in place.
 
@@ -216,7 +215,7 @@ Do not change these rules:
 - A value is applied or the render fails. It is never dropped silently. `null` is not a value: it keeps what `config/` or the chart sets.
 - A pod label that a `spec.selector` or `spec.podSelector` uses to find the manager pods cannot be set by the values. The render fails. Other selectors, such as a pod affinity term, are not checked.
 - With `nameOverride`, an `app.kubernetes.io/name` value that starts with the project name follows the chart name, in the labels and in the selectors of the objects the chart creates alike. Never change one without the other.
-- The merge rules live only in `templates/_labels.tpl`, which is always regenerated.
+- The merge rules live only in `templates/_labels.tpl`. Preserve this file unless the user passes `--force`.
 - The `manager` values apply to the container that the `kubectl.kubernetes.io/default-container` pod annotation names, else the one named `manager`, else the first one.
 
 ### File Preservation
@@ -225,9 +224,9 @@ The plugin uses Kubebuilder's Machinery framework for file management:
 
 **Never overwrite:** `Chart.yaml` (user-managed version info)
 
-**Overwrite only with `--force`:** `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `.helmignore`, `.github/workflows/test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`, `prometheus/controller-manager-metrics-monitor.yaml` (the last three only when the plugin adds them as defaults; converted from kustomize, they are always overwritten)
+**Overwrite only with `--force`:** `values.yaml`, `NOTES.txt`, `_helpers.tpl`, `_labels.tpl`, `_manager-env.tpl`, `.helmignore`, `.github/workflows/test-chart.yml`, `network-policy/allow-metrics-traffic.yaml`, `network-policy/allow-webhook-traffic.yaml`, `prometheus/controller-manager-metrics-monitor.yaml` (the last three only when the plugin adds them as defaults; converted from kustomize, they are always overwritten)
 
-**Always overwrite:** `templates/_labels.tpl`, `templates/_manager-env.tpl` and resources converted from kustomize.
+**Always overwrite:** Resources converted from Kustomize.
 
 **Important:** Use Machinery's `IfExistsAction` to control overwrite behavior. Never delete the `templates/` directory or individual files - let Machinery overwrite them in place. This preserves file timestamps and avoids breaking user workflows (e.g., open editors, file watchers).
 

@@ -17,6 +17,7 @@ limitations under the License.
 package kustomize
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -26,6 +27,7 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/extractor"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/kustomize/templater"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/kustomize/templater/appliers"
 )
 
 // ChartConverter converts kustomize output to Helm chart templates.
@@ -100,9 +102,19 @@ func (c *ChartConverter) ManagerPodSelector() (matchLabels, matchExpressions []s
 		c.templater.RenderMatchExpressions(expressions, c.resources.Deployment)
 }
 
-// ManagerEnvReferences indexes the Secrets and ConfigMaps the chart renames in the manager's
+// SetManagerEnvironment passes the current manifest data to the regenerated Deployment.
+func (c *ChartConverter) SetManagerEnvironment(envFrom []map[string]any) error {
+	environment, err := appliers.NewManagerEnvironment(envFrom, c.managerEnvReferences())
+	if err != nil {
+		return fmt.Errorf("prepare manager environment: %w", err)
+	}
+	c.templater.SetManagerEnvironment(environment)
+	return nil
+}
+
+// managerEnvReferences indexes the Secrets and ConfigMaps the chart renames in the manager's
 // namespace. Both env and envFrom use the built name and kind to look up the rendered name.
-func (c *ChartConverter) ManagerEnvReferences() map[string]string {
+func (c *ChartConverter) managerEnvReferences() map[string]string {
 	if c.resources == nil || c.resources.Deployment == nil {
 		return nil
 	}

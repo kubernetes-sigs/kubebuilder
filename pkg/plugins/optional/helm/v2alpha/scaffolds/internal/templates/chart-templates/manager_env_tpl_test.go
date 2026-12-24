@@ -20,6 +20,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/yaml"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/kustomize"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/scaffolds/internal/kustomize/templater/appliers"
 )
 
 var _ = Describe("HelmManagerEnv", func() {
@@ -27,22 +30,30 @@ var _ = Describe("HelmManagerEnv", func() {
 		return map[string]any{valuesKeyName: name, "value": value}
 	}
 
-	renderManager := func(builder *HelmManagerEnv, env map[string]any) map[string]any {
+	renderManager := func(env map[string]any, imports []map[string]any, references map[string]string) map[string]any {
 		GinkgoHelper()
+		environment, err := appliers.NewManagerEnvironment(imports, references)
+		Expect(err).NotTo(HaveOccurred())
+		template := environment.Apply("containers:\n- name: manager", "manager", testChartName)
 		values := map[string]any{"manager": map[string]any{"env": env}}
-		rendered := renderChart(values, builder, &helperTemplate{body: `{{ include "test-project.managerEnv" . }}`})
-		var container map[string]any
-		Expect(yaml.UnmarshalStrict([]byte(helperOutput(rendered)), &container)).To(Succeed())
-		return container
+		rendered := renderChart(values, &HelmManagerEnv{}, &kustomize.DynamicTemplate{
+			RelativePath: "manager.yaml", Content: template,
+		})
+		var pod struct {
+			Containers []map[string]any `json:"containers"`
+		}
+		Expect(yaml.UnmarshalStrict([]byte(rendered["templates/manager.yaml"]), &pod)).To(Succeed())
+		Expect(pod.Containers).To(HaveLen(1))
+		return pod.Containers[0]
 	}
 
 	It("renders the pod name before a variable that references it", func() {
 		podName := map[string]any{"fieldRef": map[string]any{"fieldPath": "metadata.name"}}
 		const attributes = "k8s.pod.name=$(POD_NAME)"
-		container := renderManager(&HelmManagerEnv{}, map[string]any{
+		container := renderManager(map[string]any{
 			"OTEL_RESOURCE_ATTRIBUTES": attributes,
 			"POD_NAME":                 podName,
-		})
+		}, nil, nil)
 		Expect(container["env"]).To(HaveExactElements(
 			map[string]any{valuesKeyName: "POD_NAME", "valueFrom": podName},
 			literal("OTEL_RESOURCE_ATTRIBUTES", attributes),
@@ -56,7 +67,7 @@ var _ = Describe("HelmManagerEnv", func() {
 			"API_URL": "https://$(HOST)",
 			"WEB_URL": "https://www.$(BASE)",
 		}
-		container := renderManager(&HelmManagerEnv{}, env)
+		container := renderManager(env, nil, nil)
 		Expect(container["env"]).To(HaveExactElements(
 			literal("BASE", env["BASE"]), literal("HOST", env["HOST"]),
 			literal("API_URL", env["API_URL"]), literal("WEB_URL", env["WEB_URL"]),
@@ -68,17 +79,17 @@ var _ = Describe("HelmManagerEnv", func() {
 		const text = "<% .ProjectName %> `{{ .Release.Name }}` {{ fail \"literal\" }} %s"
 		defaults := []any{literal(name, text)}
 		imports := []map[string]any{{"prefix": text, "secretRef": map[string]any{valuesKeyName: "credentials"}}}
-		container := renderManager(&HelmManagerEnv{EnvFrom: imports}, map[string]any{name: text})
+		container := renderManager(map[string]any{name: text}, imports, nil)
 		Expect(container).To(HaveKeyWithValue("env", defaults))
 		Expect(container["envFrom"]).To(HaveExactElements(imports[0]))
 	})
 
 	It("uses the rendered Secret name when the manager has no envFrom imports", func() {
-		builder := &HelmManagerEnv{References: map[string]string{"Secret/credentials": "{{ .Release.Name }}-credentials"}}
+		references := map[string]string{"Secret/credentials": "{{ .Release.Name }}-credentials"}
 		token := func(name string) map[string]any {
 			return map[string]any{"secretKeyRef": map[string]any{valuesKeyName: name, "key": "token"}}
 		}
-		container := renderManager(builder, map[string]any{"TOKEN": token("credentials")})
+		container := renderManager(map[string]any{"TOKEN": token("credentials")}, nil, references)
 		Expect(container).NotTo(HaveKey("envFrom"))
 		Expect(container["env"]).To(HaveExactElements(map[string]any{
 			valuesKeyName: "TOKEN", "valueFrom": token("release-credentials"),

@@ -569,7 +569,7 @@ var _ = Describe("FindManagerContainerRange", func() {
 	})
 })
 
-var _ = Describe("templateEnvironmentVariables", func() {
+var _ = Describe("ManagerEnvironment.Apply", func() {
 	It("should not break FindManagerContainerRange for subsequent callers", func() {
 		yaml := `apiVersion: apps/v1
 kind: Deployment
@@ -590,7 +590,7 @@ spec:
           limits:
             cpu: 500m`
 
-		result := templateEnvironmentVariables(yaml, containerNameIn(yaml), "operator")
+		result := ManagerEnvironment{}.Apply(yaml, containerNameIn(yaml), "operator")
 
 		By("the Helm env directive should be indented, not at column 0")
 		for line := range strings.SplitSeq(result, "\n") {
@@ -605,7 +605,7 @@ spec:
 		By("FindManagerContainerRange should still find the manager after env templating")
 		start, end := FindManagerContainerRange(result, containerNameIn(yaml))
 		Expect(start).To(BeNumerically(">=", 0),
-			"FindManagerContainerRange must not return -1 after templateEnvironmentVariables")
+			"FindManagerContainerRange must not return -1 after ManagerEnvironment.Apply")
 
 		lines := strings.Split(result, "\n")
 		rangeContent := strings.Join(lines[start:end+1], "\n")
