@@ -705,6 +705,10 @@ func imageFor{{ .Resource.Kind }}() (string, error) {
 // SetupWithManager sets up the controller with the Manager. The controller watches the {{ .Resource.Kind }} and
 // the Deployment that the {{ .Resource.Kind }} owns. A change of either of them runs the reconcile.
 func (r *{{ .Resource.Kind }}Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Recorder == nil {
+		r.Recorder = mgr.GetEventRecorder("{{ lower .Resource.Kind }}-controller")
+	}
+
 	return ctrl.NewControllerManagedBy(mgr).
 		{{ if not (isEmptyStr .Resource.Path) -}}
 		// Run the reconcile when a {{ .Resource.Kind }} is created, updated or deleted

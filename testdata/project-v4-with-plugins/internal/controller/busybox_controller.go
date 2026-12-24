@@ -658,6 +658,10 @@ func imageForBusybox() (string, error) {
 // SetupWithManager sets up the controller with the Manager. The controller watches the Busybox and
 // the Deployment that the Busybox owns. A change of either of them runs the reconcile.
 func (r *BusyboxReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.Recorder == nil {
+		r.Recorder = mgr.GetEventRecorder("busybox-controller")
+	}
+
 	return ctrl.NewControllerManagedBy(mgr).
 		// Run the reconcile when a Busybox is created, updated or deleted
 		For(&examplecomv1alpha1.Busybox{}).

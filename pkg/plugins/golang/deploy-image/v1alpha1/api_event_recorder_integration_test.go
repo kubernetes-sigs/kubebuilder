@@ -61,7 +61,20 @@ var _ = Describe("deploy-image event recorder", func() {
 
 			main, err := os.ReadFile(filepath.Join(project.Dir, "cmd", "main.go"))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(main)).To(ContainSubstring(`mgr.GetEventRecorder("captain-controller")`))
+			Expect(string(main)).NotTo(ContainSubstring("GetEventRecorder("))
+
+			controllerDir := filepath.Join(project.Dir, "internal", "controller")
+			if multigroup {
+				controllerDir = filepath.Join(controllerDir, "crew")
+			}
+			controller, err := os.ReadFile(filepath.Join(controllerDir, "captain_controller.go"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(controller)).To(ContainSubstring(`mgr.GetEventRecorder("captain-controller")`))
+
+			By("building after go/v4 replaces the controller with --force")
+			Expect(project.CreateAPI("--group", "crew", "--version", "v1", "--kind", "Captain",
+				"--resource=false", "--controller", "--force", "--make=false")).To(Succeed())
+			Expect(project.Make("build")).To(Succeed())
 		},
 		Entry("when a controller name ends with the Deploy Image kind", "crew", "NightlyCaptain", false),
 		Entry("when another controller package has the same kind", "fleet", "Captain", true),
