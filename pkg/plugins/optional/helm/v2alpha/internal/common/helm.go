@@ -37,6 +37,11 @@ const (
 	ValuesManagerPodAnnotations = "$managerPodValues.annotations"
 )
 
+// IsMetricsServiceName matches the metrics Service with or without a Kustomize name prefix.
+func IsMetricsServiceName(name string) bool {
+	return name == "metrics-service" || strings.HasSuffix(name, "-metrics-service")
+}
+
 // NameLabelLine returns the name label line as the chart renders it.
 func NameLabelLine(chartName string) string {
 	return NameLabel(chartName).Line()

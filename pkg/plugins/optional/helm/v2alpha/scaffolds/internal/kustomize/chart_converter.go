@@ -17,6 +17,7 @@ limitations under the License.
 package kustomize
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -84,20 +85,96 @@ func (c *ChartConverter) ManagerPodSelector() (matchLabels, matchExpressions []s
 	if c.resources == nil || c.resources.Deployment == nil {
 		return nil, nil
 	}
-	deployment := c.resources.Deployment.Object
-	labels, _, _ := unstructured.NestedNullCoercingStringMap(deployment, "spec", "selector", "matchLabels")
-	expressions, _, _ := unstructured.NestedSlice(deployment, "spec", "selector", "matchExpressions")
+	deployment := c.resources.Deployment
+	expressions, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "selector", "matchExpressions")
+	return c.templater.RenderLabels(managerSelectorLabels(deployment), deployment),
+		c.templater.RenderMatchExpressions(expressions, deployment)
+}
+
+func managerSelectorLabels(deployment *unstructured.Unstructured) map[string]string {
+	labels, _, _ := unstructured.NestedNullCoercingStringMap(deployment.Object, "spec", "selector", "matchLabels")
 	if labels == nil {
 		labels = map[string]string{}
 	}
-	podLabels := common.PodTemplateLabels(deployment)
+	podLabels := common.PodTemplateLabels(deployment.Object)
 	for _, key := range []string{common.LabelAppName, common.LabelControlPlane} {
 		if value, ok := podLabels[key]; ok {
 			labels[key] = value
 		}
 	}
-	return c.templater.RenderLabels(labels, c.resources.Deployment),
-		c.templater.RenderMatchExpressions(expressions, c.resources.Deployment)
+	return labels
+}
+
+// EnsureMetricsService makes the metrics Service available to Helm even when disabled by
+// default. Give an unlabeled Service the labels the default ServiceMonitor selects.
+func (r *ParsedResources) EnsureMetricsService(prefix, namespace string) (*unstructured.Unstructured, error) {
+	service := findMetricsService(r.Services)
+	if service == nil {
+		labels, err := metricsServiceSelectorLabels(r.Deployment)
+		if err != nil {
+			return nil, err
+		}
+		service = defaultMetricsService(labels, prefix, namespace)
+		r.Services = append(r.Services, service)
+	}
+	if len(service.GetLabels()) == 0 {
+		name := common.PodTemplateLabels(r.Deployment.Object)[common.LabelAppName]
+		if name == "" {
+			name = prefix
+		}
+		service.SetLabels(map[string]string{
+			common.LabelAppName:      name,
+			common.LabelControlPlane: common.ControlPlaneManager,
+		})
+	}
+	return service, nil
+}
+
+// A Service can only select by equality. Include the manager's value for each
+// expression key, and never broaden a requirement that relies on a label being absent.
+func metricsServiceSelectorLabels(deployment *unstructured.Unstructured) (map[string]string, error) {
+	labels := managerSelectorLabels(deployment)
+	podLabels := common.PodTemplateLabels(deployment.Object)
+	expressions, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "selector", "matchExpressions")
+	for _, expression := range expressions {
+		requirement, _ := expression.(map[string]any)
+		key, _ := requirement["key"].(string)
+		value, ok := podLabels[key]
+		if !ok {
+			return nil, fmt.Errorf("the metrics Service cannot select pods by the absence of label %q. "+
+				"In config/, define a Service that selects the manager pods by another label. "+
+				"Name it metrics-service or use a name ending in -metrics-service, then regenerate the chart", key)
+		}
+		labels[key] = value
+	}
+	if len(labels) == 0 {
+		labels = podLabels
+	}
+	if len(labels) == 0 {
+		return nil, fmt.Errorf("cannot select unlabeled manager pods. " +
+			"Add a distinguishing label to the manager pod template in config/ and regenerate the chart")
+	}
+	return labels, nil
+}
+
+func defaultMetricsService(labels map[string]string, prefix, namespace string) *unstructured.Unstructured {
+	selector := make(map[string]any, len(labels))
+	for key, value := range labels {
+		selector[key] = value
+	}
+	service := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       common.KindService,
+		"spec": map[string]any{
+			"selector": selector,
+			"ports": []any{map[string]any{
+				"name": "https", "port": int64(8443), "protocol": "TCP", "targetPort": int64(8443),
+			}},
+		},
+	}}
+	service.SetName(prefix + "-controller-manager-metrics-service")
+	service.SetNamespace(namespace)
+	return service
 }
 
 // ManagerEnvReferences indexes the Secrets and ConfigMaps the chart renames in the manager's
@@ -122,17 +199,9 @@ func (c *ChartConverter) ManagerEnvReferences() map[string]string {
 	return references
 }
 
-// MetricsService returns the name of the metrics Service and the selector lines that find it. It
-// returns defaultName and false when config/ has no metrics Service.
-func (c *ChartConverter) MetricsService(defaultName string) (string, []string, bool) {
-	if c.resources == nil {
-		return defaultName, nil, false
-	}
-	service := findMetricsService(c.resources.Services)
-	if service == nil {
-		return defaultName, nil, false
-	}
-	return service.GetName(), c.metricsServiceSelector(service), true
+// ServiceMonitorTarget returns the metrics Service name and the labels the ServiceMonitor selects.
+func (c *ChartConverter) ServiceMonitorTarget(service *unstructured.Unstructured) (string, []string) {
+	return service.GetName(), c.metricsServiceSelector(service)
 }
 
 // metricsServiceSelector returns the rendered labels that select the metrics Service, or nil when
@@ -157,6 +226,9 @@ func (c *ChartConverter) GetChartBuilders() []machinery.Builder {
 	}
 
 	chartFiles := c.generator.GenerateChart(resourceGroups)
+	if findMetricsService(resourceGroups["metrics"]) != nil {
+		c.linkMetricsServices(chartFiles.TemplateFiles)
+	}
 
 	// Sort filenames for deterministic order
 	filenames := make([]string, 0, len(chartFiles.TemplateFiles))
@@ -175,6 +247,27 @@ func (c *ChartConverter) GetChartBuilders() []machinery.Builder {
 	}
 
 	return builders
+}
+
+// MetricsServicePath renders the metrics Services or reports a missing selector.
+const MetricsServicePath = "metrics/controller-manager-metrics-service.yaml"
+
+// Keep custom Services in their own files, but render them only through the template
+// that replaces the fallback. Regeneration then activates exactly the current Services.
+func (c *ChartConverter) linkMetricsServices(templates map[string]string) {
+	var includes []string
+	for path, content := range templates {
+		if !strings.HasPrefix(path, "metrics/") || path == MetricsServicePath {
+			continue
+		}
+		name := c.chartName + "." + path
+		templates[path] = fmt.Sprintf("{{- define %q }}\n%s{{- end }}\n", name, content)
+		includes = append(includes, fmt.Sprintf("---\n{{ include %q . }}\n", name))
+	}
+	if len(includes) > 0 {
+		slices.Sort(includes)
+		templates[MetricsServicePath] += strings.Join(includes, "")
+	}
 }
 
 // dedupeResources removes duplicate resources to prevent rendering the same resource multiple times.
@@ -266,10 +359,10 @@ func convertValuesConfigToMap(vc extractor.ValuesConfig) map[string]any {
 	return config
 }
 
-// findMetricsService returns the first Service whose name ends in -metrics-service, or nil.
+// findMetricsService returns the first metrics Service, or nil.
 func findMetricsService(services []*unstructured.Unstructured) *unstructured.Unstructured {
 	for _, service := range services {
-		if strings.HasSuffix(service.GetName(), "-metrics-service") {
+		if common.IsMetricsServiceName(service.GetName()) {
 			return service
 		}
 	}

@@ -630,9 +630,12 @@ func findManagerArguments(lines []string, managerStartLine, managerEndLine int) 
 		argumentLine := strings.TrimRight(lines[lineNumber], "\r")
 		argument := managerArgumentValue(argumentLine)
 		switch {
-		case strings.Contains(argument, "--metrics-bind-address"):
+		case strings.HasPrefix(argument, "--metrics-bind-address="):
 			arguments.metricsBindAddressLine = argumentLine
-			arguments.metricsBindAddressIndent, _ = LeadingWhitespace(argumentLine)
+			if argument == "--metrics-bind-address=0" || argument == "--metrics-bind-address=" {
+				arguments.metricsBindAddressLine = ""
+			}
+			arguments.metricsBindAddressIndent = argumentIndent
 		case strings.Contains(argument, "--health-probe-bind-address"):
 			// The chart renders this arg from .Values.manager.healthProbeBindAddress.
 			arguments.healthProbeBindIndent, _ = LeadingWhitespace(argumentLine)
@@ -712,13 +715,13 @@ func renderManagerArguments(arguments managerArguments) []string {
 		)
 	}
 
-	rendered = append(rendered,
+	// Certificate flags must precede any positional arguments in manager.args.
+	rendered = append(rendered, arguments.certificateArgumentLines...)
+	return append(rendered,
 		arguments.itemIndent+"{{- range .Values.manager.args }}",
-		arguments.itemIndent+"- {{ tpl . $ }}",
+		arguments.itemIndent+"- {{ tpl . $ | quote }}",
 		arguments.itemIndent+"{{- end }}",
 	)
-
-	return append(rendered, arguments.certificateArgumentLines...)
 }
 
 func replaceManagerArguments(

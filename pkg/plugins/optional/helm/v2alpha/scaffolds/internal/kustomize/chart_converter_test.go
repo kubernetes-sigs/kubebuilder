@@ -408,6 +408,40 @@ var _ = Describe("ChartConverter", func() {
 			Expect(matchExpressions).To(Equal([]string{"- key: tier", "  operator: Exists"}))
 		})
 
+		const tier = "tier"
+		It("selects only the pod labels required by matchExpressions", func() {
+			setExpressions(requirement(tier, "Exists"))
+			labels := map[string]string{tier: "backend", teamLabelKey: teamLabelValue}
+			Expect(unstructured.SetNestedStringMap(resources.Deployment.Object, labels,
+				"spec", "template", "metadata", "labels")).To(Succeed())
+
+			service, err := resources.EnsureMetricsService(testProjectName, testNamespaceTestSystem)
+			Expect(err).NotTo(HaveOccurred())
+			selector, _, err := unstructured.NestedStringMap(service.Object, "spec", "selector")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(selector).To(Equal(map[string]string{tier: labels[tier]}))
+		})
+
+		It("uses the manager expression labels alongside matchLabels for the metrics Service", func() {
+			setSelector(map[string]any{teamLabelKey: teamLabelValue},
+				map[string]any{teamLabelKey: teamLabelValue, tier: "controller"})
+			setExpressions(requirement(tier, "In", "controller"))
+
+			service, err := resources.EnsureMetricsService(testProjectName, testNamespaceTestSystem)
+			Expect(err).NotTo(HaveOccurred())
+			selector, _, err := unstructured.NestedStringMap(service.Object, "spec", "selector")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(selector).To(Equal(map[string]string{teamLabelKey: teamLabelValue, tier: "controller"}))
+		})
+
+		It("rejects a fallback metrics Service when no labels can select the manager pods", func() {
+			setExpressions(requirement(tier, "DoesNotExist"))
+			service, err := resources.EnsureMetricsService(testProjectName, testNamespaceTestSystem)
+			Expect(err).To(HaveOccurred())
+			Expect(service).To(BeNil())
+			Expect(resources.Services).To(BeEmpty())
+		})
+
 		It("returns nil when there is no manager Deployment", func() {
 			resources.Deployment = nil
 
@@ -424,6 +458,14 @@ var _ = Describe("ChartConverter", func() {
 			service.SetLabels(labels)
 			return service
 		}
+
+		It("keeps a supplied metrics Service even when manager pod labels are absent", func() {
+			existing := metricsService(nil)
+			resources.Services = append(resources.Services, existing)
+			service, err := resources.EnsureMetricsService(testProjectName, testNamespaceTestSystem)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(service).To(BeIdenticalTo(existing))
+		})
 
 		It("selects by the name and control-plane labels only", func() {
 			service := metricsService(map[string]string{
