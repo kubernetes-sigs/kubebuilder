@@ -100,10 +100,11 @@ func (s *apiScaffolder) Scaffold() error {
 	// Keep track of these values before the update
 	doAPI := s.resource.HasAPI()
 	doController := s.resource.HasController()
-	// True when --force re-runs an API that already uses SSA
+	ssaEnabled := doAPI && s.resource.API.SSA
 	hadSSA := false
-	if res, err := s.config.GetResource(s.resource.GVK); err == nil {
-		hadSSA = res.API != nil && res.API.SSA
+	if ssaEnabled {
+		res, lookupErr := s.config.GetResource(s.resource.GVK)
+		hadSSA = lookupErr == nil && res.API != nil && res.API.SSA
 	}
 
 	if err := s.config.UpdateResource(s.resource); err != nil {
@@ -111,8 +112,6 @@ func (s *apiScaffolder) Scaffold() error {
 	}
 
 	if doAPI {
-		ssaEnabled := s.resource.API != nil && s.resource.API.SSA
-
 		if err := scaffold.Execute(
 			&api.Types{Force: s.force, SkipApplyConfig: !ssaEnabled && s.hasSSAInPackage()},
 			&api.Group{},
