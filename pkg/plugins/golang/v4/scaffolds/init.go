@@ -47,6 +47,9 @@ const (
 	KindVersion = "v0.33.0"
 	// LogtoolsVersion is the sigs.k8s.io/logtools version of the logcheck linter plugin
 	LogtoolsVersion = "v0.11.0"
+	// KubeAPILinterVersion is the sigs.k8s.io/kube-api-linter version of the kubeapilinter linter plugin.
+	// The project has no releases yet, so it is a pseudo-version of its latest commit
+	KubeAPILinterVersion = "v0.0.0-20261030144752-d90122c89087"
 	// CurlImage is the image that the e2e tests use to read the metrics endpoint
 	CurlImage = "curlimages/curl:8.23.0"
 
@@ -188,8 +191,9 @@ func (s *initScaffolder) Scaffold() error {
 		&templates.Agents{CommandName: s.commandName},
 		&templates.Golangci{},
 		&templates.CustomGcl{
-			GolangciLintVersion: GolangciLintVersion,
-			LogtoolsVersion:     LogtoolsVersion,
+			GolangciLintVersion:  GolangciLintVersion,
+			LogtoolsVersion:      LogtoolsVersion,
+			KubeAPILinterVersion: KubeAPILinterVersion,
 		},
 		&e2e.Test{CurlImage: CurlImage},
 		&e2e.WebhookTestUpdater{WireWebhook: false},
