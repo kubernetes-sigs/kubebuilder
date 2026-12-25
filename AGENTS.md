@@ -125,6 +125,15 @@ make lint       # Check only (golangci-lint + yamllint)
 make lint-fix   # Auto-fix Go code
 ```
 
+Never suppress lint findings in scaffolded code. Fix the template and regenerate the project.
+
+In Kubebuilder's own Go code, fix lint findings. Use `//nolint` only in these cases.
+
+- `//nolint:lll` on a `const` that contains boilerplate or on a line with a URL.
+- `//nolint:dupl` on a file that is a near copy of another file.
+- `//nolint:gosec` with a comment explaining why the finding is a false positive.
+- `//nolint:staticcheck` on a Ginkgo or Gomega dot import outside a `_test.go` file.
+
 ### Testing
 ```bash
 make test-unit         # Fast unit tests (./pkg/..., ./test/e2e/utils/...)
@@ -138,11 +147,16 @@ make test              # CI aggregate (all of above + license)
 
 ### PR Title Format (MANDATORY)
 
-PR titles use **emojis** (appear in release notes).
+PR titles become [release notes](RELEASE.md#now-lets-generate-the-changelog).
+Explain what changed for users in one short sentence that stands on its own.
+Avoid repetition and filler such as "Fixed an issue where". The release tool adds the PR number.
 
-Format: `:emoji: [(plugin/version)]: Description`
+Start with an emoji or its shortcode. Put the scope in parentheses followed by a colon.
 
-The `(plugin/version)` scope is optional; omit it for repo-wide or documentation-only changes.
+- Use `(CLI)` for command-line changes and `(API)` for changes to Kubebuilder's Go API.
+- Use `(plugin/version)` for a single plugin. For multiple plugins, list each plugin and
+  version in the same parentheses, separated by a semicolon and a space.
+- Omit the scope for repository-wide changes and general documentation.
 
 **Emojis:**
 - ⚠️ (`:warning:`) - Breaking change
@@ -152,11 +166,16 @@ The `(plugin/version)` scope is optional; omit it for repo-wide or documentation
 - 🌱 (`:seedling:`) - Infrastructure/tests/refactor
 
 **Examples:**
-```
-🐛 Resolve nil pointer panic in scaffold generator
-✨ (helm/v2-alpha): Add cluster-scoped resource support
-📖 (go/v4): Update deployment documentation
-✨ Update dependencies to latest versions
+```text
+🐛 (CLI): Prevent a panic when two plugins define the same flag
+🐛 (API): Return an error when the scaffolder cannot close a file
+🐛 (helm/v2-alpha): Keep webhooks disabled by default when `--webhook-port` is negative
+✨ (helm/v2-alpha): Support cluster-scoped resources
+🐛 (go/v4; helm/v2-alpha): Allow webhook traffic on the manager's listening port
+⚠️ (helm/v2-alpha): Replace `manager.healthProbe.port` with `manager.healthProbeBindAddress`
+📖 (go/v4): Show how to run a controller locally
+📖 Explain how to deploy a controller with Helm
+🌱 Run the Kubebuilder Book examples in CI
 ```
 
 ### Commit Message Format
