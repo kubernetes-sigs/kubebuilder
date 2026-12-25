@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
@@ -572,6 +573,18 @@ type managerArguments struct {
 	certificateArgumentLines []string
 }
 
+// Decode quoted YAML before combining a flag with its separate value.
+func managerArgumentValue(line string) string {
+	value := strings.TrimPrefix(strings.TrimSpace(line), "- ")
+	if strings.HasPrefix(value, "'") || strings.HasPrefix(value, `"`) {
+		var decoded string
+		if yaml.Unmarshal([]byte(value), &decoded) == nil {
+			return decoded
+		}
+	}
+	return value
+}
+
 func findManagerArguments(lines []string, managerStartLine, managerEndLine int) managerArguments {
 	arguments := managerArguments{startLine: -1, endLine: -1}
 	for lineNumber := managerStartLine; lineNumber <= managerEndLine; lineNumber++ {
@@ -615,18 +628,28 @@ func findManagerArguments(lines []string, managerStartLine, managerEndLine int) 
 		}
 
 		argumentLine := strings.TrimRight(lines[lineNumber], "\r")
-		trimmedArgumentLine := strings.TrimSpace(argumentLine)
+		argument := managerArgumentValue(argumentLine)
 		switch {
-		case strings.Contains(trimmedArgumentLine, "--metrics-bind-address"):
+		case strings.Contains(argument, "--metrics-bind-address"):
 			arguments.metricsBindAddressLine = argumentLine
 			arguments.metricsBindAddressIndent, _ = LeadingWhitespace(argumentLine)
-		case strings.Contains(trimmedArgumentLine, "--health-probe-bind-address"):
+		case strings.Contains(argument, "--health-probe-bind-address"):
 			// The chart renders this arg from .Values.manager.healthProbeBindAddress.
 			arguments.healthProbeBindIndent, _ = LeadingWhitespace(argumentLine)
-		case strings.Contains(trimmedArgumentLine, "--webhook-port"):
-			arguments.webhookPortLine = argumentLine
-		case strings.Contains(trimmedArgumentLine, "--webhook-cert-path"),
-			strings.Contains(trimmedArgumentLine, "--metrics-cert-path"):
+		case argument == "--webhook-port", strings.HasPrefix(argument, "--webhook-port="):
+			// Kubernetes expands environment references when the pod starts.
+			value := strings.TrimPrefix(argument, "--webhook-port=")
+			if argument == "--webhook-port" && lineNumber < managerEndLine {
+				value = managerArgumentValue(lines[lineNumber+1])
+			}
+			arguments.webhookPortLine = argumentIndent + "- --webhook-port={{ .Values.webhook.port }}"
+			if strings.Contains(value, "$(") {
+				// YAML single quotes leave the double quotes in Helm's literal brace escapes intact.
+				value = strings.ReplaceAll(value, "'", "''")
+				arguments.webhookPortLine = argumentIndent + "- '--webhook-port=" + value + "'"
+			}
+		case strings.Contains(argument, "--webhook-cert-path"),
+			strings.Contains(argument, "--metrics-cert-path"):
 			arguments.certificateArgumentLines = append(
 				arguments.certificateArgumentLines,
 				argumentLine,

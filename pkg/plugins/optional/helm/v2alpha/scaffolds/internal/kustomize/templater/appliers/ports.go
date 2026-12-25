@@ -92,15 +92,18 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 	return yamlContent
 }
 
+// Match the two port names recognized by the webhook port extractor.
+const webhookPortNamePattern = `webhook(?:-server)?`
+
 // templateManagerContainerPorts receives only the selected container, so identical
 // flags and port names in sidecars remain literal.
 func templateManagerContainerPorts(yamlContent string) string {
-	// Replace containerPort for webhook-server with template (matches any numeric port).
 	// kustomize sorts the keys of a port, so a hostIP or hostPort comes between containerPort
 	// and name, and is kept as it is.
-	if strings.Contains(yamlContent, "webhook-server") {
+	if strings.Contains(yamlContent, "name: webhook") {
 		yamlContent = regexp.MustCompile(
-			`(?m)(\s*- )?containerPort:\s*\d+((?:\s*\n\s*host(?:IP|Port):[^\n]*)*\s*\n\s*name:\s*webhook-server)`).
+			`(?m)(\s*- )?containerPort:\s*\d+((?:\s*\n\s*host(?:IP|Port):[^\n]*)*\s*\n\s*name:\s*`+
+				webhookPortNamePattern+`)$`).
 			ReplaceAllString(yamlContent, "${1}containerPort: {{ .Values.webhook.port }}${2}")
 		yamlContent = makeWebhookContainerPortConditional(yamlContent)
 	}
@@ -110,14 +113,14 @@ func templateManagerContainerPorts(yamlContent string) string {
 	yamlContent = regexp.MustCompile(`--metrics-bind-address=(\[[^\]]*\]|[^\s:]*):([0-9]+)`).
 		ReplaceAllString(yamlContent, "--metrics-bind-address=$1:{{ .Values.metrics.port }}")
 
-	// Replace --webhook-port with templated version. Port -1 is the disabled branch and stays as is.
-	yamlContent = regexp.MustCompile(`--webhook-port=[1-9][0-9]*`).
+	// Match a complete port so Kubernetes can still expand values such as 9$(PORT_SUFFIX).
+	yamlContent = regexp.MustCompile(`(?m)--webhook-port=[1-9][0-9]*$`).
 		ReplaceAllString(yamlContent, "--webhook-port={{ .Values.webhook.port }}")
 
 	return yamlContent
 }
 
-// makeWebhookContainerPortConditional renders the webhook-server container port only when
+// makeWebhookContainerPortConditional renders the webhook container port only when
 // webhook.enabled is true, since the manager does not listen on it otherwise. kustomize sorts
 // an appProtocol before containerPort and a hostIP or hostPort before name, so the port item
 // may start with appProtocol and carry host fields before its name.
@@ -127,7 +130,7 @@ func makeWebhookContainerPortConditional(yamlContent string) string {
 	}
 	portPattern := regexp.MustCompile(`(?m)^([ \t]+)- (?:appProtocol: [^\n]*\n[ \t]+)?containerPort: ` +
 		`\{\{ \.Values\.webhook\.port \}\}(?:\n[ \t]+host(?:IP|Port): [^\n]*)*` +
-		`\n[ \t]+name: webhook-server(?:\n[ \t]+protocol: \w+)?$`)
+		`\n[ \t]+name: ` + webhookPortNamePattern + `(?:\n[ \t]+protocol: \w+)?$`)
 	return portPattern.ReplaceAllStringFunc(yamlContent, func(match string) string {
 		indent, _ := LeadingWhitespace(match)
 		return fmt.Sprintf("%s{{- if .Values.webhook.enabled }}\n%s\n%s{{- end }}", indent, match, indent)

@@ -691,7 +691,7 @@ func (f *HelmValues) addWebhookSection(buf *bytes.Buffer) {
 	port := 9443
 	enabled := false
 	if f.Extraction != nil {
-		enabled = f.Extraction.Features.HasWebhooks
+		enabled = f.Extraction.Features.HasWebhooks && !f.Extraction.Features.WebhookDisabled
 		if f.Extraction.Features.WebhookPort > 0 {
 			port = f.Extraction.Features.WebhookPort
 		}
