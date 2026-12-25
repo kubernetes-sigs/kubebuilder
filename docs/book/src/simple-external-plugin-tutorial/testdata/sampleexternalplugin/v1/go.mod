@@ -4,7 +4,7 @@ go 1.26.7
 
 require (
 	github.com/onsi/ginkgo/v2 v2.39.1
-	github.com/onsi/gomega v1.47.1
+	github.com/onsi/gomega v1.47.2
 	github.com/spf13/pflag v1.1.0
 	sigs.k8s.io/kubebuilder/v4 v4.16.0
 )
