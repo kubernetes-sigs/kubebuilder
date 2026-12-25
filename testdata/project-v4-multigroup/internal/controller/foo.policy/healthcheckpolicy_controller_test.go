@@ -17,8 +17,6 @@ limitations under the License.
 package foopolicy
 
 import (
-	"context"
-
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -37,15 +35,13 @@ var _ = Describe("HealthCheckPolicy Controller", func() {
 			resourceNamespace = "default"
 		)
 
-		ctx := context.Background()
-
 		typeNamespacedName := types.NamespacedName{
 			Name:      resourceName,
 			Namespace: resourceNamespace,
 		}
 		healthcheckpolicy := &foopolicyv1.HealthCheckPolicy{}
 
-		BeforeEach(func() {
+		BeforeEach(func(ctx SpecContext) {
 			By("creating the custom resource for the Kind HealthCheckPolicy")
 			err := k8sClient.Get(ctx, typeNamespacedName, healthcheckpolicy)
 			if err != nil && errors.IsNotFound(err) {
@@ -60,7 +56,7 @@ var _ = Describe("HealthCheckPolicy Controller", func() {
 			}
 		})
 
-		AfterEach(func() {
+		AfterEach(func(ctx SpecContext) {
 			// TODO(user): Cleanup logic after each test, like removing the resource instance.
 			// envtest runs no controllers and no garbage collector. If your controller adds a finalizer
 			// or creates other resources, remove the finalizer and delete those resources here.
@@ -74,7 +70,7 @@ var _ = Describe("HealthCheckPolicy Controller", func() {
 				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
 			}
 		})
-		It("should successfully reconcile the resource", func() {
+		It("should successfully reconcile the resource", func(ctx SpecContext) {
 			By("Reconciling the created resource")
 			controllerReconciler := &HealthCheckPolicyReconciler{
 				Client: k8sClient,

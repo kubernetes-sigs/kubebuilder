@@ -70,9 +70,6 @@ package controller
 {{end}}
 
 import (
-	{{ if .DoAPI -}}
-	"context"
-	{{- end }}
 	. "github.com/onsi/ginkgo/v2"
 	{{ if .DoAPI -}}
 
@@ -96,15 +93,13 @@ var _ = Describe("{{ .Resource.Kind }} Controller", func() {
 			resourceNamespace     = "default"
 		)
 
-		ctx := context.Background()
-
 		typeNamespacedName := types.NamespacedName{
 			Name:      resourceName,
 			Namespace: resourceNamespace,
 		}
 		{{ lower .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
 
-		BeforeEach(func() {
+		BeforeEach(func(ctx SpecContext) {
 			By("creating the custom resource for the Kind {{ .Resource.Kind }}")
 			err := k8sClient.Get(ctx, typeNamespacedName, {{ lower .Resource.Kind }})
 			if err != nil && errors.IsNotFound(err) {
@@ -119,7 +114,7 @@ var _ = Describe("{{ .Resource.Kind }} Controller", func() {
 			}
 		})
 
-		AfterEach(func() {
+		AfterEach(func(ctx SpecContext) {
 			// TODO(user): Cleanup logic after each test, like removing the resource instance.
 			// envtest runs no controllers and no garbage collector. If your controller adds a finalizer
 			// or creates other resources, remove the finalizer and delete those resources here.
@@ -134,7 +129,7 @@ var _ = Describe("{{ .Resource.Kind }} Controller", func() {
 			}
 		})
 		{{- end }}
-		It("should successfully reconcile the resource", func() {
+		It("should successfully reconcile the resource", func({{ if .DoAPI }}ctx SpecContext{{ end }}) {
 			{{ if .DoAPI -}}
 			By("Reconciling the created resource")
 			controllerReconciler := &{{ .Resource.Kind }}Reconciler{
