@@ -51,7 +51,7 @@ func conversionCRD() *unstructured.Unstructured {
 
 var _ = Describe("AddConditionalWrappers", func() {
 	It("rejects disabling a webhook required by CRD conversion", func() {
-		result := AddConditionalWrappers("kind: CustomResourceDefinition\n", conversionCRD(), "test-project", false)
+		result := AddConditionalWrappers("kind: CustomResourceDefinition\n", conversionCRD(), "test-project", false, false)
 
 		Expect(result).To(ContainSubstring(`{{- if and .Values.crd.enabled (not .Values.webhook.enabled) }}`))
 		Expect(result).To(ContainSubstring(
@@ -60,7 +60,7 @@ var _ = Describe("AddConditionalWrappers", func() {
 	})
 
 	It("does not require a webhook when conversion CRDs are disabled", func() {
-		result := AddConditionalWrappers("kind: CustomResourceDefinition\n", conversionCRD(), "test-project", false)
+		result := AddConditionalWrappers("kind: CustomResourceDefinition\n", conversionCRD(), "test-project", false, false)
 
 		Expect(result).To(ContainSubstring(".Values.crd.enabled"))
 		Expect(result).To(ContainSubstring(".Values.webhook.enabled"))
@@ -69,7 +69,7 @@ var _ = Describe("AddConditionalWrappers", func() {
 
 	It("keeps custom serving certificates under the cert-manager conditional", func() {
 		result := AddConditionalWrappers(
-			"kind: Certificate\n", certificate("test-project-custom-serving-cert"), "test-project", false)
+			"kind: Certificate\n", certificate("test-project-custom-serving-cert"), "test-project", false, false)
 
 		Expect(result).To(ContainSubstring("{{- if .Values.certManager.enabled }}"))
 		Expect(result).NotTo(ContainSubstring(".Values.webhook.enabled"))
@@ -77,7 +77,7 @@ var _ = Describe("AddConditionalWrappers", func() {
 
 	It("gates the metrics policy on both networkPolicy.enabled and metrics.enabled", func() {
 		result := AddConditionalWrappers(
-			"kind: NetworkPolicy\n", networkPolicy("test-project-allow-metrics-traffic"), "test-project", false)
+			"kind: NetworkPolicy\n", networkPolicy("test-project-allow-metrics-traffic"), "test-project", false, false)
 
 		Expect(result).To(ContainSubstring(
 			"{{- if and .Values.networkPolicy.enabled .Values.metrics.enabled }}"))
@@ -86,7 +86,7 @@ var _ = Describe("AddConditionalWrappers", func() {
 
 	It("gates the webhook policy on both networkPolicy.enabled and webhook.enabled", func() {
 		result := AddConditionalWrappers(
-			"kind: NetworkPolicy\n", networkPolicy("test-project-allow-webhook-traffic"), "test-project", false)
+			"kind: NetworkPolicy\n", networkPolicy("test-project-allow-webhook-traffic"), "test-project", false, false)
 
 		Expect(result).To(ContainSubstring(
 			"{{- if and .Values.networkPolicy.enabled .Values.webhook.enabled }}"))
@@ -95,7 +95,7 @@ var _ = Describe("AddConditionalWrappers", func() {
 
 	It("gates a custom policy on networkPolicy.enabled only", func() {
 		result := AddConditionalWrappers(
-			"kind: NetworkPolicy\n", networkPolicy("test-project-allow-dns-traffic"), "test-project", false)
+			"kind: NetworkPolicy\n", networkPolicy("test-project-allow-dns-traffic"), "test-project", false, false)
 
 		Expect(result).To(ContainSubstring("{{- if .Values.networkPolicy.enabled }}"))
 		Expect(result).NotTo(ContainSubstring(".Values.metrics.enabled"))
@@ -104,7 +104,7 @@ var _ = Describe("AddConditionalWrappers", func() {
 
 	It("does not classify a custom policy with an unrelated prefix as scaffolded", func() {
 		result := AddConditionalWrappers(
-			"kind: NetworkPolicy\n", networkPolicy("team-allow-metrics-traffic"), "test-project", false)
+			"kind: NetworkPolicy\n", networkPolicy("team-allow-metrics-traffic"), "test-project", false, false)
 
 		Expect(result).To(ContainSubstring("{{- if .Values.networkPolicy.enabled }}"))
 		Expect(result).NotTo(ContainSubstring(".Values.metrics.enabled"))
@@ -112,7 +112,7 @@ var _ = Describe("AddConditionalWrappers", func() {
 
 	It("gates a policy whose name only resembles the scaffolded ones on networkPolicy.enabled only", func() {
 		for _, name := range []string{"test-project-disallow-metrics-traffic", "test-project-disallow-webhook-traffic"} {
-			result := AddConditionalWrappers("kind: NetworkPolicy\n", networkPolicy(name), "test-project", false)
+			result := AddConditionalWrappers("kind: NetworkPolicy\n", networkPolicy(name), "test-project", false, false)
 
 			Expect(result).To(ContainSubstring("{{- if .Values.networkPolicy.enabled }}"))
 			Expect(result).NotTo(ContainSubstring(".Values.metrics.enabled"))
@@ -124,8 +124,25 @@ var _ = Describe("AddConditionalWrappers", func() {
 		np := networkPolicy("custom-policy")
 		np.SetAPIVersion("acme.io/v1")
 
-		result := AddConditionalWrappers("kind: NetworkPolicy\n", np, "test-project", false)
+		result := AddConditionalWrappers("kind: NetworkPolicy\n", np, "test-project", false, false)
 
 		Expect(result).NotTo(ContainSubstring(".Values.networkPolicy.enabled"))
 	})
+})
+
+var _ = Describe("HandleServiceConditionalWrappers", func() {
+	const service = "kind: Service\n"
+
+	DescribeTable("wraps a Service in the condition of what it serves",
+		func(name string, isWebhookService bool, want string) {
+			Expect(HandleServiceConditionalWrappers(service, name, isWebhookService)).To(Equal(want))
+		},
+		Entry("the webhook Service, whatever its name is", "test-project-hooks", true,
+			"{{- if .Values.webhook.enabled }}\n"+service+"{{- end }}\n"),
+		Entry("the webhook Service, also when it is named as a metrics Service", "test-project-metrics-service", true,
+			"{{- if .Values.webhook.enabled }}\n"+service+"{{- end }}\n"),
+		Entry("a metrics Service", "test-project-controller-manager-metrics-service", false,
+			"{{- if .Values.metrics.enabled }}\n"+service+"{{- end }}\n"),
+		Entry("another Service whose name ends with -webhook-service", "sailor-webhook-service", false, service),
+	)
 })

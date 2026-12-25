@@ -2076,6 +2076,152 @@ spec:
 		Expect(selectorAt(deployment, "spec", "selector").Matches(labels.Set(pods))).To(BeTrue())
 	})
 
+	// The webhook configurations name the webhook Service, so the chart finds it whatever its name is.
+	It("applies the webhook values to a webhook Service with any name, and not to a Service of other pods",
+		func() {
+			hooksService := samplePrefix + "hooks"
+			manifests := strings.ReplaceAll(project(samplePrefix, withoutPrometheus, "", `apiVersion: v1
+kind: Service
+metadata:
+  name: sailor-webhook-service
+spec:
+  ports:
+  - port: 443
+    targetPort: 8080
+  selector:
+    app: sailor
+`), samplePrefix+"webhook-service", hooksService)
+			generate(manifests, true)
+
+			templates := filepath.Join(tmpDir, "dist", "chart", "templates")
+			serviceFile, err := os.ReadFile(filepath.Join(templates, "webhook", "hooks.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(serviceFile)).To(HavePrefix("{{- if .Values.webhook.enabled }}\n"))
+			otherFile, err := os.ReadFile(filepath.Join(templates, "extras", "sailor-webhook-service.yaml"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(otherFile)).NotTo(ContainSubstring(".Values.webhook"))
+
+			rendered := decodeStrict(template(setFlag, "webhook.port=9555"))
+			service := objectNamed(rendered, kindService, "hooks")
+			ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(9555))))
+			other := objectNamed(rendered, kindService, "sailor-webhook-service")
+			ports, _, _ = unstructured.NestedSlice(other.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(8080))))
+
+			// The serving certificate is for the name that the chart renders for the Service.
+			certificate := objectNamed(rendered, "Certificate", "serving-cert")
+			dnsNames, _, _ := unstructured.NestedStringSlice(certificate.Object, "spec", "dnsNames")
+			Expect(dnsNames).To(Equal([]string{
+				service.GetName() + ".captain-system.svc", service.GetName() + ".captain-system.svc.cluster.local",
+			}))
+			Expect(service.GetName()).To(HavePrefix(releaseName), "the Service name does not follow the release")
+		})
+
+	// The webhook server, the port of the Service that the webhooks call and the NetworkPolicy use
+	// one port. Another port of the Service is not a port of the webhook server.
+	DescribeTable("gives one webhook port to the manager, the webhook Service and the NetworkPolicy",
+		func(args []string, want int) {
+			const webhookPort = "  - port: 443\n    protocol: TCP\n    targetPort: 9443\n"
+			manifests := strings.ReplaceAll(project(samplePrefix, withoutPrometheus, "", ""),
+				samplePrefix+"webhook-service", samplePrefix+"hooks")
+			Expect(manifests).To(ContainSubstring(webhookPort))
+			manifests = strings.Replace(manifests, webhookPort,
+				"  - name: admin\n    port: 8080\n    targetPort: 8080\n"+webhookPort, 1)
+			rendered := render(manifests, append([]string{setFlag, enableNetworkPolicy}, args...)...)
+
+			manager := containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")
+			service, hasService := findRendered(rendered, kindService, "hooks")
+			policy, hasPolicy := findRendered(rendered, "NetworkPolicy", "allow-webhook-traffic")
+			if want == 0 {
+				Expect(manager["args"]).To(ContainElement("--webhook-port=-1"))
+				Expect(manager["ports"]).NotTo(ContainElement(HaveKeyWithValue("name", "webhook-server")))
+				Expect(hasService).To(BeFalse(), "the webhook Service renders without webhooks")
+				Expect(hasPolicy).To(BeFalse(), "the webhook NetworkPolicy renders without webhooks")
+				Expect(objectsOfKind(rendered, "ValidatingWebhookConfiguration")).To(BeEmpty())
+				return
+			}
+			Expect(manager["args"]).To(ContainElement("--webhook-port=" + strconv.Itoa(want)))
+			Expect(manager["ports"]).To(ContainElement(And(
+				HaveKeyWithValue("name", "webhook-server"), HaveKeyWithValue("containerPort", BeEquivalentTo(want)))))
+			Expect(hasService).To(BeTrue(), "no webhook Service in the render")
+			ports, _, _ := unstructured.NestedSlice(service.Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(
+				And(HaveKeyWithValue("port", BeEquivalentTo(8080)), HaveKeyWithValue("targetPort", BeEquivalentTo(8080))),
+				And(HaveKeyWithValue("port", BeEquivalentTo(443)), HaveKeyWithValue("targetPort", BeEquivalentTo(want))),
+			))
+			Expect(hasPolicy).To(BeTrue(), "no webhook NetworkPolicy in the render")
+			ingress, _, _ := unstructured.NestedSlice(policy.Object, "spec", "ingress")
+			Expect(ingress).To(ConsistOf(HaveKeyWithValue("ports",
+				ConsistOf(HaveKeyWithValue("port", BeEquivalentTo(want))))))
+		},
+		Entry("the port of config/, which is the default of webhook.port", nil, 9443),
+		Entry("the port that webhook.port sets", []string{setFlag, "webhook.port=9444"}, 9444),
+		// The chart refuses to install the CRD with a conversion webhook without the webhooks.
+		Entry("no port when webhook.enabled is false",
+			[]string{setFlag, "webhook.enabled=false", setFlag, "crd.enabled=false"}, 0),
+	)
+
+	// Each Service of the manager that a webhook calls is a webhook Service. The second one is called
+	// on its own port, and its webhook sets a timeout: the manifests have numbers in the webhooks.
+	It("applies the webhook values to every Service of the manager that a webhook calls", func() {
+		secondService := samplePrefix + "second-hooks"
+		generate(project(samplePrefix, withoutPrometheus, "", "")+`---
+apiVersion: v1
+kind: Service
+metadata:
+  name: `+secondService+`
+  namespace: `+samplePrefix+`system
+spec:
+  ports:
+  - port: 8443
+    targetPort: 9443
+  selector:
+    control-plane: controller-manager
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: `+samplePrefix+`second
+webhooks:
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: `+secondService+`
+      namespace: `+samplePrefix+`system
+      path: /validate-second
+      port: 8443
+  name: vsecond.kb.io
+  sideEffects: None
+  timeoutSeconds: 10
+`, true)
+
+		templates := filepath.Join(tmpDir, "dist", "chart", "templates", "webhook")
+		for _, file := range []string{"webhook-service.yaml", "second-hooks.yaml"} {
+			content, err := os.ReadFile(filepath.Join(templates, file))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(content)).To(HavePrefix("{{- if .Values.webhook.enabled }}\n"))
+		}
+
+		rendered := decodeStrict(template(setFlag, "webhook.port=9444"))
+		for _, name := range []string{"webhook-service", "second-hooks"} {
+			ports, _, _ := unstructured.NestedSlice(objectNamed(rendered, kindService, name).Object, "spec", "ports")
+			Expect(ports).To(ConsistOf(HaveKeyWithValue("targetPort", BeEquivalentTo(9444))), name)
+		}
+		second := objectNamed(rendered, "ValidatingWebhookConfiguration", "second")
+		webhooks, _, _ := unstructured.NestedSlice(second.Object, "webhooks")
+		Expect(webhooks).To(ConsistOf(HaveKeyWithValue("clientConfig", HaveKeyWithValue("service", And(
+			HaveKeyWithValue("name", objectNamed(rendered, kindService, "second-hooks").GetName()),
+			HaveKeyWithValue("port", BeEquivalentTo(8443)))))))
+
+		rendered = decodeStrict(template(setFlag, "webhook.enabled=false", setFlag, "crd.enabled=false"))
+		for _, name := range []string{"webhook-service", "second-hooks"} {
+			_, found := findRendered(rendered, kindService, name)
+			Expect(found).To(BeFalse(), "the Service %s renders without webhooks", name)
+		}
+	})
+
 	// The docs show the escaped key in single quotes, so the shell keeps the backslashes for Helm.
 	It("reads the quoted --set argument of the docs as one annotation key", func() {
 		generate(project(samplePrefix, withoutPrometheus, "", ""), true)

@@ -17,6 +17,7 @@ limitations under the License.
 package extractor
 
 import (
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -98,13 +99,12 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 
 		// The webhook server listens on the Service targetPort (the pod port), not the exposed 443.
 		if !webhookPortFromDeployment {
-			for _, svc := range resources.Services {
-				name := svc.GetName()
-				if strings.HasSuffix(name, "-webhook-service") {
-					if port := extractTargetPortFromService(svc); port > 0 {
-						features.WebhookPort = port
-					}
-					break
+			webhookServices := FindWebhookServices(resources.Services, resources.WebhookConfigurations,
+				resources.CustomResourceDefinitions, resources.Deployment, namePrefix, managerNamespace)
+			if len(webhookServices) > 0 {
+				first := webhookServices[0]
+				if port := extractWebhookTargetPort(first.Service, first.CalledPorts); port > 0 {
+					features.WebhookPort = port
 				}
 			}
 		}
@@ -203,6 +203,41 @@ func extractTargetPortFromService(svc *unstructured.Unstructured) int {
 
 	port, _ := toInt(firstPort["port"])
 	return port
+}
+
+// extractWebhookTargetPort returns the numeric targetPort of the first port of svc that the webhooks
+// call, one of calledPorts. When svc has no such port, as when no webhook names it, it reads the
+// first port.
+func extractWebhookTargetPort(svc *unstructured.Unstructured, calledPorts []int) int {
+	// Read without a copy: a copy fails for a number that is not an int64 or a float64.
+	field, _, _ := unstructured.NestedFieldNoCopy(svc.Object, "spec", "ports")
+	ports, _ := field.([]any)
+	numbered := false
+	for _, item := range ports {
+		entry, isMap := item.(map[string]any)
+		port, isNumber := toInt(entry["port"])
+		if !isMap || !isNumber || !slices.Contains(calledPorts, port) {
+			continue
+		}
+		numbered = true
+		// The API server calls a webhook over TCP, which is also the protocol of a port that sets none.
+		if protocol, _ := entry["protocol"].(string); protocol != "" && protocol != "TCP" {
+			continue
+		}
+		if _, named := entry["targetPort"].(string); named {
+			return 0
+		}
+		if targetPort, isNumber := toInt(entry["targetPort"]); isNumber && targetPort > 0 {
+			return targetPort
+		}
+		return port
+	}
+	// A port has the number that the webhooks call, but not over TCP: the chart leaves the ports of
+	// the Service as config/ has them, so they say nothing about webhook.port.
+	if numbered {
+		return 0
+	}
+	return extractTargetPortFromService(svc)
 }
 
 func hasConversionWebhooks(crds []*unstructured.Unstructured) bool {

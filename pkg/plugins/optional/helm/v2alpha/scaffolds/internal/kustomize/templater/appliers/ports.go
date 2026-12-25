@@ -19,6 +19,7 @@ package appliers
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,22 +34,98 @@ func IsScaffoldedPolicyName(name, detectedPrefix, policy string) bool {
 	return name == policy || (detectedPrefix != "" && name == detectedPrefix+"-"+policy)
 }
 
+// webhookTargetPortRegex matches a targetPort whose whole value is a number. A named port can start
+// with a digit, such as 9tls, and stays as config/ has it.
+var webhookTargetPortRegex = regexp.MustCompile(`(?m)^(\s*(?:- )?)targetPort:[ \t]*\d+[ \t]*$`)
+
+// TemplateWebhookServicePorts makes the targetPort of the webhook Service follow webhook.port.
+// calledPorts are the ports of the Service that the webhooks call: only those ports get the value,
+// so another port of the Service, such as one for an admin endpoint, stays as config/ has it. The
+// webhooks call over TCP, so a port with the same number and another protocol stays too. A
+// called port without a targetPort, which sends traffic to the port it exposes, gets one. A named
+// targetPort stays. Every numeric targetPort gets the value when no called port is known or the
+// Service has none of them. The port that the Service exposes stays as config/ has it.
+func TemplateWebhookServicePorts(yamlContent string, calledPorts []int) string {
+	const webhookTargetPort = "targetPort: {{ .Values.webhook.port }}"
+	calledLines := make([]string, 0, len(calledPorts))
+	for _, port := range calledPorts {
+		calledLines = append(calledLines, "port: "+strconv.Itoa(port))
+	}
+	lines := strings.Split(yamlContent, "\n")
+	result := make([]string, 0, len(lines)+len(calledPorts))
+	// everyPort is the result when no called port is known or the Service has none of them.
+	everyPort := make([]string, 0, len(lines))
+	templated := false
+	// The ports are the items of spec.ports. Other text with the same words, such as the lines of an
+	// annotation, stays.
+	inPorts := false
+	for start := 0; start < len(lines); {
+		end := start + 1
+		isPort := inPorts && strings.HasPrefix(lines[start], servicePortItem)
+		for isPort && end < len(lines) && strings.HasPrefix(lines[end], servicePortKeys) {
+			end++
+		}
+		inPorts = isPort || lines[start] == servicePortsKey
+		// A port without a protocol is a TCP port.
+		numbered, isTCP, hasTargetPort := false, true, false
+		for _, line := range lines[start:end] {
+			key := strings.TrimPrefix(strings.TrimSpace(line), "- ")
+			numbered = numbered || isPort && slices.Contains(calledLines, key)
+			hasTargetPort = hasTargetPort || strings.HasPrefix(key, "targetPort:")
+			if protocol, found := strings.CutPrefix(key, "protocol:"); found {
+				isTCP = strings.TrimSpace(protocol) == "TCP"
+			}
+		}
+		called := numbered && isTCP
+		for _, line := range lines[start:end] {
+			withValue := webhookTargetPortRegex.ReplaceAllString(line, "${1}"+webhookTargetPort)
+			if isPort {
+				everyPort = append(everyPort, withValue)
+			} else {
+				everyPort = append(everyPort, line)
+			}
+			if called {
+				line = withValue
+			}
+			result = append(result, line)
+		}
+		if called && !hasTargetPort {
+			result = append(result, servicePortKeys+webhookTargetPort)
+		}
+		// A called port of another protocol still means the called ports are known.
+		templated = templated || numbered
+		start = end
+	}
+	if templated {
+		return strings.Join(result, "\n")
+	}
+	return strings.Join(everyPort, "\n")
+}
+
+// The lines of the ports of a Service, as sigs.k8s.io/yaml writes them: the spec.ports key, the first
+// key of a port, and the indentation of its other keys.
+const (
+	servicePortsKey = "  ports:"
+	servicePortItem = "  - "
+	servicePortKeys = "    "
+)
+
 // TemplatePorts templates port numbers for Services, Deployments, and NetworkPolicies using values.yaml.
 func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, detectedPrefix string) string {
 	if resource.GetKind() == common.KindDeployment {
 		return withBlockScalarsHidden(yamlContent, func(content string) string {
-			content = applyToManagerContainer(content, ManagerContainerNameOf(resource), templateManagerContainerPorts)
-			return templateHealthProbePort(content, resource)
+			return applyToManagerContainer(content, ManagerContainerNameOf(resource), func(manager string) string {
+				return templateHealthProbePort(templateManagerContainerPorts(manager), resource)
+			})
 		})
 	}
 
 	resourceName := resource.GetName()
 	resourceKind := resource.GetKind()
 
-	// Use suffix matching to avoid false positives when project name contains "webhook"
-	isWebhook := (resourceKind == common.KindService && strings.HasSuffix(resourceName, "-webhook-service")) ||
-		(resourceKind == common.KindNetworkPolicy &&
-			IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-webhook-traffic"))
+	// The webhook Service has its own step: see TemplateWebhookServicePorts.
+	isWebhook := resourceKind == common.KindNetworkPolicy &&
+		IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-webhook-traffic")
 
 	// Use suffix matching to avoid false positives when project name contains "metrics"
 	isMetrics := (resourceKind == common.KindService &&
@@ -59,13 +136,7 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 
 	// Template webhook ports
 	if isWebhook {
-		if resourceKind == common.KindNetworkPolicy {
-			return templateNetworkPolicyIngressPort(yamlContent, "{{ .Values.webhook.port }}")
-		}
-
-		// Replace targetPort with webhook.port template (matches any numeric port)
-		yamlContent = regexp.MustCompile(`(\s*)targetPort:\s*\d+`).
-			ReplaceAllString(yamlContent, "${1}targetPort: {{ .Values.webhook.port }}")
+		return templateNetworkPolicyIngressPort(yamlContent, "{{ .Values.webhook.port }}")
 	}
 
 	// Template metrics ports
@@ -187,21 +258,13 @@ const healthProbeEnabledCondition = `{{- if ne (toString .Values.manager.healthP
 // The "health" containerPort takes the port of the address, and the probes that reach the
 // health probe server point at that named port, or at the same port when the container does
 // not declare it. The port and the probes are rendered only while the server is on.
-// Only the manager container is changed, so a sidecar keeps its own ports and probes.
+// manager is the text of the manager container only, so a sidecar keeps its own ports and probes.
 //
 // resource is the Deployment as kustomize rendered it. When its manager does not pass
 // --health-probe-bind-address, the manager listens on the default in its cmd/main.go, and
 // the manifest's "health" port (or its probes) says which port that is.
-func templateHealthProbePort(yamlContent string, resource *unstructured.Unstructured) string {
-	containerName := ManagerContainerNameOf(resource)
-	start, end := FindManagerContainerRange(yamlContent, containerName)
-	if start < 0 {
-		return yamlContent
-	}
-	lines := strings.Split(yamlContent, "\n")
-	manager := strings.Join(lines[start:end+1], "\n")
-
-	healthProbe := readManagerHealthProbe(resource, containerName)
+func templateHealthProbePort(manager string, resource *unstructured.Unstructured) string {
+	healthProbe := readManagerHealthProbe(resource, ManagerContainerNameOf(resource))
 	portTemplate := healthProbePortTemplate(healthProbe.defaultPort())
 
 	// containerPort for the port named "health". kustomize sorts the keys of a port, so a
@@ -222,12 +285,7 @@ func templateHealthProbePort(yamlContent string, resource *unstructured.Unstruct
 		manager = makeHealthContainerPortConditional(manager, portTemplate)
 		manager = makeHealthProbesConditional(manager, probePort)
 	}
-
-	result := make([]string, 0, len(lines))
-	result = append(result, lines[:start]...)
-	result = append(result, strings.Split(manager, "\n")...)
-	result = append(result, lines[end+1:]...)
-	return strings.Join(result, "\n")
+	return manager
 }
 
 // managerHealthProbe is what the manager container of the kustomize output says about its

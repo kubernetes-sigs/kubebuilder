@@ -17,6 +17,7 @@ limitations under the License.
 package kustomize
 
 import (
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -31,6 +32,14 @@ import (
 // This categorization determines how resources are organized in the final Helm chart templates.
 type ResourceCategorizer struct {
 	resources *ParsedResources
+	// webhookServices are the webhook Services of the manager, which AddWebhookService gave.
+	webhookServices []*unstructured.Unstructured
+}
+
+// AddWebhookService adds a webhook Service of the manager. Only those Services go to the webhook
+// group, whatever their names are.
+func (c *ResourceCategorizer) AddWebhookService(service *unstructured.Unstructured) {
+	c.webhookServices = append(c.webhookServices, service)
 }
 
 // NewResourceCategorizer creates a new resource categorizer.
@@ -155,15 +164,10 @@ func (c *ResourceCategorizer) collectNetworkPolicyResources() []*unstructured.Un
 	return c.resources.NetworkPolicies
 }
 
-// isWebhookService determines if a service is webhook-related.
-// It verifies the KIND is "Service" and name ends with "webhook-service" suffix.
-// Suffix matching avoids false positives when project names contain "webhook".
+// isWebhookService determines if a service is a webhook Service of the manager: one that
+// AddWebhookService gave.
 func (c *ResourceCategorizer) isWebhookService(service *unstructured.Unstructured) bool {
-	if service.GetKind() != common.KindService {
-		return false
-	}
-	serviceName := service.GetName()
-	return strings.HasSuffix(serviceName, "webhook-service")
+	return slices.Contains(c.webhookServices, service)
 }
 
 // isMetricsService determines if a service is metrics-related.
@@ -171,6 +175,10 @@ func (c *ResourceCategorizer) isWebhookService(service *unstructured.Unstructure
 // Suffix matching avoids false positives when project names contain "metrics".
 func (c *ResourceCategorizer) isMetricsService(service *unstructured.Unstructured) bool {
 	if service.GetKind() != common.KindService {
+		return false
+	}
+	// One Service goes to one group: a webhook Service is not a metrics Service, whatever its name is.
+	if c.isWebhookService(service) {
 		return false
 	}
 	serviceName := service.GetName()

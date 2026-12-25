@@ -90,14 +90,14 @@ func SubstituteNamespace(
 	return yamlContent
 }
 
-// SubstituteCertificateDNSNames replaces hardcoded DNS names in certificates with proper service templates.
+// SubstituteCertificateDNSNames replaces hardcoded DNS names in the metrics certificate with proper
+// service templates. SubstituteWebhookServiceHost does that for the webhook Service.
 func SubstituteCertificateDNSNames(
 	detectedPrefix, chartName string, yamlContent string, resource *unstructured.Unstructured,
 ) string {
 	name := resource.GetName()
 
 	isMetricsCert := strings.HasSuffix(name, "-metrics-certs") || strings.HasSuffix(name, "-metrics-cert")
-	isServingCert := strings.HasSuffix(name, "-serving-cert")
 
 	if isMetricsCert {
 		metricsServiceTemplate := "{{ include \"" + chartName + ".resourceName\" " +
@@ -112,13 +112,54 @@ func SubstituteCertificateDNSNames(
 
 		hardcodedMetricsService := detectedPrefix + "-controller-manager-metrics-service"
 		yamlContent = strings.ReplaceAll(yamlContent, hardcodedMetricsService, metricsServiceTemplate)
-	} else if isServingCert {
-		hardcodedWebhookServiceShort := detectedPrefix + "-webhook-service"
-		webhookServiceTemplate := ResourceNameTemplate(chartName, "webhook-service")
-		yamlContent = strings.ReplaceAll(yamlContent, hardcodedWebhookServiceShort, webhookServiceTemplate)
 	}
 
 	return yamlContent
+}
+
+// SubstituteWebhookServiceHost replaces the name of the webhook Service in the DNS names of a
+// Certificate with the name that the chart renders for that Service, so the serving certificate is
+// valid for the Service of every release. webhookServiceName and webhookServiceNamespace are the
+// name and the namespace of the Service in config/: a DNS name of a Service with that name in
+// another namespace stays as config/ has it. A DNS name that is the Service name alone is of the
+// namespace of the Certificate, so it gets the rendered name only when inServiceNamespace tells that
+// the Certificate is in the namespace of the Service. The chart replaces the resource prefix with the
+// release name, and renders a name without that prefix as config/ has it. It runs before
+// SubstituteNamespace, which replaces the namespace.
+func SubstituteWebhookServiceHost(
+	detectedPrefix, chartName, webhookServiceName, webhookServiceNamespace, yamlContent string,
+	resource *unstructured.Unstructured, inServiceNamespace bool,
+) string {
+	suffix, hasPrefix := strings.CutPrefix(webhookServiceName, detectedPrefix+"-")
+	if resource.GetKind() != common.KindCertificate || !hasPrefix {
+		return yamlContent
+	}
+	// A DNS name is an item of dnsNames that is the Service name, a dot and its namespace, or starts
+	// with them and a dot. Another list of the Certificate, such as the organizations of its subject,
+	// stays.
+	host := webhookServiceName + "." + webhookServiceNamespace
+	renderedName := ResourceNameTemplate(chartName, suffix)
+	rendered := renderedName + "." + webhookServiceNamespace
+	// The text of a multi-line value, such as an annotation with the same lines, stays.
+	return withBlockScalarsHidden(yamlContent, func(content string) string {
+		lines := strings.Split(content, "\n")
+		inDNSNames := false
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			item, isItem := strings.CutPrefix(trimmed, "- ")
+			switch {
+			case trimmed == "dnsNames:":
+				inDNSNames = true
+			case !isItem:
+				inDNSNames = false
+			case inDNSNames && (item == host || strings.HasPrefix(item, host+".")):
+				lines[i] = strings.Replace(line, host, rendered, 1)
+			case inDNSNames && inServiceNamespace && item == webhookServiceName:
+				lines[i] = strings.Replace(line, webhookServiceName, renderedName, 1)
+			}
+		}
+		return strings.Join(lines, "\n")
+	})
 }
 
 // ResourceNameTemplate creates a Helm template for a resource name with 63-char safety.
