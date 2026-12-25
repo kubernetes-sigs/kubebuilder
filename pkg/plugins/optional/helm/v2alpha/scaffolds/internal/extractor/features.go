@@ -20,6 +20,8 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
 // FeaturesExtractor detects features from resources.
@@ -32,6 +34,7 @@ type FeaturesExtractor struct{}
 type FeatureSet struct {
 	HasCRDs                 bool
 	HasWebhooks             bool
+	HasAdmissionWebhooks    bool
 	HasMetrics              bool
 	HasPrometheus           bool
 	HasCertManager          bool
@@ -59,6 +62,7 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 	}
 
 	features.HasCRDs = len(resources.CustomResourceDefinitions) > 0
+	features.HasAdmissionWebhooks = hasAdmissionWebhooks(resources.WebhookConfigurations)
 	features.HasWebhooks = len(resources.WebhookConfigurations) > 0 ||
 		hasConversionWebhooks(resources.CustomResourceDefinitions)
 
@@ -203,6 +207,18 @@ func extractTargetPortFromService(svc *unstructured.Unstructured) int {
 
 	port, _ := toInt(firstPort["port"])
 	return port
+}
+
+func hasAdmissionWebhooks(webhookConfigurations []*unstructured.Unstructured) bool {
+	for _, webhook := range webhookConfigurations {
+		if !common.IsV1AdmissionWebhook(webhook.GetAPIVersion(), webhook.GetKind()) {
+			continue
+		}
+		if webhooks, ok := webhook.Object["webhooks"].([]any); ok && len(webhooks) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func hasConversionWebhooks(crds []*unstructured.Unstructured) bool {

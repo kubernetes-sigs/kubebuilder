@@ -222,6 +222,9 @@ func (t *Templater) ApplyHelmSubstitutions(yamlContent string, resource *unstruc
 	if resource.GetKind() == common.KindServiceMonitor {
 		yamlContent = appliers.TemplateServiceMonitor(yamlContent)
 	}
+	if common.IsV1AdmissionWebhook(resource.GetAPIVersion(), resource.GetKind()) {
+		yamlContent = appliers.TemplateWebhookConfiguration(t.chartName, yamlContent)
+	}
 	// Last, as the steps above read labels and annotations from config/, such as the
 	// kubectl.kubernetes.io/default-container annotation that names the manager container.
 	resourceValues, podValues := t.metadataValues(resource)

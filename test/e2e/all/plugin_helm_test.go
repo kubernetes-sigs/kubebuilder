@@ -126,6 +126,9 @@ var _ = Describe("kubebuilder", func() {
 				`fullnameOverride: "custom-operator"`)
 			Expect(err).NotTo(HaveOccurred())
 
+			By("setting a webhook call timeout")
+			Expect(pluginutil.ReplaceInFile(valuesPath, "# timeoutSeconds: 10", "timeoutSeconds: 15")).To(Succeed())
+
 			By("setting labels and annotations on the Deployment, its Pods, the ServiceAccount, and the CRDs")
 			helpers.SetHelmMetadataValues(kbc)
 
@@ -138,6 +141,18 @@ var _ = Describe("kubebuilder", func() {
 				HelmFullnameOverride: "custom-operator",
 				SkipChartGeneration:  true, // Chart already generated and customized above
 			})
+
+			By("checking the installed admission webhook timeouts")
+			for _, kind := range []string{"validating", "mutating"} {
+				timeouts, err := kbc.Kubectl.Get(false, kind+"webhookconfigurations.admissionregistration.k8s.io",
+					"custom-operator-"+kind+"-webhook-configuration", "-o", "jsonpath={.webhooks[*].timeoutSeconds}")
+				Expect(err).NotTo(HaveOccurred())
+				entries := strings.Fields(timeouts)
+				Expect(entries).NotTo(BeEmpty())
+				for _, timeout := range entries {
+					Expect(timeout).To(Equal("15"))
+				}
+			}
 
 			helpers.ValidateHelmMetadataValues(kbc, "custom-operator")
 			helpers.ValidateHelmUpgradeOfPodLabel(kbc, "custom-operator")
@@ -157,6 +172,8 @@ var _ = Describe("kubebuilder", func() {
 				"webhook:\n  enabled: true", "webhook:\n  enabled: false")).To(Succeed())
 			Expect(pluginutil.ReplaceInFile(valuesPath,
 				"certManager:\n  enabled: true", "certManager:\n  enabled: false")).To(Succeed())
+
+			Expect(pluginutil.ReplaceInFile(valuesPath, "# timeoutSeconds: 10", "timeoutSeconds: 15")).To(Succeed())
 
 			By("deploying without webhooks and validating the manager reconciles the sample CR")
 			helpers.Run(kbc, helpers.RunOptions{
@@ -190,6 +207,15 @@ var _ = Describe("kubebuilder", func() {
 			_, err = kbc.Kubectl.Get(true,
 				"service", fmt.Sprintf("e2e-%s-webhook-service", kbc.TestSuffix))
 			Expect(err).To(HaveOccurred(), "webhook Service must not exist when webhook.enabled=false")
+
+			By("verifying that admission webhook configurations were not rendered")
+			for _, kind := range []string{"validating", "mutating"} {
+				out, err := kbc.Kubectl.Get(false, kind+"webhookconfigurations.admissionregistration.k8s.io",
+					fmt.Sprintf("e2e-%s-%s-webhook-configuration", kbc.TestSuffix, kind),
+					"--ignore-not-found", "-o", "name")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(strings.TrimSpace(out)).To(BeEmpty())
+			}
 		})
 
 		It("should serve the health probes on each health probe bind address the manager accepts", func() {

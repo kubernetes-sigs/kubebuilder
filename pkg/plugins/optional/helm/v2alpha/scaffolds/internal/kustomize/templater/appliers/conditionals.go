@@ -83,6 +83,9 @@ func AddConditionalWrappers(
 		return HandleRBACConditionalWrappers(yamlContent, kind, name)
 	case kind == common.KindValidatingWebhook || kind == common.KindMutatingWebhook:
 		yamlContent = MakeWebhookAnnotationsConditional(yamlContent)
+		if !strings.HasSuffix(yamlContent, "\n") {
+			yamlContent += "\n"
+		}
 		return fmt.Sprintf("{{- if .Values.webhook.enabled }}\n%s{{- end }}\n", yamlContent)
 	case kind == common.KindService:
 		return HandleServiceConditionalWrappers(yamlContent, name)

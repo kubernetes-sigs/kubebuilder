@@ -703,7 +703,14 @@ webhook:
 `)
 	fmt.Fprintf(buf, "  enabled: %t\n", enabled)
 	buf.WriteString("  # Webhook server port\n")
-	fmt.Fprintf(buf, "  port: %d\n\n", port)
+	fmt.Fprintf(buf, "  port: %d\n", port)
+	if f.Extraction != nil && f.Extraction.Features.HasAdmissionWebhooks {
+		buf.WriteString(`
+  # Webhook call timeout in seconds (1-30). Leave unset to use config/ or Kubernetes defaults.
+  # timeoutSeconds: 10
+`)
+	}
+	buf.WriteString("\n")
 }
 
 // indentYAML indents YAML content by 4 spaces

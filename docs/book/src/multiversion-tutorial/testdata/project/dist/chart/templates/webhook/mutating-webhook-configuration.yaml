@@ -13,6 +13,7 @@ metadata:
   labels:
     {{- include "project.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project.resourceName" (dict "suffix" "mutating-webhook-configuration" "context" $) }}
+{{- $webhookTimeout := include "project.webhookTimeout" . }}
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -34,6 +35,9 @@ webhooks:
     resources:
     - cronjobs
   sideEffects: None
+  {{- if $webhookTimeout }}
+  timeoutSeconds: {{ $webhookTimeout }}
+  {{- end }}
 - admissionReviewVersions:
   - v1
   clientConfig:
@@ -54,4 +58,7 @@ webhooks:
     resources:
     - cronjobs
   sideEffects: None
+  {{- if $webhookTimeout }}
+  timeoutSeconds: {{ $webhookTimeout }}
+  {{- end }}
 {{- end }}

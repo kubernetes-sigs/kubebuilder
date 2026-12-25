@@ -13,6 +13,7 @@ metadata:
   labels:
     {{- include "project-v4-with-plugins.mergedLabels" (dict "context" $) | nindent 4 }}
   name: {{ include "project-v4-with-plugins.resourceName" (dict "suffix" "validating-webhook-configuration" "context" $) }}
+{{- $webhookTimeout := include "project-v4-with-plugins.webhookTimeout" . }}
 webhooks:
 - admissionReviewVersions:
   - v1
@@ -34,4 +35,7 @@ webhooks:
     resources:
     - memcacheds
   sideEffects: None
+  {{- if $webhookTimeout }}
+  timeoutSeconds: {{ $webhookTimeout }}
+  {{- end }}
 {{- end }}

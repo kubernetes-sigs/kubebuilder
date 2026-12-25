@@ -198,6 +198,9 @@ webhook:
   # Webhook server port
   port: 9443
 
+  # Webhook call timeout in seconds (1-30). Leave unset to use config/ or Kubernetes defaults.
+  # timeoutSeconds: 10
+
 ## Prometheus ServiceMonitor for metrics scraping.
 ## Requires prometheus-operator to be installed in the cluster and metrics.enabled set to true.
 ##
