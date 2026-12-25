@@ -117,8 +117,8 @@ spec:
       - command:
         - /manager
         args:
-          - --leader-elect
-          - --health-probe-bind-address=:8081
+        - --leader-elect
+        - --health-probe-bind-address=:8081
         image: {{ .Image }}
         name: manager
 {{- if .Namespaced }}
