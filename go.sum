@@ -230,8 +230,8 @@ github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/nbio/st v0.0.0-20140626010706-e9e8d9816f32 h1:W6apQkHrMkS0Muv8G/TipAy/FJl/rCYT0+EuS8+Z0z4=
 github.com/nbio/st v0.0.0-20140626010706-e9e8d9816f32/go.mod h1:9wM+0iRr9ahx58uYLpLIr5fm8diHn0JbqRycJi6w0Ms=
-github.com/onsi/ginkgo/v2 v2.40.0 h1:T/4y+DNsTrIkyvWY8FKPP/eKVDQQjCUJqF/dEL0Qmmk=
-github.com/onsi/ginkgo/v2 v2.40.0/go.mod h1:DT/+EFpB5qnMjbiNcNlC3JmV9eyevTF2S54dNGLOaAQ=
+github.com/onsi/ginkgo/v2 v2.40.1 h1:nrCRUsza79pS1jLQMXcwPNrJuRx6rmX0YD+wDdtaR8w=
+github.com/onsi/ginkgo/v2 v2.40.1/go.mod h1:DT/+EFpB5qnMjbiNcNlC3JmV9eyevTF2S54dNGLOaAQ=
 github.com/onsi/gomega v1.47.2 h1:5DWkb1upvyGLIJ0dUJyhbhyY/GnuT3yrR4uYpmyRhLU=
 github.com/onsi/gomega v1.47.2/go.mod h1:1AlNjg7LlWHAPZ1sb4dQZajlE80od5Z2gJzxToZVsxk=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=
