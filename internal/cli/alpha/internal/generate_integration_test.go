@@ -21,7 +21,6 @@ package internal
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -67,8 +66,7 @@ var _ = Describe("alpha generate", func() {
 
 	It("should re-scaffold a project with an unsupported layout in place, preserving its configuration", func() {
 		By("validating the help output")
-		//nolint:gosec
-		output, err := kbc.Run(exec.Command(kbc.BinaryName, "alpha", "generate", "--help"))
+		output, err := kbc.RunKubebuilder("alpha", "generate", "--help")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(output)).To(ContainSubstring("kubebuilder alpha generate [flags]"))
 
@@ -178,8 +176,7 @@ var _ = Describe("alpha generate", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("regenerating the project into another directory")
-			output, err := kbc.Run(exec.Command(kbc.BinaryName, "alpha", "generate", "--output-dir", snapshotDir))
-			Expect(err).NotTo(HaveOccurred(), string(output))
+			Expect(kbc.Regenerate("--output-dir", snapshotDir)).To(Succeed())
 
 			By("checking that every controller was kept and recorded by name")
 			Expect(os.ReadFile(filepath.Join(snapshotDir, yaml.DefaultPath))).NotTo(
@@ -266,8 +263,7 @@ var _ = Describe("alpha generate", func() {
 				Expect(kbc.Regenerate()).To(Succeed())
 			} else {
 				outputDir = snapshotDir
-				output, err := kbc.Run(exec.Command(kbc.BinaryName, "alpha", "generate", "--output-dir", outputDir))
-				Expect(err).NotTo(HaveOccurred(), string(output))
+				Expect(kbc.Regenerate("--output-dir", outputDir)).To(Succeed())
 			}
 
 			controllerDir := filepath.Join(outputDir, "internal", "controller")
@@ -332,7 +328,7 @@ var _ = Describe("alpha generate", func() {
 			if !inPlace {
 				args = append(args, "--output-dir", outputDir)
 			}
-			output, err := kbc.Run(exec.Command(kbc.BinaryName, args...))
+			output, err := kbc.RunKubebuilder(args...)
 			Expect(err).To(HaveOccurred())
 			Expect(string(output)).To(ContainSubstring("generate the same code"))
 
@@ -356,8 +352,7 @@ var _ = Describe("alpha generate", func() {
 		Expect(projectStore.SaveTo(projectPath)).To(Succeed())
 
 		By("regenerating the project through the CLI")
-		//nolint:gosec
-		output, err := kbc.Run(exec.Command(kbc.BinaryName, "alpha", "generate", "--output-dir", snapshotDir))
+		output, err := kbc.RunKubebuilder("alpha", "generate", "--output-dir", snapshotDir)
 		Expect(err).NotTo(HaveOccurred(), string(output))
 		Expect(string(output)).To(ContainSubstring("migrating deprecated helm/v1-alpha to helm/v2-alpha"))
 

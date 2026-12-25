@@ -21,12 +21,9 @@ package update
 import (
 	"bytes"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -93,33 +90,19 @@ Size int32 ` + "`json:\"size,omitempty\"`" + `
 )
 
 var _ = Describe("kubebuilder", func() {
+	var kbc *utils.TestContext
+
+	BeforeEach(func() {
+		var err error
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(kbc.Destroy)
+		Expect(kbc.Prepare()).To(Succeed())
+	})
+
 	Context("alpha update", func() {
-		var (
-			pathBinFromVersion string
-			kbc                *utils.TestContext
-		)
-
 		BeforeEach(func() {
-			var err error
-			By("setting up test context with binary build from source")
-			kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(kbc.Prepare()).To(Succeed())
-
-			pathBinFromVersion, err = downloadKubebuilderVersion(fromVersion)
-			Expect(err).NotTo(HaveOccurred())
-
-			cmd := exec.Command(pathBinFromVersion, "init", "--domain", "example.com", "--repo",
-				"github.com/example/test-operator")
-			cmd.Dir = kbc.Dir
-			output, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("init failed: %s", output))
-
-			cmd = exec.Command(pathBinFromVersion, "create", "api", "--group", "webapp", "--version", "v1",
-				"--kind", "TestOperator", "--resource", "--controller")
-			cmd.Dir = kbc.Dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create api failed: %s", output))
+			scaffoldTestOperator(kbc, fromVersion)
 			Expect(kbc.Make("generate", "manifests")).To(Succeed())
 
 			updateAPI(kbc.Dir)
@@ -127,23 +110,13 @@ var _ = Describe("kubebuilder", func() {
 			initializeGitRepo(kbc.Dir)
 		})
 
-		AfterEach(func() {
-			By("cleaning up test artifacts")
-			_ = os.RemoveAll(filepath.Dir(pathBinFromVersion))
-			_ = os.RemoveAll(kbc.Dir)
-			kbc.Destroy()
-		})
-
 		It("should update project from v4.5.2 to v4.6.0 without conflicts", func() {
 			By("running alpha update from v4.5.2 to v4.6.0")
-			cmd := exec.Command(
-				kbc.BinaryName, "alpha", "update",
+			out, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", fromVersion,
 				"--to-version", toVersion,
 				"--from-branch", "main",
 			)
-			cmd.Dir = kbc.Dir
-			out, err := kbc.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), string(out))
 
 			By("checking that custom code is preserved")
@@ -173,15 +146,12 @@ var _ = Describe("kubebuilder", func() {
 			modifyMakefileControllerTools(kbc.Dir, "v0.17.3")
 
 			By("running alpha update with --force (default behavior is squash)")
-			cmd := exec.Command(
-				kbc.BinaryName, "alpha", "update",
+			out, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", fromVersion,
 				"--to-version", toVersionWithConflict,
 				"--from-branch", "main",
 				"--force",
 			)
-			cmd.Dir = kbc.Dir
-			out, err := kbc.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), string(out))
 
 			By("checking that custom code is preserved")
@@ -252,14 +222,11 @@ var _ = Describe("kubebuilder", func() {
 
 		It("should stop when updating the project from v4.5.2 to v4.7.0 without the flag force", func() {
 			By("running alpha update without --force flag")
-			cmd := exec.Command(
-				kbc.BinaryName, "alpha", "update",
+			out, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", fromVersion,
 				"--to-version", toVersionWithConflict,
 				"--from-branch", "main",
 			)
-			cmd.Dir = kbc.Dir
-			out, err := kbc.Run(cmd)
 			Expect(err).To(HaveOccurred())
 			Expect(string(out)).To(ContainSubstring("merge stopped due to conflicts"))
 
@@ -290,15 +257,12 @@ var _ = Describe("kubebuilder", func() {
 			git("commit", "-m", "add ci workflow")
 
 			By("running update (default squash) with --restore-path")
-			cmd := exec.Command(
-				kbc.BinaryName, "alpha", "update",
+			out, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", fromVersion,
 				"--to-version", toVersion,
 				"--from-branch", "main",
 				"--restore-path", ".github/workflows",
 			)
-			cmd.Dir = kbc.Dir
-			out, err := kbc.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), string(out))
 
 			By("workflow content is preserved on output branch")
@@ -308,11 +272,10 @@ var _ = Describe("kubebuilder", func() {
 		})
 
 		It("should succeed with no action when from-version and to-version are the same", func() {
-			cmd := exec.Command(kbc.BinaryName, "alpha", "update",
+			output, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", fromVersion,
 				"--to-version", fromVersion,
 				"--from-branch", "main")
-			output, err := kbc.Run(cmd)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(output)).To(ContainSubstring("already uses the specified version"))
 			Expect(string(output)).To(ContainSubstring("No action taken"))
@@ -320,51 +283,17 @@ var _ = Describe("kubebuilder", func() {
 	})
 
 	Context("alpha update with the project license header", func() {
-		var (
-			pathBinFromVersion string
-			kbc                *utils.TestContext
-		)
-
 		BeforeEach(func() {
-			var err error
-			kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(kbc.Prepare()).To(Succeed())
-
-			By("scaffolding a project with v4.13.0 and its default license header")
-			pathBinFromVersion, err = downloadKubebuilderVersion(licenseFromVersion)
-			Expect(err).NotTo(HaveOccurred())
-
-			cmd := exec.Command(pathBinFromVersion, "init", "--domain", "example.com", "--repo",
-				"github.com/example/test-operator")
-			cmd.Dir = kbc.Dir
-			output, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("init failed: %s", output))
-
-			cmd = exec.Command(pathBinFromVersion, "create", "api", "--group", "webapp", "--version", "v1",
-				"--kind", "TestOperator", "--resource", "--controller")
-			cmd.Dir = kbc.Dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create api failed: %s", output))
-
+			scaffoldTestOperator(kbc, licenseFromVersion)
 			initializeGitRepo(kbc.Dir)
-		})
-
-		AfterEach(func() {
-			By("cleaning up test artifacts")
-			_ = os.RemoveAll(filepath.Dir(pathBinFromVersion))
-			_ = os.RemoveAll(kbc.Dir)
-			kbc.Destroy()
 		})
 
 		It("should keep the license header of the project", func() {
 			By("running alpha update from v4.13.0 to v4.14.0")
-			cmd := exec.Command(kbc.BinaryName, "alpha", "update",
+			out, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", licenseFromVersion,
 				"--to-version", licenseToVersion,
 				"--from-branch", "main")
-			cmd.Dir = kbc.Dir
-			out, err := kbc.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), string(out))
 			Expect(string(out)).NotTo(ContainSubstring("unable to find boilerplate file"))
 
@@ -382,143 +311,77 @@ var _ = Describe("kubebuilder", func() {
 		})
 	})
 
-	// Scaffolding (mock) is done with v4.11.1; the alpha update step is run with the current
-	// binary (kbc.BinaryName from PATH, e.g. from make install) so we test current code changes.
 	Context("alpha update with memcached operator and all plugins (Grafana, Helm, deploy-image)", func() {
-		var (
-			pathBinV4111 string
-			kbc          *utils.TestContext
-		)
-
 		BeforeEach(func() {
-			var err error
-			By("setting up test context (scaffold with v4.11.1; alpha update will use current binary)")
-			kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(kbc.Prepare()).To(Succeed())
-
-			By("downloading kubebuilder release " + memcachedFromVersion)
-			pathBinV4111, err = downloadKubebuilderVersion(memcachedFromVersion)
-			Expect(err).NotTo(HaveOccurred())
-
-			kb := pathBinV4111
-			dir := kbc.Dir
+			release := releaseContext(kbc, memcachedFromVersion)
 
 			By("initializing project (go/v4) as in generate.sh with-plugins")
-			cmd := exec.Command(kb, "init", "--domain", "testproject.org", "--repo",
-				"github.com/example/memcached-operator", "--plugins=go/v4")
-			cmd.Dir = dir
-			output, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("init failed: %s", output))
+			Expect(release.Init("--domain", "testproject.org", "--repo",
+				"github.com/example/memcached-operator", "--plugins=go/v4")).To(Succeed())
 			// Note: v4.11.1 does not support --namespaced on init/edit; we scaffold without it for compatibility
 
 			By("creating Memcached API with deploy-image plugin (same args as generate.sh)")
-			cmd = exec.Command(kb, "create", "api",
+			Expect(release.CreateAPI(
 				"--group", "example.com", "--version", "v1alpha1", "--kind", "Memcached",
 				"--image=memcached:1.6.26-alpine3.19",
 				"--image-container-command=memcached,--memory-limit=64,-o,modern,-v",
 				"--image-container-port=11211", "--run-as-user=1001",
-				"--plugins=deploy-image/v1-alpha", "--make=false")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create api Memcached failed: %s", output))
+				"--plugins=deploy-image/v1-alpha", "--make=false")).To(Succeed())
 
 			By("creating webhook for Memcached (programmatic-validation)")
-			cmd = exec.Command(kb, "create", "webhook",
+			Expect(release.CreateWebhook(
 				"--group", "example.com", "--version", "v1alpha1", "--kind", "Memcached",
-				"--programmatic-validation", "--make=false")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create webhook Memcached failed: %s", output))
+				"--programmatic-validation", "--make=false")).To(Succeed())
 
 			By("adding custom implementation to Memcached controller (uncomment Affinity block)")
-			memcachedControllerPath := filepath.Join(dir, "internal", "controller", "memcached_controller.go")
+			memcachedControllerPath := filepath.Join(kbc.Dir, "internal", "controller", "memcached_controller.go")
 			Expect(util.ReplaceRegexInFile(memcachedControllerPath, memcachedAffinityCommentedRegex, memcachedAffinityUncommented)).
 				To(Succeed(), "failed to uncomment Affinity in memcached_controller.go")
 
 			By("creating Busybox API with deploy-image plugin")
-			cmd = exec.Command(kb, "create", "api",
+			Expect(release.CreateAPI(
 				"--group", "example.com", "--version", "v1alpha1", "--kind", "Busybox",
-				"--image=busybox:1.36.1", "--plugins=deploy-image/v1-alpha", "--make=false")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create api Busybox failed: %s", output))
+				"--image=busybox:1.36.1", "--plugins=deploy-image/v1-alpha", "--make=false")).To(Succeed())
 
 			By("creating Wordpress v1 and v2 with conversion webhook")
-			cmd = exec.Command(kb, "create", "api", "--group", "example.com", "--version", "v1", "--kind", "Wordpress",
-				"--controller", "--resource", "--make=false")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create api Wordpress v1 failed: %s", output))
-			cmd = exec.Command(kb, "create", "api", "--group", "example.com", "--version", "v2", "--kind", "Wordpress",
-				"--controller=false", "--resource", "--make=false")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create api Wordpress v2 failed: %s", output))
-			cmd = exec.Command(kb, "create", "webhook", "--group", "example.com", "--version", "v1", "--kind", "Wordpress",
-				"--conversion", "--make=false", "--spoke", "v2")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("create webhook Wordpress conversion failed: %s", output))
+			Expect(release.CreateAPI("--group", "example.com", "--version", "v1", "--kind", "Wordpress",
+				"--controller", "--resource", "--make=false")).To(Succeed())
+			Expect(release.CreateAPI("--group", "example.com", "--version", "v2", "--kind", "Wordpress",
+				"--controller=false", "--resource", "--make=false")).To(Succeed())
+			Expect(release.CreateWebhook("--group", "example.com", "--version", "v1", "--kind", "Wordpress",
+				"--conversion", "--make=false", "--spoke", "v2")).To(Succeed())
 
 			By("editing project with Grafana plugin")
-			cmd = exec.Command(kb, "edit", "--plugins=grafana.kubebuilder.io/v1-alpha")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("edit grafana failed: %s", output))
+			Expect(release.Edit("--plugins=grafana.kubebuilder.io/v1-alpha")).To(Succeed())
 
 			By("running make all")
 			Expect(kbc.Make("all")).To(Succeed())
 
 			By("editing project with Helm plugin")
-			cmd = exec.Command(kb, "edit", "--plugins=helm.kubebuilder.io/v2-alpha")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("edit helm failed: %s", output))
+			Expect(release.Edit("--plugins=helm.kubebuilder.io/v2-alpha")).To(Succeed())
 
 			By("customizing Helm chart values (custom registry to be preserved after update)")
-			valuesPath := filepath.Join(dir, "dist", "chart", "values.yaml")
+			valuesPath := filepath.Join(kbc.Dir, "dist", "chart", "values.yaml")
 			Expect(util.ReplaceInFile(valuesPath, "repository: controller", "repository: "+memcachedHelmCustomRegistry)).
 				To(Succeed(), "failed to set custom registry in dist/chart/values.yaml")
 
 			By("editing project with Auto Update plugin")
-			cmd = exec.Command(kb, "edit", "--plugins=autoupdate.kubebuilder.io/v1-alpha")
-			cmd.Dir = dir
-			output, err = cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("edit autoupdate failed: %s", output))
+			Expect(release.Edit("--plugins=autoupdate.kubebuilder.io/v1-alpha")).To(Succeed())
 
 			By("running go mod tidy")
-			goTidy := exec.Command("go", "mod", "tidy")
-			goTidy.Dir = dir
-			output, err = goTidy.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), fmt.Sprintf("go mod tidy failed: %s", output))
+			Expect(kbc.Tidy()).To(Succeed())
 
 			By("initializing git and committing")
-			initializeGitRepo(dir)
-		})
-
-		AfterEach(func() {
-			By("cleaning up test artifacts")
-			if pathBinV4111 != "" {
-				_ = os.RemoveAll(filepath.Dir(pathBinV4111))
-			}
-			if kbc != nil {
-				_ = os.RemoveAll(kbc.Dir)
-				kbc.Destroy()
-			}
+			initializeGitRepo(kbc.Dir)
 		})
 
 		It("should update from v4.11.1 to current (latest) and regenerate Helm, Grafana, and deploy-image scaffolds", func() {
-			// kbc.BinaryName is the current binary (from PATH / make install); we test current code.
-			By("running alpha update from " + memcachedFromVersion + " to current (latest) with --force (temp dir: kbc.Dir)")
-			cmd := exec.Command(
-				kbc.BinaryName, "alpha", "update",
+			By("running alpha update from " + memcachedFromVersion + " to the latest release with --force")
+			out, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", memcachedFromVersion,
 				"--from-branch", "main",
 				"--force",
 			)
-			cmd.Dir = kbc.Dir
-			out, err := kbc.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), string(out))
 
 			// With --force, update completes even with conflicts; result is on the output branch (squashed).
@@ -623,47 +486,25 @@ func validateCommonGoModule(projectDir string) {
 	expectModuleVersion(projectDir, "sigs.k8s.io/controller-runtime", "")
 }
 
-func downloadKubebuilderVersion(version string) (string, error) {
-	binaryDir, err := os.MkdirTemp("", "kubebuilder-"+version+"-")
-	if err != nil {
-		return "", fmt.Errorf("failed to create binary directory: %w", err)
-	}
+func releaseContext(kbc *utils.TestContext, version string) *utils.TestContext {
+	GinkgoHelper()
+	By("downloading Kubebuilder " + version)
+	dir, err := helpers.DownloadReleaseVersionWith(version)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(os.RemoveAll, dir)
 
-	url := fmt.Sprintf(
-		"https://github.com/kubernetes-sigs/kubebuilder/releases/download/%s/kubebuilder_%s_%s",
-		version,
-		runtime.GOOS,
-		runtime.GOARCH,
-	)
-	binaryPath := filepath.Join(binaryDir, "kubebuilder")
+	// Scaffold with the release and keep the installed CLI for alpha update.
+	release := *kbc
+	release.BinaryName = filepath.Join(dir, util.KubebuilderBinName)
+	return &release
+}
 
-	resp, err := http.Get(url)
-	if err != nil {
-		return "", fmt.Errorf("failed to download kubebuilder %s: %w", version, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("failed to download kubebuilder %s: HTTP %d", version, resp.StatusCode)
-	}
-
-	file, err := os.Create(binaryPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to create binary file: %w", err)
-	}
-	defer func() { _ = file.Close() }()
-
-	_, err = io.Copy(file, resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to write binary: %w", err)
-	}
-
-	err = os.Chmod(binaryPath, 0o755)
-	if err != nil {
-		return "", fmt.Errorf("failed to make binary executable: %w", err)
-	}
-
-	return binaryPath, nil
+func scaffoldTestOperator(kbc *utils.TestContext, version string) {
+	GinkgoHelper()
+	release := releaseContext(kbc, version)
+	Expect(release.Init("--domain", "example.com", "--repo", "github.com/example/test-operator")).To(Succeed())
+	Expect(release.CreateAPI("--group", "webapp", "--version", "v1",
+		"--kind", "TestOperator", "--resource", "--controller")).To(Succeed())
 }
 
 func updateController(projectDir string) {

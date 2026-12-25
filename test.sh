@@ -17,8 +17,6 @@
 # Source common.sh for environment setup (PATH, GOBIN, etc.)
 source "$(dirname "$0")/test/common.sh"
 
-# Build kubebuilder binary
-build_kb
 fetch_tools
 
 pushd . >/dev/null

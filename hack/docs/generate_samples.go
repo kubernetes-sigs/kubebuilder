@@ -24,10 +24,8 @@ import (
 	gettingstarted "sigs.k8s.io/kubebuilder/v4/hack/docs/internal/getting-started"
 	multiversion "sigs.k8s.io/kubebuilder/v4/hack/docs/internal/multiversion-tutorial"
 	"sigs.k8s.io/kubebuilder/v4/internal/logging"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugin/util"
 )
-
-// KubebuilderBinName make sure executing `build_kb` to generate kb executable from the source code
-const KubebuilderBinName = "/tmp/kubebuilder/bin/kubebuilder"
 
 type tutorialGenerator interface {
 	Prepare()
@@ -70,20 +68,20 @@ func updateTutorial(generator tutorialGenerator) {
 
 func updateCronjobTutorial() {
 	samplePath := "docs/book/src/cronjob-tutorial/testdata/project/"
-	sp := cronjob.NewSample(KubebuilderBinName, samplePath)
+	sp := cronjob.NewSample(util.KubebuilderBinName, samplePath)
 	updateTutorial(&sp)
 }
 
 func updateGettingStarted() {
 	samplePath := "docs/book/src/getting-started/testdata/project"
-	sp := gettingstarted.NewSample(KubebuilderBinName, samplePath)
+	sp := gettingstarted.NewSample(util.KubebuilderBinName, samplePath)
 	updateTutorial(&sp)
 }
 
 func updateMultiversionTutorial() {
 	samplePath := "docs/book/src/multiversion-tutorial/testdata/project"
-	sp := cronjob.NewSample(KubebuilderBinName, samplePath)
+	sp := cronjob.NewSample(util.KubebuilderBinName, samplePath)
 	updateTutorial(&sp)
-	multi := multiversion.NewSample(KubebuilderBinName, samplePath)
+	multi := multiversion.NewSample(util.KubebuilderBinName, samplePath)
 	updateTutorial(&multi)
 }

@@ -28,8 +28,6 @@ function test_project {
   popd
 }
 
-build_kb
-
 # Project version v4-alpha
 test_project project-v4
 test_project project-v4-multigroup

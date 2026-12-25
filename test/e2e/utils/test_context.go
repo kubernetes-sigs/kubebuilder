@@ -208,48 +208,38 @@ func (t *TestContext) UninstallPrometheusOperManager() {
 	}
 }
 
+// RunKubebuilder runs the configured CLI in the test project and returns its combined output.
+func (t *TestContext) RunKubebuilder(args ...string) ([]byte, error) {
+	return t.Run(exec.Command(t.BinaryName, args...))
+}
+
 // Init is for running `kubebuilder init`
 func (t *TestContext) Init(initOptions ...string) error {
-	initOptions = append([]string{"init"}, initOptions...)
-	//nolint:gosec
-	cmd := exec.Command(t.BinaryName, initOptions...)
-	_, err := t.Run(cmd)
+	_, err := t.RunKubebuilder(append([]string{"init"}, initOptions...)...)
 	return err
 }
 
 // Edit is for running `kubebuilder edit`
 func (t *TestContext) Edit(editOptions ...string) error {
-	editOptions = append([]string{"edit"}, editOptions...)
-	//nolint:gosec
-	cmd := exec.Command(t.BinaryName, editOptions...)
-	_, err := t.Run(cmd)
+	_, err := t.RunKubebuilder(append([]string{"edit"}, editOptions...)...)
 	return err
 }
 
 // CreateAPI is for running `kubebuilder create api`
 func (t *TestContext) CreateAPI(resourceOptions ...string) error {
-	resourceOptions = append([]string{"create", "api"}, resourceOptions...)
-	//nolint:gosec
-	cmd := exec.Command(t.BinaryName, resourceOptions...)
-	_, err := t.Run(cmd)
+	_, err := t.RunKubebuilder(append([]string{"create", "api"}, resourceOptions...)...)
 	return err
 }
 
 // CreateWebhook is for running `kubebuilder create webhook`
 func (t *TestContext) CreateWebhook(resourceOptions ...string) error {
-	resourceOptions = append([]string{"create", "webhook"}, resourceOptions...)
-	//nolint:gosec
-	cmd := exec.Command(t.BinaryName, resourceOptions...)
-	_, err := t.Run(cmd)
+	_, err := t.RunKubebuilder(append([]string{"create", "webhook"}, resourceOptions...)...)
 	return err
 }
 
 // Regenerate is for running `kubebuilder alpha generate`
 func (t *TestContext) Regenerate(resourceOptions ...string) error {
-	resourceOptions = append([]string{"alpha", "generate"}, resourceOptions...)
-	//nolint:gosec
-	cmd := exec.Command(t.BinaryName, resourceOptions...)
-	_, err := t.Run(cmd)
+	_, err := t.RunKubebuilder(append([]string{"alpha", "generate"}, resourceOptions...)...)
 	return err
 }
 
@@ -464,9 +454,7 @@ func (t *TestContext) UninstallHelmRelease() error {
 
 // EditHelmPlugin is for running `kubebuilder edit --plugins=helm.kubebuilder.io/v2-alpha`
 func (t *TestContext) EditHelmPlugin() error {
-	cmd := exec.Command(t.BinaryName, "edit", "--plugins=helm.kubebuilder.io/v2-alpha")
-	_, err := t.Run(cmd)
-	return err
+	return t.Edit("--plugins=helm.kubebuilder.io/v2-alpha")
 }
 
 // HelmInstallRelease is for running `helm install`

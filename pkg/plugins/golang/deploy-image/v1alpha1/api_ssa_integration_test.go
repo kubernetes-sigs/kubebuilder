@@ -21,7 +21,6 @@ package v1alpha1
 import (
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -78,7 +77,7 @@ var _ = Describe("deploy-image plugin chained after go/v4 with Server-Side Apply
 			"--ssa",
 			"--make=false",
 		}, createAPIArgs...)
-		output, err := kbc.Run(exec.Command(kbc.BinaryName, args...))
+		output, err := kbc.RunKubebuilder(args...)
 		Expect(err).To(HaveOccurred(), "create api must fail")
 		Expect(string(output)).To(ContainSubstring(
 			"'--ssa' is not supported by the deploy-image.go.kubebuilder.io/v1-alpha plugin"))

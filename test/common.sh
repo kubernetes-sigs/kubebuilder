@@ -99,27 +99,21 @@ function header_text {
 # Certain tools are installed to GOBIN.
 export PATH="$(go env GOPATH)/bin:${PATH}"
 
-# Kubebuilder's bin path should be the last added to PATH such that it is preferred.
 tmp_root=/tmp
-kb_root_dir=$tmp_root/kubebuilder
-mkdir -p "$kb_root_dir"
-export PATH="${kb_root_dir}/bin:${PATH}"
 
 # Skip fetching and untaring the tools by setting the SKIP_FETCH_TOOLS variable
 # in your environment to any value:
 #
 # $ SKIP_FETCH_TOOLS=1 ./test.sh
 #
-# If you skip fetching tools, this script will use the tools already on your
-# machine, but rebuild the kubebuilder and kubebuilder-bin binaries.
+# If you skip fetching tools, this script uses the tools already on your machine.
 SKIP_FETCH_TOOLS=${SKIP_FETCH_TOOLS:-""}
 
-# Build kubebuilder
+# Use the same binary as make install, even after changing directories.
 function build_kb {
-  header_text "Building kubebuilder"
-
-  go build -o "${kb_root_dir}/bin/kubebuilder"
-  kb="${kb_root_dir}/bin/kubebuilder"
+  make build
+  export PATH="${PWD}/bin:${PATH}"
+  kb=kubebuilder
 }
 
 # Fetch k8s API tools and manage them globally with setup-envtest.
