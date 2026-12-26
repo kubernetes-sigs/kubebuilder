@@ -521,8 +521,8 @@ func degradedConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) met
 				deploymentCondition.Status == corev1.ConditionTrue {
 				return metav1.Condition{Type: typeDegraded, Status: metav1.ConditionTrue,
 					Reason: reasonDeploymentReplicaFailure,
-					Message: fmt.Sprintf("Deployment (%s) cannot create its Pods: %s", deployment.Name,
-						deploymentCondition.Message)}
+					Message: conditionMessageFor{{ .Resource.Kind }}(fmt.Sprintf("Deployment (%s) cannot create its Pods: %s",
+						deployment.Name, deploymentCondition.Message))}
 			}
 		}
 	}
@@ -584,10 +584,24 @@ func progressingConditionFor{{ .Resource.Kind }}(deployment *appsv1.Deployment) 
 			if deploymentCondition.Reason != "" {
 				condition.Reason = deploymentCondition.Reason
 			}
-			condition.Message = fmt.Sprintf("Deployment (%s): %s", deployment.Name, deploymentCondition.Message)
+			condition.Message = conditionMessageFor{{ .Resource.Kind }}(fmt.Sprintf("Deployment (%s): %s", deployment.Name,
+				deploymentCondition.Message))
 		}
 	}
 	return condition
+}
+
+// conditionMessageFor{{ .Resource.Kind }} cuts a message to the 32768 bytes that a condition message holds. The
+// Deployment controller copies errors of the API server into its conditions with no limit, such as the refusal
+// of an admission webhook, and the API server refuses the whole status write of a {{ .Resource.Kind }} with a
+// longer message.
+func conditionMessageFor{{ .Resource.Kind }}(message string) string {
+	const maxLength = 32768
+	if len(message) <= maxLength {
+		return message
+	}
+	// The cut can split a character, and ToValidUTF8 drops its bytes, so the message stays valid UTF-8
+	return strings.ToValidUTF8(message[:maxLength], "")
 }
 
 // setOwnedFieldsFor{{ .Resource.Kind }} sets on the Deployment the fields that the {{ .Resource.Kind }} owns, with the

@@ -101,6 +101,19 @@ var _ = Describe("Memcached controller", func() {
 			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
 		}
 
+		// setDeploymentReplicaFailure sets the status that the Deployment controller reports when it cannot create
+		// the Pods, with the given message
+		setDeploymentReplicaFailure := func(message string) {
+			GinkgoHelper()
+			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
+			deployment := getDeployment()
+			deployment.Status.Conditions = append(deployment.Status.Conditions, appsv1.DeploymentCondition{
+				Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
+				Message: message,
+			})
+			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+		}
+
 		// expectCondition checks a condition of the Memcached, including that it was set from the latest
 		// generation of the Memcached
 		expectCondition := func(conditionType string, status metav1.ConditionStatus, reason string) {
@@ -342,19 +355,39 @@ var _ = Describe("Memcached controller", func() {
 			// ResourceQuota refuses them
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
 			By("Setting the Deployment as unable to create its Pods")
-			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
-			deployment := getDeployment()
-			deployment.Status.Conditions = append(deployment.Status.Conditions, appsv1.DeploymentCondition{
-				Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
-				Message: "pods \"example\" is forbidden: exceeded quota",
-			})
-			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+			setDeploymentReplicaFailure("pods \"example\" is forbidden: exceeded quota")
 			reconcileMemcached()
 			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
 
 			By("Setting the Deployment as available, once its Pods can be created")
 			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
 			reconcileMemcached()
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+		})
+
+		It("should report the failure of the Deployment also when its message is longer than a condition holds", func() {
+			// A condition message holds at most 32768 bytes, and the API server refuses a status write with a longer
+			// one. The Deployment controller copies errors of the API server into its conditions with no limit, such
+			// as the refusal of an admission webhook.
+			longMessage := "admission webhook \"example.com\" denied the request: " + strings.Repeat("x", 32768)
+
+			By("Setting the Deployment as unable to create its Pods, with a long message")
+			setDeploymentReplicaFailure(longMessage)
+			reconcileMemcached()
+			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
+
+			By("Setting the Deployment as unable to create its new ReplicaSet, with a long message")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionFalse, "ReplicaSetCreateError")
+			deployment := getDeployment()
+			deployment.Status.Conditions[1].Message = longMessage
+			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+			expectCondition(typeProgressing, metav1.ConditionFalse, "ReplicaSetCreateError")
+
+			By("Setting the Deployment as available, with its rollout complete")
+			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileMemcached()
+			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 

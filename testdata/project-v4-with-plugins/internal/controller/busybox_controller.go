@@ -474,8 +474,8 @@ func degradedConditionForBusybox(deployment *appsv1.Deployment) metav1.Condition
 				deploymentCondition.Status == corev1.ConditionTrue {
 				return metav1.Condition{Type: typeDegraded, Status: metav1.ConditionTrue,
 					Reason: reasonDeploymentReplicaFailure,
-					Message: fmt.Sprintf("Deployment (%s) cannot create its Pods: %s", deployment.Name,
-						deploymentCondition.Message)}
+					Message: conditionMessageForBusybox(fmt.Sprintf("Deployment (%s) cannot create its Pods: %s",
+						deployment.Name, deploymentCondition.Message))}
 			}
 		}
 	}
@@ -537,10 +537,24 @@ func progressingConditionForBusybox(deployment *appsv1.Deployment) metav1.Condit
 			if deploymentCondition.Reason != "" {
 				condition.Reason = deploymentCondition.Reason
 			}
-			condition.Message = fmt.Sprintf("Deployment (%s): %s", deployment.Name, deploymentCondition.Message)
+			condition.Message = conditionMessageForBusybox(fmt.Sprintf("Deployment (%s): %s", deployment.Name,
+				deploymentCondition.Message))
 		}
 	}
 	return condition
+}
+
+// conditionMessageForBusybox cuts a message to the 32768 bytes that a condition message holds. The
+// Deployment controller copies errors of the API server into its conditions with no limit, such as the refusal
+// of an admission webhook, and the API server refuses the whole status write of a Busybox with a
+// longer message.
+func conditionMessageForBusybox(message string) string {
+	const maxLength = 32768
+	if len(message) <= maxLength {
+		return message
+	}
+	// The cut can split a character, and ToValidUTF8 drops its bytes, so the message stays valid UTF-8
+	return strings.ToValidUTF8(message[:maxLength], "")
 }
 
 // setOwnedFieldsForBusybox sets on the Deployment the fields that the Busybox owns, with the
