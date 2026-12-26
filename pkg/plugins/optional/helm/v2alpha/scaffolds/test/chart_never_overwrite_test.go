@@ -60,27 +60,7 @@ var _ = Describe("Chart.yaml Never Overwrite Test", func() {
 		manifestsFile = filepath.Join(tmpDir, "dist", "install.yaml")
 		outputDir = "dist"
 
-		// Create minimal kustomize output
-		kustomizeYAML := `---
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: test-project-system
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: test-project-controller-manager
-  namespace: test-project-system
-spec:
-  replicas: 1
-  template:
-    spec:
-      containers:
-      - name: manager
-        image: controller:latest
-`
-
+		kustomizeYAML := createBasicKustomizeOutput(projectConfig.GetProjectName())
 		err = os.MkdirAll(filepath.Dir(manifestsFile), 0o755)
 		Expect(err).NotTo(HaveOccurred())
 		err = os.WriteFile(manifestsFile, []byte(kustomizeYAML), 0o644)

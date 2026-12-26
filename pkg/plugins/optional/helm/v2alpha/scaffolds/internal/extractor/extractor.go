@@ -79,10 +79,17 @@ type ResourceSet struct {
 // projectName is the configured project name which becomes the chart name.
 func (e *Extractor) Extract(resources *ResourceSet, projectName string) (*Extraction, error) {
 	metadata := e.metadataExtractor.ExtractMetadata(resources, projectName)
+	positionalArgs := normalizeManagerArgs(resources.Deployment)
 	features := e.featuresExtractor.DetectFeatures(resources, metadata.DetectedPrefix, metadata.ManagerNamespace)
 	values, err := e.deploymentExtractor.ExtractDeploymentConfig(resources.Deployment)
 	if err != nil {
 		return nil, err
+	}
+	for _, arg := range positionalArgs {
+		values.Manager.Args = append(values.Manager.Args, arg)
+	}
+	if !features.HasMetrics && values.MetricsPort > 0 {
+		features.MetricsPort = values.MetricsPort
 	}
 
 	if resources.Deployment != nil {

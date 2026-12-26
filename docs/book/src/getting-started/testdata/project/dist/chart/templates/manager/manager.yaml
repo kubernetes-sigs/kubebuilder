@@ -67,7 +67,7 @@ spec:
         - --health-probe-bind-address={{ .Values.manager.healthProbeBindAddress }}
         {{- end }}
         {{- range .Values.manager.args }}
-        - {{ tpl . $ }}
+        - {{ tpl . $ | quote }}
         {{- end }}
         command:
         - /manager

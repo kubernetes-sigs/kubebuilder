@@ -21,6 +21,8 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
 // FeaturesExtractor detects features from resources.
@@ -79,8 +81,7 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 	}
 
 	for _, svc := range resources.Services {
-		name := svc.GetName()
-		if strings.HasSuffix(name, "-metrics-service") || strings.HasSuffix(name, "-controller-manager-metrics-service") {
+		if common.IsMetricsServiceName(svc.GetName()) {
 			features.HasMetrics = true
 			if port := extractPortFromService(svc); port > 0 {
 				features.MetricsPort = port
@@ -110,13 +111,7 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 	if resources.Deployment != nil {
 		features.HealthProbeBindAddress = extractHealthProbeBindAddressFromDeployment(resources.Deployment)
 		features.HealthProbeDefaultPort = extractHealthProbeDefaultPortFromDeployment(resources.Deployment)
-	}
-
-	// Whether metrics are served over HTTPS is defined on the manager container's --metrics-secure arg.
-	if resources.Deployment != nil {
-		if secure, found := extractMetricsSecureFromDeployment(resources.Deployment); found {
-			features.MetricsSecure = &secure
-		}
+		features.applyMetricsFlags(resources.Deployment)
 	}
 
 	// Detect cluster-scoped RBAC for business logic.
@@ -344,38 +339,27 @@ func extractHealthProbeDefaultPortFromDeployment(deployment *unstructured.Unstru
 	return scaffoldedHealthProbePort
 }
 
-// extractMetricsSecureFromDeployment extracts whether metrics are served over
-// HTTPS from the manager container's --metrics-secure argument. The second
-// return value reports whether the argument is set.
-func extractMetricsSecureFromDeployment(deployment *unstructured.Unstructured) (bool, bool) {
+// An explicit --metrics-bind-address=0 keeps metrics off by default even when
+// the manifests include a Service. Helm can still enable the endpoint at install time.
+func (f *FeatureSet) applyMetricsFlags(deployment *unstructured.Unstructured) {
 	specMap := extractDeploymentSpec(deployment)
 	if specMap == nil {
-		return false, false
+		return
 	}
 	container := findManagerContainer(deployment, specMap)
 	if container == nil {
-		return false, false
+		return
 	}
 
-	argsField, found, err := unstructured.NestedFieldNoCopy(container, "args")
-	if !found || err != nil {
-		return false, false
-	}
-
-	argsList, ok := argsField.([]any)
-	if !ok {
-		return false, false
-	}
-
-	for _, a := range argsList {
-		strArg, ok := a.(string)
-		if !ok {
-			continue
+	args, _, _ := unstructured.NestedStringSlice(container, "args")
+	var bindAddress string
+	for _, arg := range args {
+		if address, ok := strings.CutPrefix(arg, "--metrics-bind-address="); ok {
+			bindAddress = address
 		}
-		if secure, ok := ExtractMetricsSecureFromArg(strArg); ok {
-			return secure, true
+		if secure, ok := ExtractMetricsSecureFromArg(arg); ok {
+			f.MetricsSecure = &secure
 		}
 	}
-
-	return false, false
+	f.HasMetrics = f.HasMetrics && bindAddress != "0"
 }

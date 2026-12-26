@@ -18,17 +18,58 @@ package appliers
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
+// templateMetricsScheme changes only direct fields of items in spec.ports or
+// spec.endpoints. A field can start the item or follow another field such as appProtocol.
+func templateMetricsScheme(content, list string, fields ...string) string {
+	const scheme = "{{ if .Values.metrics.secure }}https{{ else }}http{{ end }}"
+	lines := strings.Split(content, "\n")
+	inSpec, inList := false, false
+	for i, line := range lines {
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "  ") {
+			inSpec = line == "spec:"
+			inList = false
+			continue
+		}
+		if !strings.HasPrefix(line, "  - ") && !strings.HasPrefix(line, "    ") {
+			inList = inSpec && line == "  "+list+":"
+			continue
+		}
+		if inList {
+			field, value, _ := strings.Cut(line[4:], ": ")
+			if slices.Contains(fields, field) && (value == "http" || value == "https") {
+				lines[i] = line[:4] + field + ": " + scheme
+				if field == "port" && !hasEndpointScheme(lines[i+1:]) {
+					lines[i] += "\n    scheme: " + scheme
+				}
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// In the marshaled endpoint, scheme sorts after port. An omitted scheme defaults to HTTP.
+func hasEndpointScheme(lines []string) bool {
+	for _, line := range lines {
+		if line != "" && !strings.HasPrefix(line, "    ") {
+			break
+		}
+		if strings.HasPrefix(line, "    scheme:") {
+			return true
+		}
+	}
+	return false
+}
+
 // TemplateServiceMonitor applies all ServiceMonitor-specific transformations.
 func TemplateServiceMonitor(yamlContent string) string {
-	// Only the port and scheme fields of an endpoint: an annotation whose key ends with one of these
-	// words stays as config/ has it.
-	for _, field := range []string{"port", "scheme"} {
-		yamlContent = regexp.MustCompile(`(?m)^([ \t]*(?:- )?)`+field+`:[ \t]*https[ \t]*$`).
-			ReplaceAllString(yamlContent, `${1}`+field+`: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}`)
-	}
+	yamlContent = templateMetricsScheme(yamlContent, "endpoints", "port", "scheme")
 
 	// Make bearer token and TLS config conditional on metrics.secure
 	yamlContent = MakeServiceMonitorBearerTokenConditional(yamlContent)

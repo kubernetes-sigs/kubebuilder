@@ -126,8 +126,8 @@ The chart layout mirrors your `config/` directory:
         └── my-config.yaml
 ```
 
-When the kustomize output has no `ServiceMonitor` or no `NetworkPolicy`, the plugin adds the default
-templates under `prometheus/` and `network-policy/`.
+The plugin adds default templates for the metrics Service, ServiceMonitor and NetworkPolicies
+when the kustomize output omits them.
 
 <aside class="note" role="note">
 <p class="note-title">What templates/extras/ holds</p>
@@ -236,6 +236,39 @@ mounts them when `certManager.enabled` is `true` and the webhook or the secure m
 
 ### Metrics
 
+Use `metrics.enabled` to turn metrics on or off without regenerating the chart.
+Metrics are off by default if the Kustomize output omits the metrics Service or the
+manager's last `--metrics-bind-address` value is `0`.
+
+To expose metrics and create a ServiceMonitor, install the Prometheus Operator CRDs in the
+cluster and put these settings in `release.yaml`.
+
+```yaml
+metrics:
+  enabled: true
+prometheus:
+  enabled: true
+networkPolicy:
+  enabled: true
+```
+
+```bash
+helm upgrade --install my-release ./dist/chart -f release.yaml
+```
+
+Set `prometheus.enabled=false` to stop creating the ServiceMonitor while keeping the metrics
+endpoint. Set `metrics.enabled=false` to turn off the endpoint, its Service, the ServiceMonitor
+and the metrics NetworkPolicy together. If you enable the [metrics NetworkPolicy](#networkpolicy),
+label the namespace that scrapes metrics.
+
+If the plugin cannot select the manager pods by label, you can still install the chart with
+metrics disabled. To enable metrics, update `config/` and regenerate the chart.
+
+- If the manager pods have no labels, add a label that identifies them to the pod template.
+- If the Deployment selector relies on an absent label, such as `tier DoesNotExist`, you also
+  need a Service that selects the manager pods by another label. Name the Service
+  `metrics-service` or use a name ending in `-metrics-service`.
+
 `metrics.port` (default: the port in your manifests, `8443` for a scaffolded project) sets the port
 of the metrics endpoint. The chart uses it for the manager `--metrics-bind-address` argument, the
 metrics Service `port` and `targetPort`, and the metrics NetworkPolicy. If your manager does not pass
@@ -245,14 +278,18 @@ metrics Service `port` and `targetPort`, and the metrics NetworkPolicy. If your 
 helm install my-operator ./dist/chart --set metrics.port=8444
 ```
 
-`metrics.secure` (default `true`, or `false` when your manager passes `--metrics-secure=false`) sets
-whether the metrics endpoint is secure. With `false`, the chart passes `--metrics-secure=false` to
-the manager:
+`metrics.secure` defaults to the manager's last `--metrics-secure` value, or `true` if the flag
+is absent. When you set `metrics.secure=false`, the chart passes `--metrics-secure=false` to
+the manager.
 
 - `true`: the endpoint and the ServiceMonitor use HTTPS, and the endpoint requires
   authentication. The chart creates the `metrics-auth-role` and `metrics-reader` ClusterRoles.
   With `certManager.enabled=true`, cert-manager issues the TLS certificate.
 - `false`: the endpoint and the ServiceMonitor use HTTP, without authentication.
+
+If you supply your own HTTP ServiceMonitor in `config/`, configure authentication and TLS
+for the metrics endpoint before switching to HTTPS. Changing `metrics.secure` updates the
+scheme and port name. It does not add credentials or a trusted CA to a custom ServiceMonitor.
 
 ### Webhook port
 
@@ -467,6 +504,9 @@ manager:
 ```
 
 The manager receives `--leader-election-namespace=<release-namespace>` and `--leader-elect`.
+
+In `config/`, use `--name=value` for custom flags that take a value. The plugin stops reading
+flags at `--` or the first positional argument, just like the scaffolded manager.
 
 Do not add `--metrics-bind-address`, `--metrics-secure`, `--webhook-port`, or
 `--health-probe-bind-address` to `manager.args`. Set `metrics.port`, `metrics.secure`,

@@ -51,9 +51,7 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 			IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-webhook-traffic"))
 
 	// Use suffix matching to avoid false positives when project name contains "metrics"
-	isMetrics := (resourceKind == common.KindService &&
-		(strings.HasSuffix(resourceName, "-controller-manager-metrics-service") ||
-			strings.HasSuffix(resourceName, "-metrics-service"))) ||
+	isMetrics := (resourceKind == common.KindService && common.IsMetricsServiceName(resourceName)) ||
 		(resourceKind == common.KindNetworkPolicy &&
 			IsScaffoldedPolicyName(resourceName, detectedPrefix, "allow-metrics-traffic"))
 
@@ -83,10 +81,7 @@ func TemplatePorts(yamlContent string, resource *unstructured.Unstructured, dete
 			ReplaceAllString(yamlContent, "${1}targetPort: {{ .Values.metrics.port }}")
 
 		// The port name follows metrics.secure so Service and ServiceMonitor agree on the scheme.
-		if resource.GetKind() == common.KindService {
-			yamlContent = regexp.MustCompile(`(\s*)- name:\s*https(\s+port:)`).
-				ReplaceAllString(yamlContent, `${1}- name: {{ if .Values.metrics.secure }}https{{ else }}http{{ end }}${2}`)
-		}
+		yamlContent = templateMetricsScheme(yamlContent, "ports", "name")
 	}
 
 	return yamlContent
@@ -110,7 +105,7 @@ func templateManagerContainerPorts(yamlContent string) string {
 
 	// Replace --metrics-bind-address with templated port
 	// Supports :PORT, HOST:PORT, and IPv6 [::1]:PORT formats
-	yamlContent = regexp.MustCompile(`--metrics-bind-address=(\[[^\]]*\]|[^\s:]*):([0-9]+)`).
+	yamlContent = regexp.MustCompile(`(?m)--metrics-bind-address=(\[[^\]]*\]|[^\s:]*):[0-9]+$`).
 		ReplaceAllString(yamlContent, "--metrics-bind-address=$1:{{ .Values.metrics.port }}")
 
 	// Match a complete port so Kubernetes can still expand values such as 9$(PORT_SUFFIX).

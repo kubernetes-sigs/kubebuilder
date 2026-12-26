@@ -682,7 +682,7 @@ var _ = Describe("Labels, annotations and selectors set from the values (rendere
 
 	// serviceMonitorSelects checks that the ServiceMonitor selects the metrics Service.
 	serviceMonitorSelects := func(rendered []*unstructured.Unstructured) (*unstructured.Unstructured, labels.Selector) {
-		service := objectNamed(rendered, kindService, metricsServiceName)
+		service := objectNamed(rendered, kindService, "metrics-service")
 		monitors := objectsOfKind(rendered, kindServiceMonitor)
 		ExpectWithOffset(1, monitors).To(HaveLen(1))
 		selector := selectorAt(monitors[0], "spec", "selector")
@@ -705,10 +705,20 @@ patches:
 	DescribeTable("selects the metrics Service of the manager with the ServiceMonitor the chart adds",
 		func(prefix, overlay string, args []string) {
 			rendered := render(project(prefix, withoutPrometheus, overlay, ""), append(prometheusOn, args...)...)
-			monitor, _ := serviceMonitorSelects(rendered)
+			monitor, selector := serviceMonitorSelects(rendered)
 			Expect(stringMapAt(monitor, "spec", "selector", "matchLabels")).To(
 				And(HaveLen(2), HaveKey(nameLabelKey), HaveKey(controlPlaneKey)))
+			webhook := objectNamed(rendered, kindService, "webhook-service")
+			Expect(selector.Matches(labels.Set(webhook.GetLabels()))).To(BeFalse())
 		},
+		Entry("a metrics Service with no labels in config/", samplePrefix, `patches:
+- target:
+    kind: Service
+    name: controller-manager-metrics-service
+  patch: |-
+    - op: remove
+      path: /metadata/labels
+`, nil),
 		Entry("a metrics Service that also has a team label", samplePrefix, addTeamToMetricsService(deckCrew), nil),
 		Entry("a namePrefix other than the project name, with nameOverride set", "deck-", "",
 			[]string{setFlag, "nameOverride=" + overrideName}),
@@ -1025,6 +1035,222 @@ patches:
                 values: [project-v4-with-plugins]
 `, nameRequirementSelector("In", overrideName), map[string]any{}),
 	)
+
+	It("only requires a metrics selector when enabling metrics", func() {
+		manifests := strings.Replace(createBasicKustomizeOutput(sampleProject),
+			"    matchLabels:\n      control-plane: controller-manager",
+			"    matchExpressions:\n    - {key: tier, operator: DoesNotExist}", 1)
+		manifests = strings.Replace(manifests, "      labels:\n        control-plane: controller-manager", "      labels: {}", 1)
+		generate(manifests, false)
+		rendered := decodeStrict(template())
+		Expect(objectsOfKind(rendered, kindService)).To(BeEmpty())
+		Expect(containerNamed(objectNamed(rendered, kindDeployment, controllerManager), "manager")["args"]).
+			To(ContainElement("--metrics-bind-address=0"))
+
+		_, err := templateOutput(releaseName, setFlag, "metrics.enabled=true")
+		Expect(err).To(HaveOccurred())
+
+		By("requiring a Service even when another label identifies the manager")
+		manifests = strings.Replace(manifests, "      labels: {}", "      labels: {role: manager}", 1)
+		generate(manifests, false)
+		_, err = templateOutput(releaseName, setFlag, enableMetrics)
+		Expect(err).To(HaveOccurred())
+
+		By("accepting an explicit Service with a different name on regeneration")
+		generate(manifests+`---
+apiVersion: v1
+kind: Service
+metadata:
+  name: `+samplePrefix+`custom-metrics-service
+spec:
+  selector: {role: manager}
+  ports: [{name: https, port: 8443, targetPort: 8443}]
+`, false)
+		enabled := decodeStrict(template(setFlag, "metrics.enabled=true"))
+		services := objectsOfKind(enabled, kindService)
+		Expect(services).To(HaveLen(1))
+		Expect(stringMapAt(services[0], "spec", "selector")).To(Equal(map[string]string{"role": "manager"}))
+	})
+
+	It("replaces the fallback metrics Service when config adds a differently named Service", func() {
+		generate(createKustomizeWithFullDeploymentConfig(sampleProject), false)
+		// A chart may already have a generated template at the custom Service's path.
+		custom := filepath.Join(tmpDir, "dist", "chart", "templates", "metrics", "custom-metrics-service.yaml")
+		Expect(os.WriteFile(custom, []byte("apiVersion: v1\nkind: Service\nmetadata: {name: stale}\n"), 0o600)).To(Succeed())
+		generate(strings.Replace(createKustomizeWithMetricsServiceWithoutManagerArg(sampleProject),
+			metricsServiceName, "custom-metrics-service", 1), false)
+
+		rendered := decodeStrict(template(setFlag, "metrics.enabled=true,prometheus.enabled=true"))
+		services := objectsOfKind(rendered, kindService)
+		Expect(services).To(HaveLen(1))
+		Expect(services[0].GetName()).To(HaveSuffix("-custom-metrics-service"))
+		monitors := objectsOfKind(rendered, kindServiceMonitor)
+		Expect(monitors).To(HaveLen(1))
+		Expect(selectorAt(monitors[0], "spec", "selector").Matches(labels.Set(services[0].GetLabels()))).To(BeTrue())
+
+		By("restoring just the fallback when the custom Service is removed")
+		generate(createKustomizeWithFullDeploymentConfig(sampleProject), true)
+		restored := decodeStrict(template(setFlag, "metrics.enabled=true"))
+		Expect(objectsOfKind(restored, kindService)).To(HaveLen(1))
+		Expect(objectNamed(restored, kindService, metricsServiceName)).NotTo(BeNil())
+	})
+
+	It("regenerates an unprefixed metrics-service in place", func() {
+		manifests := strings.Replace(createKustomizeWithMetricsServiceWithoutManagerArg(sampleProject),
+			samplePrefix+metricsServiceName, "metrics-service", 1)
+		generate(manifests, false)
+		path := filepath.Join(tmpDir, "dist", "chart", "templates", "metrics", "metrics-service.yaml")
+		Expect(path).To(BeAnExistingFile())
+		generate(manifests, false)
+
+		enabled := decodeStrict(template(setFlag, "metrics.port=8555,metrics.secure=false,prometheus.enabled=true"))
+		services := objectsOfKind(enabled, kindService)
+		Expect(services).To(HaveLen(1))
+		Expect(services[0].GetName()).To(Equal("metrics-service"))
+		Expect(services[0].Object["spec"]).To(HaveKeyWithValue("ports", ContainElement(SatisfyAll(
+			HaveKeyWithValue("name", "http"), HaveKeyWithValue("port", BeNumerically("==", 8555)),
+			HaveKeyWithValue("targetPort", BeNumerically("==", 8555))))))
+		serviceMonitorSelects(enabled)
+		Expect(objectsOfKind(decodeStrict(template(setFlag, metricsOff)), kindService)).To(BeEmpty())
+	})
+
+	It("keeps a single Service when the project prefix is metrics", func() {
+		base := createBasicKustomizeOutput("metrics")
+		generate(base, false)
+		Expect(objectsOfKind(decodeStrict(template()), kindService)).To(BeEmpty())
+
+		generate(strings.Replace(createKustomizeWithMetricsServiceWithoutManagerArg("metrics"),
+			"metrics-"+metricsServiceName, "metrics-service", 1), false)
+		services := objectsOfKind(decodeStrict(template(setFlag, enableMetrics)), kindService)
+		Expect(services).To(HaveLen(1))
+		Expect(services[0].GetName()).NotTo(HaveSuffix(metricsServiceName))
+
+		generate(base, false)
+		services = objectsOfKind(decodeStrict(template(setFlag, enableMetrics)), kindService)
+		Expect(services).To(HaveLen(1))
+		Expect(services[0].GetName()).To(HaveSuffix(metricsServiceName))
+	})
+
+	DescribeTable("uses the last metrics bind address until Helm overrides it",
+		func(args []string, enabled bool, host string) {
+			args = append(args, "--metrics-secure=false", "--leader-elect")
+			generate(createKustomizeWithMetrics(sampleProject, false, args...), false)
+			check := func(rendered string, on bool, port string) {
+				GinkgoHelper()
+				objects := decodeStrict(rendered)
+				manager := containerNamed(objectNamed(objects, kindDeployment, controllerManager), "manager")
+				if !on {
+					Expect(objectsOfKind(objects, kindService)).To(BeEmpty())
+					Expect(objectsOfKind(objects, kindServiceMonitor)).To(BeEmpty())
+					Expect(manager["args"]).To(ConsistOf("--metrics-bind-address=0", "--leader-elect"))
+					return
+				}
+				Expect(objectsOfKind(objects, kindService)).To(HaveLen(1))
+				Expect(objectsOfKind(objects, kindServiceMonitor)).To(HaveLen(1))
+				Expect(manager["args"]).To(ConsistOf("--metrics-bind-address="+host+":"+port,
+					"--metrics-secure=false", "--leader-elect"))
+			}
+			check(template(), enabled, "8443")
+			check(template(setFlag, "metrics.enabled=true,metrics.port=8555"), true, "8555")
+			check(template(setFlag, metricsOff), false, "")
+		},
+		Entry("a final address enables metrics", []string{"--metrics-bind-address=0", "--metrics-bind-address=:8443"}, true, ""),
+		Entry("a final zero disables metrics", []string{"--metrics-bind-address=:8443", "--metrics-bind-address=0"}, false, ""),
+		Entry("a separate zero disables metrics", []string{"--metrics-bind-address", "'0'"}, false, ""),
+		Entry("a separate zero overrides a port", []string{"--metrics-bind-address=:8080", "-metrics-bind-address", "'0'"}, false, ""),
+		Entry("an empty address uses the chart port", []string{"--metrics-bind-address="}, true, ""),
+		Entry("a single dash disables metrics", []string{"-metrics-bind-address=0"}, false, ""),
+		Entry("a separate address preserves the host", []string{"-metrics-bind-address", "'[::1]:8443'"}, true, "[::1]"),
+	)
+
+	DescribeTable("preserves positional manager arguments without applying them as metrics flags",
+		func(boundary string) {
+			manifests := createKustomizeWithMetrics(sampleProject, false,
+				"--webhook-port", "'9443'", "--metrics-bind-address", "localhost:8443", "--leader-elect",
+				strconv.Quote(boundary), "-metrics-bind-address=0", "--metrics-secure=false", "--metrics-bind-address", "'0'")
+			generate(manifests, false)
+			check := func(rendered string, bindAddress string) {
+				GinkgoHelper()
+				objects := decodeStrict(rendered)
+				Expect(objectsOfKind(objects, kindService)).To(HaveLen(1))
+				manager := containerNamed(objectNamed(objects, kindDeployment, controllerManager), "manager")
+				Expect(manager["args"]).To(HaveExactElements(bindAddress, "--webhook-port=-1", "--leader-elect",
+					boundary, "-metrics-bind-address=0", "--metrics-secure=false", "--metrics-bind-address", "0"))
+			}
+			check(template(), "--metrics-bind-address=localhost:8443")
+			check(template(setFlag, "metrics.port=8555"), "--metrics-bind-address=localhost:8555")
+		},
+		Entry("after the flag terminator", "--"),
+		Entry("after a positional argument", "input"),
+		Entry("after a single dash", "-"),
+	)
+
+	It("keeps the active metrics certificate flag before the flag terminator", func() {
+		objects := render(createKustomizeWithMetrics(sampleProject, false,
+			"--zap-log-level", "info", "--metrics-cert-path=/certs", "--metrics-bind-address=:8443",
+			"--", "--metrics-bind-address=0"), setFlag, "certManager.enabled=true")
+		manager := containerNamed(objectNamed(objects, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(HaveExactElements("--metrics-bind-address=:8443", "--metrics-cert-path=/certs",
+			"--zap-log-level", "info", "--", "--metrics-bind-address=0"))
+	})
+
+	It("uses the last manager port when enabling metrics without a Service in config", func() {
+		generate(createBasicKustomizeOutput(sampleProject)+`        args:
+        - --metrics-bind-address=:8443
+        - -metrics-bind-address
+        - :9090
+        - -metrics-secure=false
+`, false)
+		Expect(objectsOfKind(decodeStrict(template()), kindService)).To(BeEmpty())
+		enabled := decodeStrict(template(setFlag, enableMetrics))
+		manager := containerNamed(objectNamed(enabled, kindDeployment, controllerManager), "manager")
+		Expect(manager["args"]).To(ConsistOf("--metrics-bind-address=:9090", "--metrics-secure=false"))
+		Expect(objectsOfKind(enabled, kindService)).To(HaveLen(1))
+	})
+
+	It("turns metrics, monitoring and ingress on and off using only values on a chart generated without metrics", func() {
+		generate(createBasicKustomizeOutput(sampleProject)+`        args:
+        - --metrics-bind-address=0
+`, false)
+		initial := template()
+		Expect(objectsOfKind(decodeStrict(initial), kindService)).To(BeEmpty())
+
+		values := valuesFile(`metrics:
+  enabled: true
+  port: 8555
+  secure: false
+prometheus:
+  enabled: true
+networkPolicy:
+  enabled: true
+`)
+		rendered := decodeStrict(template(values...))
+		deployment := objectNamed(rendered, kindDeployment, controllerManager)
+		manager := containerNamed(deployment, "manager")
+		Expect(manager["args"]).To(ContainElements("--metrics-bind-address=:8555", "--metrics-secure=false"))
+		pods := labels.Set(stringMapAt(deployment, "spec", "template", "metadata", "labels"))
+		service := objectNamed(rendered, kindService, metricsServiceName)
+		selector := stringMapAt(service, "spec", "selector")
+		Expect(selector).NotTo(BeEmpty())
+		Expect(labels.SelectorFromSet(selector).Matches(pods)).To(BeTrue())
+		monitor, _ := serviceMonitorSelects(rendered)
+		Expect(monitor.Object["spec"]).To(HaveKeyWithValue("endpoints", ContainElement(HaveKeyWithValue("port", "http"))))
+		policy := objectNamed(rendered, "NetworkPolicy", "allow-metrics-traffic")
+		Expect(selectorAt(policy, "spec", "podSelector").Matches(pods)).To(BeTrue())
+
+		onlyMetrics := decodeStrict(template(append(values, setFlag, "prometheus.enabled=false,networkPolicy.enabled=false")...))
+		Expect(objectsOfKind(onlyMetrics, kindService)).To(HaveLen(1))
+		Expect(objectsOfKind(onlyMetrics, kindServiceMonitor)).To(BeEmpty())
+		Expect(objectsOfKind(onlyMetrics, "NetworkPolicy")).To(BeEmpty())
+
+		disabled := decodeStrict(template(append(values, setFlag, metricsOff)...))
+		for _, kind := range []string{kindService, kindServiceMonitor, "NetworkPolicy"} {
+			Expect(objectsOfKind(disabled, kind)).To(BeEmpty(), kind)
+		}
+		Expect(containerNamed(objectNamed(disabled, kindDeployment, controllerManager), "manager")["args"]).
+			To(ContainElement("--metrics-bind-address=0"))
+		Expect(decodeStrict(template())).To(Equal(decodeStrict(initial)))
+	})
 
 	// The selector must not match a Service that only shares the control-plane label.
 	It("selects a metrics Service that has no name label by its own labels", func() {
