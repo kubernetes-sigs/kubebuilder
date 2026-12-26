@@ -1944,19 +1944,29 @@ spec:
 		}
 	})
 
-	It("restores templates/_labels.tpl when the plugin runs again without --force", func() {
-		manifests := project(samplePrefix, withoutPrometheus, "", "")
-		generate(manifests, false)
-		labelsHelpers := filepath.Join(tmpDir, "dist", "chart", "templates", "_labels.tpl")
-		original, err := os.ReadFile(labelsHelpers)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(os.WriteFile(labelsHelpers, []byte("{{/* edited by hand */}}\n"), 0o644)).To(Succeed())
+	DescribeTable("keeps edits to a chart helper until the user passes --force",
+		func(name string) {
+			manifests := project(samplePrefix, withoutPrometheus, "", "")
+			generate(manifests, false)
+			path := filepath.Join(tmpDir, "dist", "chart", "templates", name)
+			original, err := os.ReadFile(path)
+			Expect(err).NotTo(HaveOccurred())
+			edited := append([]byte("{{/* edited by hand */}}\n"), original...)
+			Expect(os.WriteFile(path, edited, 0o644)).To(Succeed())
 
-		generate(manifests, false)
+			By("preserving the edited helper on a normal run")
+			generate(manifests, false)
+			Expect(os.ReadFile(path)).To(Equal(edited))
 
-		Expect(os.ReadFile(labelsHelpers)).To(Equal(original))
-		Expect(decodeStrict(template())).NotTo(BeEmpty())
-	})
+			By("restoring the generated helper with --force")
+			generate(manifests, true)
+			Expect(os.ReadFile(path)).To(Equal(original))
+			Expect(decodeStrict(template())).NotTo(BeEmpty())
+		},
+		Entry("resource names", "_helpers.tpl"),
+		Entry("labels and annotations", "_labels.tpl"),
+		Entry("manager environment", "_manager-env.tpl"),
+	)
 
 	// Kubernetes does not allow a plus sign in a label value, and Helm writes it as an underscore.
 	It("renders a chart version with build metadata in helm.sh/chart with an underscore", func() {

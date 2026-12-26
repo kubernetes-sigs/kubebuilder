@@ -37,6 +37,34 @@ const (
 
 var _ = Describe("ChartScaffolder", func() {
 	Describe("preparing the chart templates from the kustomize output", func() {
+		It("creates a missing helper without replacing the other helpers or values", func() {
+			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
+			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithoutNetworkPolicy), 0o600)).To(Succeed())
+			fs := executeChartScaffolder(manifestsPath)
+
+			By("removing the manager environment helper and editing the other files")
+			const missing = "dist/chart/templates/_manager-env.tpl"
+			original, err := afero.ReadFile(fs, missing)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fs.Remove(missing)).To(Succeed())
+			edits := map[string][]byte{
+				"dist/chart/values.yaml":            []byte("manager: {replicas: 3}\n"),
+				"dist/chart/templates/_helpers.tpl": []byte("{{/* custom names */}}\n"),
+				"dist/chart/templates/_labels.tpl":  []byte("{{/* custom labels */}}\n"),
+			}
+			for path, content := range edits {
+				Expect(afero.WriteFile(fs, path, content, 0o644)).To(Succeed())
+			}
+
+			By("regenerating the chart without --force")
+			executeChartScaffolderWithFS(manifestsPath, fs)
+
+			Expect(afero.ReadFile(fs, missing)).To(Equal(original))
+			for path, content := range edits {
+				Expect(afero.ReadFile(fs, path)).To(Equal(content), path)
+			}
+		})
+
 		It("should add the generic metrics NetworkPolicy when it is missing", func() {
 			manifestsPath := filepath.Join(GinkgoT().TempDir(), "install.yaml")
 			Expect(os.WriteFile(manifestsPath, []byte(manifestsWithoutNetworkPolicy), 0o600)).To(Succeed())

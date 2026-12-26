@@ -38,16 +38,18 @@ uses the latest `dist/install.yaml`. On the first run, the command also adds Hel
 
 ### Regenerate the chart
 
-Run the same command after you change your project. The plugin regenerates the templates
-from the kustomize output, including `templates/_labels.tpl` and `templates/_manager-env.tpl`.
-Put your own helpers in another file.
+Run the same command after you change your project. The plugin creates missing files
+and regenerates the resource templates from the Kustomize output.
 
-The plugin never overwrites `Chart.yaml`. It also keeps these files, which you may have edited:
+The plugin never overwrites `Chart.yaml`. Unless you pass `--force`, it also keeps your edits
+to the following files.
 
 - `values.yaml`
 - `.helmignore`
 - `templates/NOTES.txt`
 - `templates/_helpers.tpl`
+- `templates/_labels.tpl`
+- `templates/_manager-env.tpl`
 - `templates/prometheus/controller-manager-metrics-monitor.yaml`
 - `templates/network-policy/allow-metrics-traffic.yaml`
 - `templates/network-policy/allow-webhook-traffic.yaml`
@@ -57,7 +59,11 @@ The plugin keeps the ServiceMonitor and NetworkPolicy files only when it adds th
 your kustomize output has a ServiceMonitor or a NetworkPolicy, the plugin converts it and regenerates
 its file on every run.
 
-To regenerate the kept files, use `--force`:
+If you change `envFrom` or rename a Secret or ConfigMap that the manager uses, refresh
+`templates/_manager-env.tpl`. To refresh only that file, move it outside the chart and
+run the command again without `--force`.
+
+To regenerate all the files listed above, back up your edits and use `--force`.
 
 ```bash
 kubebuilder edit --plugins=helm/v2-alpha --force
@@ -94,8 +100,8 @@ The chart layout mirrors your `config/` directory:
 └── templates/
     ├── NOTES.txt
     ├── _helpers.tpl
-    ├── _manager-env.tpl         # Manager environment (always regenerated)
-    ├── _labels.tpl              # Helpers for labels and annotations (always regenerated)
+    ├── _manager-env.tpl         # Manager environment
+    ├── _labels.tpl              # Helpers for labels and annotations
     ├── rbac/
     │   ├── controller-manager.yaml
     │   ├── leader-election-role.yaml
