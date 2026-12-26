@@ -647,6 +647,13 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ConsistOf("example.com/hold"))
 			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
 
+			By("Reconciling again, to check that the finalizer operations do not run a second time")
+			reconcile{{ .Resource.Kind }}()
+			Expect(recorder.Events).NotTo(Receive())
+			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
+			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ConsistOf("example.com/hold"))
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+
 			By("Removing the other finalizer, so that the {{ .Resource.Kind }} is deleted")
 			cr{{ .Resource.Kind }}.Finalizers = nil
 			Expect(k8sClient.Update(ctx, cr{{ .Resource.Kind }})).To(Succeed())

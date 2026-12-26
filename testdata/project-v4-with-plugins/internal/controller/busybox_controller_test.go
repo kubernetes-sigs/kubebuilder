@@ -549,6 +549,13 @@ var _ = Describe("Busybox controller", func() {
 			Expect(crBusybox.Finalizers).To(ConsistOf("example.com/hold"))
 			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
 
+			By("Reconciling again, to check that the finalizer operations do not run a second time")
+			reconcileBusybox()
+			Expect(recorder.Events).NotTo(Receive())
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crBusybox)).To(Succeed())
+			Expect(crBusybox.Finalizers).To(ConsistOf("example.com/hold"))
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+
 			By("Removing the other finalizer, so that the Busybox is deleted")
 			crBusybox.Finalizers = nil
 			Expect(k8sClient.Update(ctx, crBusybox)).To(Succeed())

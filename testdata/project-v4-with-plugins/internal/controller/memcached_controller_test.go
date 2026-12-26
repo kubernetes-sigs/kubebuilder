@@ -583,6 +583,13 @@ var _ = Describe("Memcached controller", func() {
 			Expect(crMemcached.Finalizers).To(ConsistOf("example.com/hold"))
 			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
 
+			By("Reconciling again, to check that the finalizer operations do not run a second time")
+			reconcileMemcached()
+			Expect(recorder.Events).NotTo(Receive())
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			Expect(crMemcached.Finalizers).To(ConsistOf("example.com/hold"))
+			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+
 			By("Removing the other finalizer, so that the Memcached is deleted")
 			crMemcached.Finalizers = nil
 			Expect(k8sClient.Update(ctx, crMemcached)).To(Succeed())
