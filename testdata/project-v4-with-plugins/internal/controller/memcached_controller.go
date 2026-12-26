@@ -298,10 +298,14 @@ func (r *MemcachedReconciler) finalizeMemcached(ctx context.Context, crMemcached
 }
 
 // doFinalizerOperationsForMemcached runs the cleanup that must finish before the Memcached is deleted
-//
-//nolint:unparam // TODO(user): return the error of a cleanup step that fails
 func (r *MemcachedReconciler) doFinalizerOperationsForMemcached(ctx context.Context,
 	crMemcached *examplecomv1alpha1.Memcached) error {
+	// Do not start the cleanup when the reconcile was canceled, for example because the manager stops.
+	// The returned error keeps the finalizer, and a later reconcile runs the cleanup.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	log := logf.FromContext(ctx)
 	log.Info("Running the finalizer operations")
 
@@ -481,8 +485,8 @@ func degradedConditionForMemcached(deployment *appsv1.Deployment) metav1.Conditi
 				deploymentCondition.Status == corev1.ConditionTrue {
 				return metav1.Condition{Type: typeDegraded, Status: metav1.ConditionTrue,
 					Reason: reasonDeploymentReplicaFailure,
-					Message: fmt.Sprintf("Deployment (%s) cannot create its Pods: %s", deployment.Name,
-						deploymentCondition.Message)}
+					Message: conditionMessageForMemcached(fmt.Sprintf("Deployment (%s) cannot create its Pods: %s",
+						deployment.Name, deploymentCondition.Message))}
 			}
 		}
 	}
@@ -533,9 +537,10 @@ func progressingConditionForMemcached(deployment *appsv1.Deployment) metav1.Cond
 		if deploymentCondition.Type == appsv1.DeploymentProgressing {
 			// The Deployment controller keeps NewReplicaSetAvailable from the last rollout until the Pods of a
 			// new one are updated, such as after a rollback to an earlier image. Report it only when every
-			// replica is updated, as kubectl rollout status does.
+			// replica is updated and no old replica is left, as kubectl rollout status does.
 			if deploymentCondition.Reason == reasonNewReplicaSetAvailable && deployment.Spec.Replicas != nil &&
-				deployment.Status.UpdatedReplicas < *deployment.Spec.Replicas {
+				(deployment.Status.UpdatedReplicas < *deployment.Spec.Replicas ||
+					deployment.Status.Replicas > deployment.Status.UpdatedReplicas) {
 				continue
 			}
 			condition.Status = metav1.ConditionStatus(deploymentCondition.Status)
@@ -543,10 +548,24 @@ func progressingConditionForMemcached(deployment *appsv1.Deployment) metav1.Cond
 			if deploymentCondition.Reason != "" {
 				condition.Reason = deploymentCondition.Reason
 			}
-			condition.Message = fmt.Sprintf("Deployment (%s): %s", deployment.Name, deploymentCondition.Message)
+			condition.Message = conditionMessageForMemcached(fmt.Sprintf("Deployment (%s): %s", deployment.Name,
+				deploymentCondition.Message))
 		}
 	}
 	return condition
+}
+
+// conditionMessageForMemcached cuts a message to the 32768 bytes that a condition message holds. The
+// Deployment controller copies errors of the API server into its conditions with no limit, such as the refusal
+// of an admission webhook, and the API server refuses the whole status write of a Memcached with a
+// longer message.
+func conditionMessageForMemcached(message string) string {
+	const maxLength = 32768
+	if len(message) <= maxLength {
+		return message
+	}
+	// The cut can split a character, and ToValidUTF8 drops its bytes, so the message stays valid UTF-8
+	return strings.ToValidUTF8(message[:maxLength], "")
 }
 
 // setOwnedFieldsForMemcached sets on the Deployment the fields that the Memcached owns, with the

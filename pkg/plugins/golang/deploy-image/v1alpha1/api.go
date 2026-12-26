@@ -22,6 +22,7 @@ import (
 	log "log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -179,8 +180,9 @@ func (p *createAPISubcommand) InjectResource(res *resource.Resource) error {
 		return fmt.Errorf("error validating controller: %w", err)
 	}
 
-	// Check that this plugin did not scaffold the resource before: a second run would register
-	// its controller in main.go again
+	// Check that this plugin did not scaffold the resource before: a second run would add the image
+	// environment variable to config/manager/manager.yaml again and list the resource twice in the
+	// plugin configuration of the PROJECT file
 	if p.scaffoldedBefore() {
 		return fmt.Errorf("the deploy-image plugin already scaffolded the API and controller of %s/%s/%s",
 			p.resource.Group, p.resource.Version, p.resource.Kind)
@@ -216,6 +218,12 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 	// The API server runs the same check on the image of a container
 	if strings.TrimSpace(p.image) != p.image {
 		return fmt.Errorf("--image must not have leading or trailing whitespace, got %q", p.image)
+	}
+
+	// No part of the name can be empty. In :1.6 and in /memcached:1.6 a part is missing, which is what
+	// --image=$NAME:1.6 and --image=$REGISTRY/memcached:1.6 give when the variable is not set.
+	if !validImageName(p.image) {
+		return fmt.Errorf("the name of --image must have no empty part, got %q", p.image)
 	}
 
 	// The tag must be one that a registry accepts. It does not have to be a valid label value: the
@@ -385,6 +393,19 @@ func validImageDigest(digest string) bool {
 		return len(value) == length && strings.Trim(value, "0123456789abcdef") == ""
 	}
 	return true
+}
+
+// validImageName reports whether the name of the image, which is all that comes before the tag and the
+// digest, has no empty part between its slashes.
+func validImageName(image string) bool {
+	// Remove the digest, such as @sha256:<digest>
+	name, _, _ := strings.Cut(image, "@")
+	// Remove the tag, which starts at the first ":" of the last part of the path
+	last := strings.LastIndex(name, "/") + 1
+	if i := strings.Index(name[last:], ":"); i >= 0 {
+		name = name[:last+i]
+	}
+	return !slices.Contains(strings.Split(name, "/"), "")
 }
 
 // imageTag returns the tag of the image.
