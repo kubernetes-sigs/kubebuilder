@@ -97,26 +97,17 @@ rules:
   verbs:
   - get
   - list
-  - patch
   - update
   - watch
 - apiGroups:
   - example.com.testproject.org
   resources:
   - busyboxes/finalizers
+  - busyboxes/status
   - memcacheds/finalizers
+  - memcacheds/status
   - wordpresses/finalizers
   verbs:
-  - update
-- apiGroups:
-  - example.com.testproject.org
-  resources:
-  - busyboxes/status
-  - memcacheds/status
-  - wordpresses/status
-  verbs:
-  - get
-  - patch
   - update
 - apiGroups:
   - example.com.testproject.org
@@ -130,6 +121,14 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - example.com.testproject.org
+  resources:
+  - wordpresses/status
+  verbs:
+  - get
+  - patch
+  - update
 - apiGroups:
   - fiz.testproject.org
   - foo.testproject.org

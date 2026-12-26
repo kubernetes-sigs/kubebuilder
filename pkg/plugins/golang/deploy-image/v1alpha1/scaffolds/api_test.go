@@ -78,6 +78,49 @@ var _ = Describe("Types template", func() {
 })
 
 var _ = Describe("Controller template", func() {
+	// The controller reads the Memcached, updates its finalizer and writes its status, and Kubernetes
+	// deletes the Deployment through its ownerRef. So no marker grants create or delete on Memcacheds,
+	// delete on Deployments or any access to Pods. It writes with Update, so no marker grants patch on
+	// Memcacheds or Deployments, and the status needs only update.
+	DescribeTable("should scaffold RBAC markers that grant only the access the controller uses",
+		func(namespaced bool, scope string) {
+			res := memcachedResource()
+			cfg := cfgv3.New()
+			Expect(cfg.SetRepository("sigs.k8s.io/kubebuilder/test")).To(Succeed())
+			Expect(cfg.SetProjectName("project")).To(Succeed())
+			if namespaced {
+				Expect(cfg.SetNamespaced()).To(Succeed())
+			}
+
+			fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
+			scaffold := machinery.NewScaffold(fs,
+				machinery.WithConfig(cfg),
+				machinery.WithBoilerplate("/* boilerplate */"),
+				machinery.WithResource(&res),
+			)
+			controller := &controllers.Controller{}
+			Expect(scaffold.Execute(controller)).To(Succeed())
+
+			content, err := afero.ReadFile(fs.FS, controller.Path)
+			Expect(err).NotTo(HaveOccurred())
+			var markers []string
+			for line := range strings.Lines(string(content)) {
+				if marker, ok := strings.CutPrefix(strings.TrimSpace(line), "// +kubebuilder:rbac:"); ok {
+					markers = append(markers, marker)
+				}
+			}
+			Expect(markers).To(ConsistOf(
+				"groups=example.com.test.io,"+scope+"resources=memcacheds,verbs=get;list;watch;update",
+				"groups=example.com.test.io,"+scope+"resources=memcacheds/status,verbs=update",
+				"groups=example.com.test.io,"+scope+"resources=memcacheds/finalizers,verbs=update",
+				"groups=events.k8s.io,"+scope+"resources=events,verbs=create;patch",
+				"groups=apps,"+scope+"resources=deployments,verbs=get;list;watch;create;update",
+			))
+		},
+		Entry("in a cluster-scoped project", false, ""),
+		Entry("in a namespaced project", true, "namespace=project-system,"),
+	)
+
 	DescribeTable("should set the event recorder in SetupWithManager",
 		func(multigroup bool, controllerPath string) {
 			res := memcachedResource()
