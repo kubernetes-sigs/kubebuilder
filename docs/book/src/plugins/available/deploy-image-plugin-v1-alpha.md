@@ -79,6 +79,26 @@ export MEMCACHED_IMAGE="memcached:1.4.36-alpine"
 
 </aside>
 
+## Controller names
+
+By default, Deploy Image uses the lowercase kind as the controller name.
+Use `--controller-name` with `kubebuilder create api` to choose a different name.
+In multigroup projects, Deploy Image prefixes the controller name with the group.
+
+For example, the `Memcached` kind uses the following names.
+
+| Project | `--controller-name` | Controller name | Image environment variable |
+|---|---|---|---|
+| Single group | Omitted | `memcached` | `MEMCACHED_IMAGE` |
+| Single group | `memcached-backup` | `memcached-backup` | `MEMCACHED_BACKUP_IMAGE` |
+| Multigroup (`crew`) | Omitted | `crew-memcached` | `MEMCACHED_IMAGE` |
+| Multigroup (`crew`) | `memcached-backup` | `crew-memcached-backup` | `CREW_MEMCACHED_BACKUP_IMAGE` |
+
+If two controllers share an image variable, both use its existing value in
+`config/manager/manager.yaml`. Use `--controller-name` to configure their images separately.
+
+The event recorder uses the controller name and shortens it to 63 characters if needed.
+
 ## Subcommands
 
 The `deploy-image` plugin includes the following subcommand:

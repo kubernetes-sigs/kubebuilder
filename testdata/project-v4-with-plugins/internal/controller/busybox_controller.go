@@ -659,7 +659,7 @@ func imageForBusybox() (string, error) {
 // the Deployment that the Busybox owns. A change of either of them runs the reconcile.
 func (r *BusyboxReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Recorder == nil {
-		r.Recorder = mgr.GetEventRecorder("busybox-controller")
+		r.Recorder = mgr.GetEventRecorder("busybox")
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).

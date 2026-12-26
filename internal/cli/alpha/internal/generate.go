@@ -64,7 +64,7 @@ func (opts *Generate) Generate() error {
 		return fmt.Errorf("error loading project config: %v", err)
 	}
 
-	controllers, sharedControllers, err := checkRegeneration(projectConfig.Config(), opts.InputDir)
+	plan, err := checkRegeneration(projectConfig.Config(), opts.InputDir)
 	if err != nil {
 		return err
 	}
@@ -168,11 +168,11 @@ func (opts *Generate) Generate() error {
 		return fmt.Errorf("error initializing project config: %w", err)
 	}
 
-	if err = kubebuilderCreate(projectConfig, controllers); err != nil {
+	if err = kubebuilderCreate(projectConfig, plan.controllers); err != nil {
 		return fmt.Errorf("error creating project config: %w", err)
 	}
 
-	if err = recordSharedControllers(sharedControllers); err != nil {
+	if err = recordSharedControllers(plan.sharedControllers); err != nil {
 		return fmt.Errorf("error recording shared controllers: %w", err)
 	}
 
@@ -189,7 +189,7 @@ func (opts *Generate) Generate() error {
 		return fmt.Errorf("error migrating Helm plugin: %w", err)
 	}
 
-	if err = migrateDeployImagePlugin(projectConfig); err != nil {
+	if err = migrateDeployImagePlugin(plan.deployImageResources, plan.skipManifests); err != nil {
 		return fmt.Errorf("error migrating deploy-image plugin: %w", err)
 	}
 
@@ -278,9 +278,17 @@ func kubebuilderCreate(s store.Store, controllers []controllerStep) error {
 		return fmt.Errorf("failed to get resources: %w", err)
 	}
 
+	// Deploy Image runs later with the image and controller name saved in PROJECT.
+	var pluginArgs []string
+	chain := s.Config().GetPluginChain()
+	if i := slices.Index(chain, plugin.KeyFor(deployimagev1alpha1.Plugin{})); i >= 0 && len(chain) > 1 {
+		plugins := slices.Delete(slices.Clone(chain), i, i+1)
+		pluginArgs = []string{flagPlugins, strings.Join(plugins, ",")}
+	}
+
 	// Scaffold APIs first, as controllers and webhooks depend on them
 	for _, r := range resources {
-		if err = createAPI(r); err != nil {
+		if err = createAPI(r, pluginArgs...); err != nil {
 			return fmt.Errorf("failed to create API for %s/%s/%s: %w", r.Group, r.Version, r.Kind, err)
 		}
 	}
@@ -289,7 +297,7 @@ func kubebuilderCreate(s store.Store, controllers []controllerStep) error {
 	// Multiple controllers can be scaffolded for the same API
 	for _, step := range controllers {
 		r := step.res
-		if err = createControllerWithName(r, step.name); err != nil {
+		if err = createControllerWithName(r, step.name, pluginArgs...); err != nil {
 			return fmt.Errorf("failed to create controller %q for %s/%s/%s: %w", step.name, r.Group, r.Version, r.Kind, err)
 		}
 	}
@@ -403,53 +411,51 @@ func migrateAutoUpdatePlugin(s store.Store) error {
 	return nil
 }
 
-// Migrates the Deploy Image plugin.
-func migrateDeployImagePlugin(s store.Store) error {
-	key := plugin.GetPluginKeyForConfig(s.Config().GetPluginChain(), deployimagev1alpha1.Plugin{})
+func planDeployImage(cfg config.Config) ([]deployimagev1alpha1.ResourceData, error) {
+	key := plugin.GetPluginKeyForConfig(cfg.GetPluginChain(), deployimagev1alpha1.Plugin{})
 	canonicalKey := plugin.KeyFor(deployimagev1alpha1.Plugin{})
-	var deployImagePlugin deployimagev1alpha1.PluginConfig
-	found := true
-
-	var err error
-	err = s.Config().DecodePluginConfig(key, &deployImagePlugin)
+	var saved deployimagev1alpha1.PluginConfig
+	err := cfg.DecodePluginConfig(key, &saved)
+	if key != canonicalKey && errors.As(err, &config.PluginKeyNotFoundError{}) {
+		err = cfg.DecodePluginConfig(canonicalKey, &saved)
+	}
+	if errors.As(err, &config.PluginKeyNotFoundError{}) || errors.As(err, &config.UnsupportedFieldError{}) {
+		return nil, nil
+	}
 	if err != nil {
-		switch {
-		case errors.As(err, &config.PluginKeyNotFoundError{}):
-			found = false
-			if key != canonicalKey {
-				if err = s.Config().DecodePluginConfig(canonicalKey, &deployImagePlugin); err != nil {
-					switch {
-					case errors.As(err, &config.PluginKeyNotFoundError{}):
-						// still not found
-					case errors.As(err, &config.UnsupportedFieldError{}):
-						slog.Info("Project config version does not support plugin metadata, skipping Deploy Image migration")
-						return nil
-					default:
-						return fmt.Errorf("failed to decode deploy-image plugin config: %w", err)
-					}
-				} else {
-					found = true
-				}
+		return nil, fmt.Errorf("failed to decode deploy-image plugin config: %w", err)
+	}
+
+	resources := uniqueDeployImageResources(saved.Resources)
+	registered := make(map[string]deployimagev1alpha1.ResourceData, len(resources))
+	for _, r := range resources {
+		if name := r.Options.ControllerName; name != "" {
+			if err := (resource.Controller{Name: name}).Validate(); err != nil {
+				return nil, fmt.Errorf("invalid deploy-image options.controllerName for %s/%s/%s: %w",
+					r.Group, r.Version, r.Kind, err)
 			}
-		case errors.As(err, &config.UnsupportedFieldError{}):
-			slog.Info("Project config version does not support plugin metadata, skipping Deploy Image migration")
-			return nil
-		default:
-			return fmt.Errorf("failed to decode deploy-image plugin config: %w", err)
 		}
+		name := resource.GetControllerName(r.Options.ControllerName, r.Kind, r.Group, cfg.IsMultiGroup())
+		if other, ok := registered[name]; ok {
+			return nil, fmt.Errorf("deploy-image controllers for %s/%s/%s and %s/%s/%s both register as %q. "+
+				"In PROJECT, rename one controller in controllers[].name and options.controllerName",
+				other.Group, other.Version, other.Kind, r.Group, r.Version, r.Kind, name)
+		}
+		registered[name] = r
 	}
+	return resources, nil
+}
 
-	if !found {
-		slog.Info("Deploy-image plugin not found, skipping migration")
-		return nil
+func migrateDeployImagePlugin(resources []deployimagev1alpha1.ResourceData, skipManifests bool) error {
+	if skipManifests {
+		slog.Warn("skipping make manifests. Restore +kubebuilder:storageversion for each multiversion API, " +
+			"then run make manifests")
 	}
-
-	for _, r := range uniqueDeployImageResources(deployImagePlugin.Resources) {
-		if err := createAPIWithDeployImage(r); err != nil {
+	for _, r := range resources {
+		if err := createAPIWithDeployImage(r, skipManifests); err != nil {
 			return fmt.Errorf("failed to create API with deploy-image: %w", err)
 		}
 	}
-
 	return nil
 }
 
@@ -474,12 +480,15 @@ func uniqueDeployImageResources(resources []deployimagev1alpha1.ResourceData) []
 }
 
 // Creates an API with Deploy Image plugin.
-func createAPIWithDeployImage(resourceData deployimagev1alpha1.ResourceData) error {
+func createAPIWithDeployImage(resourceData deployimagev1alpha1.ResourceData, skipManifests bool) error {
 	args := append(
 		[]string{kubebuilderSubcommandCreate, kubebuilderSubcommandAPI},
 		getGVKFlagsFromDeployImage(resourceData)...,
 	)
 	args = append(args, getDeployImageOptions(resourceData)...)
+	if skipManifests {
+		args = append(args, "--manifests=false")
+	}
 	if err := util.RunCmd("kubebuilder create api", "kubebuilder", args...); err != nil {
 		return fmt.Errorf("failed to run kubebuilder create api command: %w", err)
 	}
@@ -583,6 +592,9 @@ func getDeployImageOptions(resourceData deployimagev1alpha1.ResourceData) []stri
 	if resourceData.Options.Image != "" {
 		args = append(args, fmt.Sprintf("--image=%s", resourceData.Options.Image))
 	}
+	if resourceData.Options.ControllerName != "" {
+		args = append(args, "--controller-name="+resourceData.Options.ControllerName)
+	}
 	if resourceData.Options.ContainerCommand != "" {
 		args = append(args, fmt.Sprintf("--image-container-command=%s", resourceData.Options.ContainerCommand))
 	}
@@ -598,9 +610,10 @@ func getDeployImageOptions(resourceData deployimagev1alpha1.ResourceData) []stri
 
 // Creates an API resource.
 // Controllers are scaffolded separately to support multiple controllers per API.
-func createAPI(res resource.Resource) error {
+func createAPI(res resource.Resource, pluginArgs ...string) error {
 	args := append([]string{kubebuilderSubcommandCreate, kubebuilderSubcommandAPI}, getGVKFlags(res)...)
 	args = append(args, getAPIResourceFlags(res)...)
+	args = append(args, pluginArgs...)
 
 	// Add the external API flags if the resource is external
 	if res.IsExternal() {
@@ -619,26 +632,57 @@ func createAPI(res resource.Resource) error {
 	return nil
 }
 
-// checkRegeneration checks, before anything is cleaned or scaffolded, that the project can be
-// regenerated, so a project that cannot is left as it is. It returns the controllers to scaffold and
-// the controllers that versions of a kind share.
-func checkRegeneration(cfg config.Config, inputDir string) ([]controllerStep, map[resource.GVK][]string, error) {
+type regenerationPlan struct {
+	controllers          []controllerStep
+	sharedControllers    map[resource.GVK][]string
+	deployImageResources []deployimagev1alpha1.ResourceData
+	skipManifests        bool
+}
+
+// checkRegeneration validates the saved controllers before in-place generation removes any files.
+func checkRegeneration(cfg config.Config, inputDir string) (*regenerationPlan, error) {
 	// Regeneration writes the PROJECT file in the current format, so it must be migratable.
 	if _, err := cfg.MarshalYAML(); err != nil {
-		return nil, nil, fmt.Errorf("cannot migrate the PROJECT file in %q, rename or remove the controller it "+
+		return nil, fmt.Errorf("cannot migrate the PROJECT file in %q, rename or remove the controller it "+
 			"names and run again: %w", inputDir, err)
 	}
 
 	resources, err := cfg.GetResources()
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get resources: %w", err)
+		return nil, fmt.Errorf("failed to get resources: %w", err)
 	}
-	if err := validateDuplicateControllerNames(resources, cfg.IsMultiGroup()); err != nil {
-		return nil, nil, fmt.Errorf("cannot regenerate the project in %q: %w", inputDir, err)
+	if err = validateDuplicateControllerNames(resources, cfg.IsMultiGroup()); err != nil {
+		return nil, fmt.Errorf("cannot regenerate the project in %q: %w", inputDir, err)
+	}
+	deployImageResources, err := planDeployImage(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("cannot regenerate the project in %q: %w", inputDir, err)
 	}
 	controllers, shared := planControllers(resources)
 
-	return controllers, shared, nil
+	return &regenerationPlan{
+		controllers:          controllers,
+		sharedControllers:    shared,
+		deployImageResources: deployImageResources,
+		skipManifests:        len(deployImageResources) > 0 && hasMultiVersionAPI(resources),
+	}, nil
+}
+
+// PROJECT does not record which version of a CRD is the storage version.
+func hasMultiVersionAPI(resources []resource.Resource) bool {
+	versions := make(map[resource.GVK]string)
+	for _, res := range resources {
+		if !res.HasAPI() {
+			continue
+		}
+		key := res.GVK
+		key.Version = ""
+		if version, ok := versions[key]; ok && version != res.Version {
+			return true
+		}
+		versions[key] = res.Version
+	}
+	return false
 }
 
 // controllerStep is a controller that the regeneration scaffolds for a resource.
@@ -761,8 +805,9 @@ func getControllerFlags(res resource.Resource, controllerName string) []string {
 }
 
 // createControllerWithName scaffolds a controller with the given name.
-func createControllerWithName(res resource.Resource, controllerName string) error {
+func createControllerWithName(res resource.Resource, controllerName string, pluginArgs ...string) error {
 	args := getControllerFlags(res, controllerName)
+	args = append(args, pluginArgs...)
 
 	if err := util.RunCmd("kubebuilder create api", "kubebuilder", args...); err != nil {
 		return fmt.Errorf("failed to run kubebuilder create api command: %w", err)

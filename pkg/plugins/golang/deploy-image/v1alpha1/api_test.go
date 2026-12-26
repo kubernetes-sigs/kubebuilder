@@ -342,6 +342,20 @@ var _ = Describe("createAPISubcommand", func() {
 				Expect(cfg.GetResources()).To(Equal(before))
 			})
 
+			It("should accept another version of the same kind with a distinct controller name", func() {
+				res.Version = "v2"
+				subCmd.options.ControllerName = "memcached-v2"
+
+				Expect(subCmd.InjectResource(res)).To(Succeed())
+			})
+
+			It("should allow the same kind in another group to share the image variable", func() {
+				Expect(cfg.SetMultiGroup()).To(Succeed())
+				res.Group = "fleet"
+
+				Expect(subCmd.InjectResource(res)).To(Succeed())
+			})
+
 			It("should accept another kind", func() {
 				res.Kind = "Busybox"
 				res.Plural = "busyboxes"

@@ -666,7 +666,7 @@ func imageForMemcached() (string, error) {
 // the Deployment that the Memcached owns. A change of either of them runs the reconcile.
 func (r *MemcachedReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Recorder == nil {
-		r.Recorder = mgr.GetEventRecorder("memcached-controller")
+		r.Recorder = mgr.GetEventRecorder("memcached")
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
