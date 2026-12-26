@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/config/store"
 	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugin/util"
 	deployimagev1alpha1 "sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/deploy-image/v1alpha1"
 	autoupdatev1alpha "sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/autoupdate/v1alpha"
 	"sigs.k8s.io/kubebuilder/v4/test/e2e/utils"
@@ -144,7 +145,7 @@ version: "3"
 	Expect(os.WriteFile(projectFilePath, projectFileContent, 0o644)).To(Succeed())
 
 	// Create mock kubebuilder binary
-	mockKubebuilderPath := filepath.Join(kbc.Dir, "kubebuilder")
+	mockKubebuilderPath := filepath.Join(kbc.Dir, kbc.BinaryName)
 	mockScript := `#!/bin/bash
 # Log all commands to a file for debugging
 log_file="` + filepath.Join(kbc.Dir, "kubebuilder.log") + `"
@@ -198,7 +199,7 @@ var _ = Describe("generate: validate", func() {
 
 	BeforeEach(func() {
 		// Initialize TestContext
-		kbc, err = utils.NewTestContext("kubebuilder", "GO111MODULE=on")
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kbc.Prepare()).To(Succeed())
 
@@ -727,7 +728,7 @@ var _ = Describe("generate: create-helpers", func() {
 
 	BeforeEach(func() {
 		// Initialize TestContext
-		kbc, err = utils.NewTestContext("kubebuilder", "GO111MODULE=on")
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kbc.Prepare()).To(Succeed())
 
@@ -916,7 +917,7 @@ var _ = Describe("generate: kubebuilder", func() {
 		originalGetExecutablePathFunc = getExecutablePathFunc
 
 		// Initialize TestContext
-		kbc, err = utils.NewTestContext("kubebuilder", "GO111MODULE=on")
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kbc.Prepare()).To(Succeed())
 
@@ -925,7 +926,7 @@ var _ = Describe("generate: kubebuilder", func() {
 
 		// Mock getExecutablePathFunc to return the mock kubebuilder binary path
 		getExecutablePathFunc = func() (string, error) {
-			return filepath.Join(kbc.Dir, "kubebuilder"), nil
+			return filepath.Join(kbc.Dir, kbc.BinaryName), nil
 		}
 	})
 
@@ -1124,7 +1125,7 @@ var _ = Describe("generate: kubebuilder", func() {
 
 		DescribeTable("reports an edit command failure",
 			func(key string) {
-				Expect(os.WriteFile(filepath.Join(kbc.Dir, "kubebuilder"), []byte("#!/bin/sh\nexit 1\n"), 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(kbc.Dir, kbc.BinaryName), []byte("#!/bin/sh\nexit 1\n"), 0o755)).To(Succeed())
 				cfg := &fakeConfig{plugins: map[string]any{key: map[string]any{}}}
 				Expect(migrateHelmPlugin(&fakeStore{cfg: cfg})).To(MatchError(ContainSubstring("failed to run edit subcommand")))
 			},
@@ -1218,7 +1219,7 @@ var _ = Describe("generate: migrate-plugins", func() {
 
 	BeforeEach(func() {
 		// Initialize TestContext
-		kbc, err = utils.NewTestContext("kubebuilder", "GO111MODULE=on")
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kbc.Prepare()).To(Succeed())
 
@@ -1441,7 +1442,7 @@ version: "3"
 		originalGetExecutablePathFunc = getExecutablePathFunc
 
 		// Initialize TestContext
-		kbc, err = utils.NewTestContext("kubebuilder", "GO111MODULE=on")
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kbc.Prepare()).To(Succeed())
 
@@ -1450,7 +1451,7 @@ version: "3"
 
 		// Mock getExecutablePathFunc to return the mock kubebuilder binary path
 		getExecutablePathFunc = func() (string, error) {
-			return filepath.Join(kbc.Dir, "kubebuilder"), nil
+			return filepath.Join(kbc.Dir, kbc.BinaryName), nil
 		}
 
 		// Initialize Generate

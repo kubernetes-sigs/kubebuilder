@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/config"
 	"sigs.k8s.io/kubebuilder/v4/pkg/config/store/yaml"
 	v3 "sigs.k8s.io/kubebuilder/v4/pkg/config/v3"
+	"sigs.k8s.io/kubebuilder/v4/pkg/plugin/util"
 	"sigs.k8s.io/kubebuilder/v4/test/e2e/utils"
 )
 
@@ -40,7 +41,7 @@ var _ = Describe("LoadProjectConfig", func() {
 
 	BeforeEach(func() {
 		var err error
-		kbc, err = utils.NewTestContext("kubebuilder", "GO111MODULE=on")
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kbc.Prepare()).To(Succeed())
 		projectFile = filepath.Join(kbc.Dir, yaml.DefaultPath)
@@ -116,7 +117,7 @@ var _ = Describe("GetInputPath", func() {
 
 	BeforeEach(func() {
 		var err error
-		kbc, err = utils.NewTestContext("kubebuilder", "GO111MODULE=on")
+		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kbc.Prepare()).To(Succeed())
 		projectFile = filepath.Join(kbc.Dir, yaml.DefaultPath)
