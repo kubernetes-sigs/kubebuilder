@@ -180,8 +180,9 @@ func (p *createAPISubcommand) InjectResource(res *resource.Resource) error {
 		return fmt.Errorf("error validating controller: %w", err)
 	}
 
-	// Check that this plugin did not scaffold the resource before: a second run would register
-	// its controller in main.go again
+	// Check that this plugin did not scaffold the resource before: a second run would add the image
+	// environment variable to config/manager/manager.yaml again and list the resource twice in the
+	// plugin configuration of the PROJECT file
 	if p.scaffoldedBefore() {
 		return fmt.Errorf("the deploy-image plugin already scaffolded the API and controller of %s/%s/%s",
 			p.resource.Group, p.resource.Version, p.resource.Kind)
