@@ -36,7 +36,7 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/test/e2e/utils"
 )
 
-var _ = Describe("a controller recorded in a legacy PROJECT file", func() {
+var _ = Describe("controller scaffolding", func() {
 	var kbc *utils.TestContext
 
 	BeforeEach(func() {
@@ -51,7 +51,7 @@ var _ = Describe("a controller recorded in a legacy PROJECT file", func() {
 		kbc.Destroy()
 	})
 
-	DescribeTable("should be migrated on save, refuse a colliding controller and build with a new one",
+	DescribeTable("should migrate a legacy controller on save, refuse a colliding controller and build with a new one",
 		func(multiGroup bool) {
 			kind := strings.ToLower(kbc.Kind)
 			gvk := resource.GVK{Group: kbc.Group, Domain: kbc.Domain, Version: kbc.Version, Kind: kbc.Kind}
@@ -93,11 +93,51 @@ var _ = Describe("a controller recorded in a legacy PROJECT file", func() {
 			Expect(kbc.CreateAPI("--group", kbc.Group, "--version", kbc.Version, "--kind", kbc.Kind,
 				"--resource=false", "--controller", "--controller-name", kind+"-backup", "--make=false")).To(Succeed())
 			Expect(filepath.Join(controllerDir, kind+"_backup_controller.go")).To(BeAnExistingFile())
+			test, err := os.ReadFile(filepath.Join(controllerDir, kind+"_backup_controller_test.go"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(test)).To(And(
+				ContainSubstring("&"+kbc.Kind+"BackupReconciler{"),
+				ContainSubstring(".Reconcile("),
+			))
 			Expect(kbc.Make("build")).To(Succeed())
 		},
 		Entry("in a single-group project", false),
 		Entry("in a multigroup project", true),
 	)
+
+	It("should test named controllers for new and existing APIs without default controllers", func() {
+		Expect(kbc.Init("--plugins", "go/v4", "--domain", kbc.Domain)).To(Succeed())
+		Expect(kbc.CreateAPI("--group", kbc.Group, "--version", "v1", "--kind", "Sailor",
+			"--resource", "--controller", "--controller-name", "sailor-backup", "--make=false")).To(Succeed())
+		dir := filepath.Join(kbc.Dir, "internal", "controller")
+		Expect(os.ReadFile(filepath.Join(dir, "sailor_backup_controller_test.go"))).
+			To(ContainSubstring("&SailorBackupReconciler{"))
+		Expect(filepath.Join(dir, "sailor_controller_test.go")).NotTo(BeAnExistingFile())
+
+		Expect(kbc.CreateAPI("--group", kbc.Group, "--version", "v2", "--kind", kbc.Kind,
+			"--resource", "--controller=false", "--namespaced=false", "--make=false")).To(Succeed())
+
+		name := strings.ToLower(kbc.Kind) + "-v2"
+		Expect(kbc.CreateAPI("--group", kbc.Group, "--version", "v2", "--kind", kbc.Kind,
+			"--resource=false", "--controller", "--controller-name", name, "--make=false")).To(Succeed())
+		test := filepath.Join(dir, resource.NormalizeFileName(name)+"_controller_test.go")
+		Expect(os.ReadFile(test)).To(ContainSubstring("&" + kbc.Kind + "V2Reconciler{"))
+		Expect(kbc.Make("test")).To(Succeed())
+	})
+
+	It("should build named controller tests for kinds that match Go keywords or imports", func() {
+		Expect(kbc.Init("--plugins", "go/v4", "--domain", kbc.Domain)).To(Succeed())
+		for _, kind := range []string{"Interface", "Errors"} {
+			Expect(kbc.CreateAPI("--group", kbc.Group, "--version", kbc.Version, "--kind", kind,
+				"--resource", "--controller=false", "--make=false")).To(Succeed())
+			Expect(kbc.CreateAPI("--group", kbc.Group, "--version", kbc.Version, "--kind", kind,
+				"--resource=false", "--controller", "--controller-name", strings.ToLower(kind)+"-backup",
+				"--make=false")).To(Succeed())
+			test := filepath.Join(kbc.Dir, "internal", "controller", strings.ToLower(kind)+"_backup_controller_test.go")
+			Expect(os.ReadFile(test)).To(ContainSubstring("&" + kind + "BackupReconciler{"))
+		}
+		Expect(kbc.Make("build")).To(Succeed())
+	})
 
 	It("should scaffold the named controller and the deploy-image one when both plugins run in a chain", func() {
 		kind := strings.ToLower(kbc.Kind)

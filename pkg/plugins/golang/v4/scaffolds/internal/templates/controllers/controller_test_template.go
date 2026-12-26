@@ -18,35 +18,45 @@ package controllers
 
 import (
 	log "log/slog"
-	"path/filepath"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
 )
 
 var _ machinery.Template = &ControllerTest{}
 
-// ControllerTest scaffolds the file that sets up the controller unit tests
-//
-
+// ControllerTest scaffolds a controller test.
 type ControllerTest struct {
 	machinery.TemplateMixin
 	machinery.MultiGroupMixin
 	machinery.BoilerplateMixin
 	machinery.ResourceMixin
 
+	// Force overwrites an existing controller test.
 	Force bool
 
-	DoAPI bool
+	// ControllerName defaults to the lowercase kind.
+	ControllerName string
+}
+
+// ReconcilerName returns the name of the reconciler struct under test.
+func (f *ControllerTest) ReconcilerName() string {
+	return resource.NormalizeReconcilerName(f.ControllerName, f.Resource.Kind)
+}
+
+// Description identifies the controller in test output.
+func (f *ControllerTest) Description() string {
+	description := f.Resource.Kind + " Controller"
+	if f.ControllerName != "" && f.ControllerName != resource.DefaultControllerName(f.Resource.Kind) {
+		description += " (" + f.ControllerName + ")"
+	}
+	return description
 }
 
 // SetTemplateDefaults implements machinery.Template
 func (f *ControllerTest) SetTemplateDefaults() error {
 	if f.Path == "" {
-		if f.MultiGroup && f.Resource.Group != "" {
-			f.Path = filepath.Join("internal", "controller", "%[group]", "%[kind]_controller_test.go")
-		} else {
-			f.Path = filepath.Join("internal", "controller", "%[kind]_controller_test.go")
-		}
+		f.Path = controllerPath(f.MultiGroup, f.Resource.Group, controllerFileStem(f.ControllerName)+"_test.go")
 	}
 
 	f.Path = f.Resource.Replacer().Replace(f.Path)
@@ -71,7 +81,7 @@ package controller
 
 import (
 	. "github.com/onsi/ginkgo/v2"
-	{{ if .DoAPI -}}
+	{{ if .Resource.HasAPI -}}
 
 	. "github.com/onsi/gomega"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -85,54 +95,48 @@ import (
 	{{- end }}
 )
 
-var _ = Describe("{{ .Resource.Kind }} Controller", func() {
+var _ = Describe("{{ .Description }}", func() {
 	Context("When reconciling a resource", func() {
-		{{ if .DoAPI -}}
-		const (
-			resourceName          = "test-resource"
-			resourceNamespace     = "default"
-		)
-
-		typeNamespacedName := types.NamespacedName{
-			Name:      resourceName,
-			Namespace: resourceNamespace,
-		}
-		{{ lower .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
+		{{ if .Resource.HasAPI -}}
+		var typeNamespacedName types.NamespacedName
 
 		BeforeEach(func(ctx SpecContext) {
+			const (
+				resourceNamePrefix = "test-resource-"
+				resourceNamespace = "default"
+			)
+
 			By("creating the custom resource for the Kind {{ .Resource.Kind }}")
-			err := k8sClient.Get(ctx, typeNamespacedName, {{ lower .Resource.Kind }})
-			if err != nil && errors.IsNotFound(err) {
-				resource := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      resourceName,
-						Namespace: resourceNamespace,
-					},
-					// TODO(user): Specify other spec details if needed.
-				}
-				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			resource := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{
+				ObjectMeta: metav1.ObjectMeta{
+					GenerateName: resourceNamePrefix,
+				},
+				// TODO(user): Specify other spec details if needed.
 			}
+			namespaced, err := k8sClient.IsObjectNamespaced(resource)
+			Expect(err).NotTo(HaveOccurred(),
+				"If the {{ .Resource.Kind }} CRD is missing, run 'make manifests' to generate it in config/crd/bases.")
+
+			if namespaced {
+				resource.Namespace = resourceNamespace
+			}
+			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+			typeNamespacedName = types.NamespacedName{Name: resource.Name, Namespace: resource.Namespace}
+
+			DeferCleanup(func(ctx SpecContext) {
+				By("deleting the {{ .Resource.Kind }} resource")
+				// By default, envtest does not run the Kubernetes garbage collector.
+				// TODO(user): Remove any finalizers your controller adds and delete resources it creates.
+				// See https://book.kubebuilder.io/reference/envtest.html#testing-considerations
+				Expect(k8sClient.Delete(ctx, resource)).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
+			})
 		})
 
-		AfterEach(func(ctx SpecContext) {
-			// TODO(user): Cleanup logic after each test, like removing the resource instance.
-			// envtest runs no controllers and no garbage collector. If your controller adds a finalizer
-			// or creates other resources, remove the finalizer and delete those resources here.
-			// More info: https://book.kubebuilder.io/reference/envtest.html#testing-considerations
-			By("Checking if the resource instance {{ .Resource.Kind }} exists")
-			resource := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
-			err := k8sClient.Get(ctx, typeNamespacedName, resource)
-			Expect(err).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
-			if err == nil {
-				By("Cleanup the specific resource instance {{ .Resource.Kind }}")
-				Expect(k8sClient.Delete(ctx, resource)).To(Succeed())
-			}
-		})
 		{{- end }}
-		It("should successfully reconcile the resource", func({{ if .DoAPI }}ctx SpecContext{{ end }}) {
-			{{ if .DoAPI -}}
+		It("should successfully reconcile the resource", func({{ if .Resource.HasAPI }}ctx SpecContext{{ end }}) {
+			{{ if .Resource.HasAPI -}}
 			By("Reconciling the created resource")
-			controllerReconciler := &{{ .Resource.Kind }}Reconciler{
+			controllerReconciler := &{{ .ReconcilerName }}{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),
 			}

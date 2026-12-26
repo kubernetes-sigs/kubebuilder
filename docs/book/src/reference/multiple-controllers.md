@@ -16,6 +16,7 @@ Creates:
 
 - API types in `api/v1/captain_types.go`
 - Controller in `internal/controller/captain_controller.go` with struct `CaptainReconciler`
+- Controller test in `internal/controller/captain_controller_test.go`
 - Registration in `cmd/main.go`
 
 Kubebuilder records the controller under its default name, the lowercase kind:
@@ -45,6 +46,7 @@ kubebuilder create api --group crew --version v1 --kind Captain \
 Creates:
 
 - Controller in `internal/controller/captain_backup_controller.go` with struct `CaptainBackupReconciler`
+- Controller test in `internal/controller/captain_backup_controller_test.go`
 - Additional registration in `cmd/main.go`
 
 The API is only created once. Additional controllers reference the existing API.

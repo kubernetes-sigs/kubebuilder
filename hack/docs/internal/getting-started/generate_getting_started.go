@@ -85,6 +85,7 @@ func (sp *Sample) updateControllerTest() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("Checking the latest Status Condition added to the Memcached instance")
+			memcached := &cachev1alpha1.Memcached{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, memcached)).To(Succeed())
 			var conditions []metav1.Condition
 			Expect(memcached.Status.Conditions).To(ContainElement(

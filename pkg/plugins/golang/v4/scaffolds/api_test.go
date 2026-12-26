@@ -76,11 +76,79 @@ func newSSATestConfig(resources ...resource.Resource) config.Config {
 	return cfg
 }
 
+func scaffoldControllerFiles(res resource.Resource, multiGroup bool, recorded ...resource.Resource) map[string]string {
+	GinkgoHelper()
+
+	cfg := newSSATestConfig(recorded...)
+	if multiGroup {
+		Expect(cfg.SetMultiGroup()).To(Succeed())
+	}
+	fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
+	Expect(machinery.NewScaffold(fs, machinery.WithConfig(cfg)).Execute(&cmd.Main{})).To(Succeed())
+	scaffolder := NewAPIScaffolder(cfg, res, false)
+	scaffolder.InjectFS(fs)
+	Expect(scaffolder.Scaffold()).To(Succeed())
+
+	files := map[string]string{}
+	Expect(afero.Walk(fs.FS, ".", func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		content, readErr := afero.ReadFile(fs.FS, path)
+		Expect(readErr).NotTo(HaveOccurred())
+		files[path] = string(content)
+
+		return nil
+	})).To(Succeed())
+
+	return files
+}
+
 var _ = Describe("controller scaffolding for library consumers", func() {
 	const (
 		backupController  = "captain-backup"
 		defaultController = "captain"
 	)
+
+	DescribeTable("should use the recorded API when adding a controller with --resource=false",
+		func(recordedPath, expectedPath string) {
+			recorded := ssaTestResource("Captain", false)
+			recorded.Path = recordedPath
+			res := resource.Resource{
+				GVK:         recorded.GVK,
+				Plural:      recorded.Plural,
+				Controllers: &resource.Controllers{{Name: backupController}},
+			}
+
+			files := scaffoldControllerFiles(res, false, recorded)
+			suite := files[filepath.Join("internal", "controller", "suite_test.go")]
+			Expect(suite).To(ContainSubstring("ErrorIfCRDPathMissing: true,"))
+			Expect(suite).To(ContainSubstring("crewv1.AddToScheme"))
+			test := files[filepath.Join("internal", "controller", "captain_backup_controller_test.go")]
+			Expect(test).To(ContainSubstring(expectedPath))
+			Expect(test).To(ContainSubstring("&CaptainBackupReconciler{"))
+			Expect(test).To(ContainSubstring("config/crd/bases"))
+			Expect(test).To(ContainSubstring("k8sClient.IsObjectNamespaced(resource)"))
+			Expect(test).To(ContainSubstring("GenerateName:"))
+		},
+		Entry("with a recorded import path", "example.com/custom/api/v1", "example.com/custom/api/v1"),
+		Entry("without a recorded import path", "", testAPIPath),
+	)
+
+	It("should scaffold a placeholder test for an external API", func() {
+		res := ssaTestResource("Captain", false)
+		res.API = nil
+		res.External = true
+		res.Path = "example.com/external/api/v1"
+		res.Controllers = &resource.Controllers{{Name: backupController}}
+
+		files := scaffoldControllerFiles(res, false)
+		suite := files[filepath.Join("internal", "controller", "suite_test.go")]
+		Expect(suite).To(ContainSubstring("ErrorIfCRDPathMissing: false,"))
+		test := filepath.Join("internal", "controller", "captain_backup_controller_test.go")
+		Expect(files).To(HaveKeyWithValue(test, Not(ContainSubstring(".Reconcile("))))
+	})
+
 	DescribeTable("should scaffold and register the last explicitly named controller",
 		func(legacy bool, names []string, recorded string, expectedName, expectedReconciler string) {
 			res := ssaTestResource("Captain", false)
@@ -167,30 +235,6 @@ var _ = Describe("controller scaffolding for library consumers", func() {
 	// Both must scaffold the same files, so projects keep their file names, structs and Named() values.
 	DescribeTable("should scaffold the default controller as older releases did",
 		func(multiGroup bool, controllerFile, runtimeName string) {
-			scaffoldFiles := func(res resource.Resource) map[string]string {
-				cfg := newSSATestConfig()
-				if multiGroup {
-					Expect(cfg.SetMultiGroup()).To(Succeed())
-				}
-				fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
-				Expect(machinery.NewScaffold(fs, machinery.WithConfig(cfg)).Execute(&cmd.Main{})).To(Succeed())
-				scaffolder := NewAPIScaffolder(cfg, res, false)
-				scaffolder.InjectFS(fs)
-				Expect(scaffolder.Scaffold()).To(Succeed())
-
-				files := map[string]string{}
-				Expect(afero.Walk(fs.FS, ".", func(path string, info os.FileInfo, err error) error {
-					if err != nil || info.IsDir() {
-						return err
-					}
-					content, readErr := afero.ReadFile(fs.FS, path)
-					Expect(readErr).NotTo(HaveOccurred())
-					files[path] = string(content)
-					return nil
-				})).To(Succeed())
-				return files
-			}
-
 			res := ssaTestResource("FirstMate", false)
 			res.API = nil
 			res.Path = testAPIPath
@@ -198,8 +242,8 @@ var _ = Describe("controller scaffolding for library consumers", func() {
 			named := res.Copy()
 			named.Controllers = &resource.Controllers{{Name: "firstmate"}}
 
-			legacyFiles := scaffoldFiles(legacy)
-			namedFiles := scaffoldFiles(named)
+			legacyFiles := scaffoldControllerFiles(legacy, multiGroup)
+			namedFiles := scaffoldControllerFiles(named, multiGroup)
 			Expect(namedFiles).To(Equal(legacyFiles))
 
 			Expect(namedFiles).To(HaveKey(controllerFile))
@@ -220,35 +264,6 @@ var _ = Describe("controller scaffolding for library consumers", func() {
 })
 
 var _ = Describe("scaffolding a legacy controller", func() {
-	// scaffoldFiles scaffolds res and returns every file written, by path.
-	scaffoldFiles := func(res resource.Resource, multiGroup bool) map[string]string {
-		GinkgoHelper()
-
-		cfg := newSSATestConfig()
-		if multiGroup {
-			Expect(cfg.SetMultiGroup()).To(Succeed())
-		}
-		fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
-		Expect(machinery.NewScaffold(fs, machinery.WithConfig(cfg)).Execute(&cmd.Main{})).To(Succeed())
-		scaffolder := NewAPIScaffolder(cfg, res, false)
-		scaffolder.InjectFS(fs)
-		Expect(scaffolder.Scaffold()).To(Succeed())
-
-		files := map[string]string{}
-		Expect(afero.Walk(fs.FS, ".", func(path string, info os.FileInfo, err error) error {
-			if err != nil || info.IsDir() {
-				return err
-			}
-			content, readErr := afero.ReadFile(fs.FS, path)
-			Expect(readErr).NotTo(HaveOccurred())
-			files[path] = string(content)
-
-			return nil
-		})).To(Succeed())
-
-		return files
-	}
-
 	DescribeTable("should write the same files as a controller named after the kind",
 		func(kind string, multiGroup bool, controllerPath, reconciler string) {
 			apiPath := testAPIPath
@@ -262,8 +277,8 @@ var _ = Describe("scaffolding a legacy controller", func() {
 			named.Path = apiPath
 			named.Controllers = &resource.Controllers{{Name: resource.DefaultControllerName(kind)}}
 
-			legacyFiles := scaffoldFiles(legacy, multiGroup)
-			Expect(scaffoldFiles(named, multiGroup)).To(Equal(legacyFiles))
+			legacyFiles := scaffoldControllerFiles(legacy, multiGroup)
+			Expect(scaffoldControllerFiles(named, multiGroup)).To(Equal(legacyFiles))
 
 			Expect(legacyFiles).To(HaveKeyWithValue(controllerPath, ContainSubstring("type "+reconciler+" struct")))
 			Expect(legacyFiles).To(HaveKey(strings.TrimSuffix(controllerPath, ".go") + "_test.go"))
