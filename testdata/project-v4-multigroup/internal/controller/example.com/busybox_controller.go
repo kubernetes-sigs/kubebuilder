@@ -298,10 +298,14 @@ func (r *BusyboxReconciler) finalizeBusybox(ctx context.Context, crBusybox *exam
 }
 
 // doFinalizerOperationsForBusybox runs the cleanup that must finish before the Busybox is deleted
-//
-//nolint:unparam // TODO(user): return the error of a cleanup step that fails
 func (r *BusyboxReconciler) doFinalizerOperationsForBusybox(ctx context.Context,
 	crBusybox *examplecomv1alpha1.Busybox) error {
+	// Do not start the cleanup when the reconcile was canceled, for example because the manager stops.
+	// The returned error keeps the finalizer, and a later reconcile runs the cleanup.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	log := logf.FromContext(ctx)
 	log.Info("Running the finalizer operations")
 

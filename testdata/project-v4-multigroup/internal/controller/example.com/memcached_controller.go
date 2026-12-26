@@ -298,10 +298,14 @@ func (r *MemcachedReconciler) finalizeMemcached(ctx context.Context, crMemcached
 }
 
 // doFinalizerOperationsForMemcached runs the cleanup that must finish before the Memcached is deleted
-//
-//nolint:unparam // TODO(user): return the error of a cleanup step that fails
 func (r *MemcachedReconciler) doFinalizerOperationsForMemcached(ctx context.Context,
 	crMemcached *examplecomv1alpha1.Memcached) error {
+	// Do not start the cleanup when the reconcile was canceled, for example because the manager stops.
+	// The returned error keeps the finalizer, and a later reconcile runs the cleanup.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	log := logf.FromContext(ctx)
 	log.Info("Running the finalizer operations")
 

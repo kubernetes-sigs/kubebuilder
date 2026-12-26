@@ -364,10 +364,14 @@ func (r *{{ .Resource.Kind }}Reconciler) finalize{{ .Resource.Kind }}(ctx contex
 }
 
 // doFinalizerOperationsFor{{ .Resource.Kind }} runs the cleanup that must finish before the {{ .Resource.Kind }} is deleted
-//
-//nolint:unparam // TODO(user): return the error of a cleanup step that fails
 func (r *{{ .Resource.Kind }}Reconciler) doFinalizerOperationsFor{{ .Resource.Kind }}(ctx context.Context,
 	cr{{ .Resource.Kind }} *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) error {
+	// Do not start the cleanup when the reconcile was canceled, for example because the manager stops.
+	// The returned error keeps the finalizer, and a later reconcile runs the cleanup.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	log := logf.FromContext(ctx)
 	log.Info("Running the finalizer operations")
 
