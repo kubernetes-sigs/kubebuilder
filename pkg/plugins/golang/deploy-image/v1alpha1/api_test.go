@@ -134,6 +134,8 @@ var _ = Describe("createAPISubcommand", func() {
 				Entry("registry with a port and a digest", "localhost:5000/memcached@sha256:"+strings.Repeat("a", 64)),
 				Entry("image with a sha512 digest", "memcached@sha512:"+strings.Repeat("a", 128)),
 				Entry("registry with an IPv6 address, a port and a tag", "[::1]:5000/memcached:1.6"),
+				Entry("registry host in uppercase", "REGISTRY.example.com/memcached:1.6"),
+				Entry("registry host in uppercase, with a port", "REGISTRY.example.com:5000/memcached:1.6"),
 				Entry("image in a nested path with a tag", "ghcr.io/org/team/memcached:1.6"),
 				Entry("tag that is not a valid label value", "memcached:_dev"),
 				Entry("tag that is not a valid label value, with a digest",
