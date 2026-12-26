@@ -97,7 +97,9 @@ var _ = Describe("Controller template", func() {
 
 			content, err := afero.ReadFile(fs.FS, controllerPath)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(content)).To(ContainSubstring(`r.Recorder = mgr.GetEventRecorder("memcached-controller")`))
+			Expect(string(content)).To(ContainSubstring(`	if r.Recorder == nil {
+		r.Recorder = mgr.GetEventRecorder("memcached-controller")
+	}`))
 		},
 		Entry("in a single group project", false,
 			filepath.Join("internal", "controller", "memcached_controller.go")),
