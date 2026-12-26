@@ -58,11 +58,11 @@ type BusyboxReconciler struct {
 // it does not need to create or delete it.
 // More info: https://book.kubebuilder.io/reference/markers.html
 
-// +kubebuilder:rbac:groups=example.com.testproject.org,resources=busyboxes,verbs=get;list;watch;update;patch
-// +kubebuilder:rbac:groups=example.com.testproject.org,resources=busyboxes/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=example.com.testproject.org,resources=busyboxes,verbs=get;list;watch;update
+// +kubebuilder:rbac:groups=example.com.testproject.org,resources=busyboxes/status,verbs=update
 // +kubebuilder:rbac:groups=example.com.testproject.org,resources=busyboxes/finalizers,verbs=update
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
-// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update
 
 // Reconcile moves the current state of the cluster closer to the desired state of the Busybox.
 // It must be idempotent: it reads the current state on each run, so running it many times gives the
