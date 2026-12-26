@@ -204,6 +204,15 @@ var _ = Describe("Memcached controller", func() {
 
 			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonReconciling)
 
+			By("Setting every replica as updated while an old replica still runs")
+			deployment = getDeployment()
+			deployment.Status.UpdatedReplicas = *deployment.Spec.Replicas
+			deployment.Status.Replicas = *deployment.Spec.Replicas + 1
+			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
+			reconcileMemcached()
+
+			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonReconciling)
+
 			By("Setting every replica as updated, as when the rollout is complete")
 			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
 			reconcileMemcached()

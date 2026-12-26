@@ -533,9 +533,10 @@ func progressingConditionForMemcached(deployment *appsv1.Deployment) metav1.Cond
 		if deploymentCondition.Type == appsv1.DeploymentProgressing {
 			// The Deployment controller keeps NewReplicaSetAvailable from the last rollout until the Pods of a
 			// new one are updated, such as after a rollback to an earlier image. Report it only when every
-			// replica is updated, as kubectl rollout status does.
+			// replica is updated and no old replica is left, as kubectl rollout status does.
 			if deploymentCondition.Reason == reasonNewReplicaSetAvailable && deployment.Spec.Replicas != nil &&
-				deployment.Status.UpdatedReplicas < *deployment.Spec.Replicas {
+				(deployment.Status.UpdatedReplicas < *deployment.Spec.Replicas ||
+					deployment.Status.Replicas > deployment.Status.UpdatedReplicas) {
 				continue
 			}
 			condition.Status = metav1.ConditionStatus(deploymentCondition.Status)
