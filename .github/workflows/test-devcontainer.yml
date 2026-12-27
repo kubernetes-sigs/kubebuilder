@@ -30,6 +30,8 @@ jobs:
         with:
           subFolder: testdata/project-v4
           runCmd: |
+            set -e
+
             # Source bash-completion for all tests
             source /usr/share/bash-completion/bash_completion
             
