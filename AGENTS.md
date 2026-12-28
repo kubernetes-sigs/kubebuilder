@@ -121,8 +121,10 @@ make install  # Copy to $(go env GOBIN)
 
 ### Lint & Format
 ```bash
-make lint       # Check only (golangci-lint + yamllint)
-make lint-fix   # Auto-fix Go code
+make lint                # Run golangci-lint and the project rules
+make lint-fix            # Apply golangci-lint fixes, then check the project rules
+make lint-project-rules  # Check the main module with and without the integration tag
+make yamllint            # Check YAML in sample projects and rendered Helm charts
 ```
 
 Never suppress lint findings in scaffolded code. Fix the template and regenerate the project.
@@ -136,7 +138,7 @@ In Kubebuilder's own Go code, fix lint findings. Use `//nolint` only in these ca
 
 ### Testing
 ```bash
-make test-unit         # Fast unit tests (./pkg/..., ./test/e2e/utils/...)
+make test-unit         # Run unit tests, including the project lint rules
 make test-integration  # Integration tests (may create temp dirs, download binaries)
 make test-testdata     # Test all testdata projects
 make test-e2e-local    # Full e2e (creates kind cluster)
@@ -351,8 +353,16 @@ log.Error(err, "Failed to create Pod", "name", name)
 ### Testing Philosophy
 - Test behaviors, not implementations
 - Use real components over mocks
-- Test cases as specifications (Ginkgo: `Describe`, `It`, `Context`, `By`)
-- Use **Ginkgo v2** + **Gomega** for BDD-style tests.
+- Write all Go tests in **Ginkgo v2** with **Gomega** assertions, including tests in `hack/lint`.
+  Use `Describe` and `Context` to group behavior, `It` for individual cases, and
+  `DescribeTable` with `Entry` for cases that share the same assertions.
+  Use `By` to explain the steps in a longer spec.
+- Reuse the package's suite. The only `func TestXxx(t *testing.T)` allowed is a suite
+  entry point that calls `RegisterFailHandler(Fail)` followed by `RunSpecs(t, "Suite name")`.
+  Keep setup in Ginkgo hooks. Do not add standalone Go tests or `t.Run` subtests.
+  See the [project lint rule](hack/lint/README.md#testmustuseginkgo) for examples.
+- Keep specs independent of run order. Use `BeforeEach` for per-spec setup and
+  `DeferCleanup` to restore shared state. Mark assertion helpers with `GinkgoHelper()`.
 - Tests depending on the Kubebuilder binary should use: `utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")`
 
 ### Test Organization
