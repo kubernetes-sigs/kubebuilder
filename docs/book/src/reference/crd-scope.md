@@ -116,9 +116,9 @@ After creating an API, you can change its scope using the `+kubebuilder:resource
 **For cluster-scoped:**
 
 ```go
-//+kubebuilder:object:root=true
-//+kubebuilder:subresource:status
-//+kubebuilder:resource:scope=Cluster
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:scope=Cluster
 
 // Database is the Schema for the databases API
 type Database struct {
@@ -133,9 +133,9 @@ type Database struct {
 **For namespace-scoped:**
 
 ```go
-//+kubebuilder:object:root=true
-//+kubebuilder:subresource:status
-//+kubebuilder:resource:scope=Namespaced
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:scope=Namespaced
 
 // Memcached is the Schema for the memcacheds API
 type Memcached struct {
@@ -171,9 +171,9 @@ Only change scope during initial development before any production usage.
 Controllers watching namespace-scoped CRDs use namespace-scoped RBAC:
 
 ```go
-//+kubebuilder:rbac:groups=cache.example.com,resources=memcacheds,verbs=get;list;watch;create;update;patch;delete
-//+kubebuilder:rbac:groups=cache.example.com,resources=memcacheds/status,verbs=get;update;patch
-//+kubebuilder:rbac:groups=cache.example.com,resources=memcacheds/finalizers,verbs=update
+// +kubebuilder:rbac:groups=cache.example.com,resources=memcacheds,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=cache.example.com,resources=memcacheds/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=cache.example.com,resources=memcacheds/finalizers,verbs=update
 ```
 
 Generated RBAC (cluster-scoped manager):
@@ -208,9 +208,9 @@ rules:
 Controllers watching cluster-scoped CRDs **must** use cluster-wide RBAC:
 
 ```go
-//+kubebuilder:rbac:groups=infrastructure.example.com,resources=databases,verbs=get;list;watch;create;update;patch;delete
-//+kubebuilder:rbac:groups=infrastructure.example.com,resources=databases/status,verbs=get;update;patch
-//+kubebuilder:rbac:groups=infrastructure.example.com,resources=databases/finalizers,verbs=update
+// +kubebuilder:rbac:groups=infrastructure.example.com,resources=databases,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=infrastructure.example.com,resources=databases/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=infrastructure.example.com,resources=databases/finalizers,verbs=update
 ```
 
 Generated RBAC (always ClusterRole for cluster-scoped CRDs):

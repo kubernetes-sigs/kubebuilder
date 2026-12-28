@@ -24,10 +24,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var issuerlog = logf.Log.WithName("issuer-resource")
-
 // SetupIssuerWebhookWithManager registers the webhook for Issuer in the manager.
 func SetupIssuerWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &certmanagerv1.Issuer{}).
@@ -49,8 +45,8 @@ type IssuerDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind Issuer.
-func (d *IssuerDefaulter) Default(_ context.Context, obj *certmanagerv1.Issuer) error {
-	issuerlog.Info("Defaulting for Issuer", "name", obj.GetName())
+func (d *IssuerDefaulter) Default(ctx context.Context, obj *certmanagerv1.Issuer) error {
+	logf.FromContext(ctx).WithName("issuer-resource").Info("Defaulting for Issuer")
 
 	// TODO(user): fill in your defaulting logic.
 

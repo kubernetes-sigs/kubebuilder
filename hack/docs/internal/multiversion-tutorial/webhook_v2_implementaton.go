@@ -25,8 +25,7 @@ const cronJobFieldsForDefaulting = `	// Default values for various CronJob field
 
 const cronJobDefaultingLogic = `// Set default values
 	d.applyDefaults(obj)
-	return nil
-`
+	return nil`
 
 const cronJobDefaultFunction = `
 // applyDefaults applies default values to CronJob fields.

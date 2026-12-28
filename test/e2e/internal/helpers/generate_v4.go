@@ -375,17 +375,14 @@ func scaffoldConversionWebhook(kbc *utils.TestContext) {
 		filepath.Join(kbc.Dir, "api", "v2", "conversiontest_types.go"),
 		"Foo *string `json:\"foo,omitempty\"`",
 		"\n\tReplicas int `json:\"replicas,omitempty\"` // Number of replicas",
-	)).NotTo(HaveOccurred(), "failed to add replicas spec to conversiontest_conversion.go v2")
+	)).NotTo(HaveOccurred(), "failed to add replicas spec to conversiontest_types.go v2")
 
-	err = pluginutil.ReplaceInFile(filepath.Join(kbc.Dir, "api/v2/conversiontest_conversion.go"),
-		"// dst.Spec.Size = src.Spec.Replicas",
-		"dst.Spec.Size = src.Spec.Replicas")
-	Expect(err).NotTo(HaveOccurred(), "failed to implement conversion logic from v1 to v2")
-
-	err = pluginutil.ReplaceInFile(filepath.Join(kbc.Dir, "api/v2/conversiontest_conversion.go"),
-		"// dst.Spec.Replicas = src.Spec.Size",
-		"dst.Spec.Replicas = src.Spec.Size")
+	conversionFile := filepath.Join(kbc.Dir, "api", "v2", "conversiontest_conversion.go")
+	err = pluginutil.UncommentCode(conversionFile, "// dst.Spec.Size = spoke.Spec.Replicas", "// ")
 	Expect(err).NotTo(HaveOccurred(), "failed to implement conversion logic from v2 to v1")
+
+	err = pluginutil.UncommentCode(conversionFile, "// spoke.Spec.Replicas = src.Spec.Size", "// ")
+	Expect(err).NotTo(HaveOccurred(), "failed to implement conversion logic from v1 to v2")
 }
 
 const monitorTLSPatch = `#patches:

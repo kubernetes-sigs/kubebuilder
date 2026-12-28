@@ -36,10 +36,6 @@ import (
 
 // +kubebuilder:docs-gen:collapse=Imports
 
-// nolint:unused
-// log is for logging in this package.
-var cronjoblog = logf.Log.WithName("cronjob-resource")
-
 // SetupCronJobWebhookWithManager registers the webhook for CronJob in the manager.
 func SetupCronJobWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &batchv2.CronJob{}).
@@ -71,13 +67,12 @@ type CronJobDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind CronJob.
-func (d *CronJobDefaulter) Default(_ context.Context, obj *batchv2.CronJob) error {
-	cronjoblog.Info("Defaulting for CronJob", "name", obj.GetName())
+func (d *CronJobDefaulter) Default(ctx context.Context, obj *batchv2.CronJob) error {
+	logf.FromContext(ctx).WithName("cronjob-resource").Info("Defaulting for CronJob")
 
 	// Set default values
 	d.applyDefaults(obj)
 	return nil
-
 }
 
 // TODO(user): change verbs to "verbs=create;update;delete" if you want to enable deletion validation.
@@ -94,22 +89,22 @@ type CronJobValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type CronJob.
-func (v *CronJobValidator) ValidateCreate(_ context.Context, obj *batchv2.CronJob) (admission.Warnings, error) {
-	cronjoblog.Info("Validation for CronJob upon creation", "name", obj.GetName())
+func (v *CronJobValidator) ValidateCreate(ctx context.Context, obj *batchv2.CronJob) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("cronjob-resource").Info("Validation for CronJob upon creation")
 
 	return nil, validateCronJob(obj)
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type CronJob.
-func (v *CronJobValidator) ValidateUpdate(_ context.Context, oldObj, newObj *batchv2.CronJob) (admission.Warnings, error) {
-	cronjoblog.Info("Validation for CronJob upon update", "name", newObj.GetName())
+func (v *CronJobValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *batchv2.CronJob) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("cronjob-resource").Info("Validation for CronJob upon update")
 
 	return nil, validateCronJob(newObj)
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type CronJob.
-func (v *CronJobValidator) ValidateDelete(_ context.Context, obj *batchv2.CronJob) (admission.Warnings, error) {
-	cronjoblog.Info("Validation for CronJob upon deletion", "name", obj.GetName())
+func (v *CronJobValidator) ValidateDelete(ctx context.Context, obj *batchv2.CronJob) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("cronjob-resource").Info("Validation for CronJob upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

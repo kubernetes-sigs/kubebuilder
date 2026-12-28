@@ -116,18 +116,29 @@ func setupCacheNamespaces(namespaces string) cache.Options {
 }
 ```
 
-**c. In `main()` function, before `ctrl.NewManager()`, add:**
+**c. Read the namespace before calling `ctrl.NewManager()`.**
+
+The current scaffold creates the manager in `newManager()`. Older projects may call
+`ctrl.NewManager()` directly in `main()`. Add this code in the function that creates the manager.
+
 ```go
+// ...
 // Get the namespace(s) for namespace-scoped mode from WATCH_NAMESPACE environment variable.
 watchNamespace, err := getWatchNamespace()
 if err != nil {
     setupLog.Error(err, "Unable to get WATCH_NAMESPACE")
     os.Exit(1)
 }
+// ...
 ```
 
-**d. Update manager creation to use namespace-scoped cache:**
+**d. Configure the manager cache.**
+
+Keep your existing manager options and leader election ID. If you use `newManager()`,
+keep its `return mgr` after the error check.
+
 ```go
+// ...
 mgrOptions := ctrl.Options{
     Scheme:                 scheme,
     Metrics:                metricsServerOptions,
@@ -147,6 +158,7 @@ if err != nil {
     setupLog.Error(err, "Failed to start manager")
     os.Exit(1)
 }
+// ...
 ```
 
 <aside class="note" role="note">
@@ -391,7 +403,8 @@ Steps to execute:
        }
    }
 
-   c. In main() function, find ctrl.SetLogger() and add right after it:
+   c. Locate ctrl.NewManager() in newManager() or, in older projects, main().
+      Add this code before the call:
 
    // Get the namespace(s) for namespace-scoped mode from WATCH_NAMESPACE environment variable.
    watchNamespace, err := getWatchNamespace()
@@ -400,7 +413,8 @@ Steps to execute:
        os.Exit(1)
    }
 
-   d. Find the ctrl.NewManager() call and replace it with:
+   d. Update the existing manager options as shown below. Preserve all existing
+      options, the leader election ID and the return value of newManager().
 
    mgrOptions := ctrl.Options{
        Scheme:                 scheme,

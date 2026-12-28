@@ -25,10 +25,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var podlog = logf.Log.WithName("pod-resource")
-
 // SetupPodWebhookWithManager registers the webhook for Pod in the manager.
 func SetupPodWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &corev1.Pod{}).
@@ -52,8 +48,8 @@ type PodValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type Pod.
-func (v *PodValidator) ValidateCreate(_ context.Context, obj *corev1.Pod) (admission.Warnings, error) {
-	podlog.Info("Validation for Pod upon creation", "name", obj.GetName())
+func (v *PodValidator) ValidateCreate(ctx context.Context, obj *corev1.Pod) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("pod-resource").Info("Validation for Pod upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -61,8 +57,8 @@ func (v *PodValidator) ValidateCreate(_ context.Context, obj *corev1.Pod) (admis
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type Pod.
-func (v *PodValidator) ValidateUpdate(_ context.Context, oldObj, newObj *corev1.Pod) (admission.Warnings, error) {
-	podlog.Info("Validation for Pod upon update", "name", newObj.GetName())
+func (v *PodValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *corev1.Pod) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("pod-resource").Info("Validation for Pod upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -70,8 +66,8 @@ func (v *PodValidator) ValidateUpdate(_ context.Context, oldObj, newObj *corev1.
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type Pod.
-func (v *PodValidator) ValidateDelete(_ context.Context, obj *corev1.Pod) (admission.Warnings, error) {
-	podlog.Info("Validation for Pod upon deletion", "name", obj.GetName())
+func (v *PodValidator) ValidateDelete(ctx context.Context, obj *corev1.Pod) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("pod-resource").Info("Validation for Pod upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

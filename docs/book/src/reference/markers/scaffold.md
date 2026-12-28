@@ -47,8 +47,13 @@ import (
     // Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
     // to ensure that exec-entrypoint and run can make use of them.
     _ "k8s.io/client-go/plugin/pkg/client/auth"
-    ...
+
+    // ...
+    ctrl "sigs.k8s.io/controller-runtime"
+    // ...
+
     crewv1 "sigs.k8s.io/kubebuilder/testdata/project-v4/api/v1"
+    "sigs.k8s.io/kubebuilder/testdata/project-v4/internal/controller"
     // +kubebuilder:scaffold:imports
 )
 ```
@@ -61,10 +66,10 @@ ensuring the manager recognizes the API types.
 For example, after creating the Admiral API, the CLI will inject the
 following code into the `init()` function to register the scheme:
 
-
 ```go
 func init() {
-    ...
+    utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+
     utilruntime.Must(crewv1.AddToScheme(scheme))
     // +kubebuilder:scaffold:scheme
 }
@@ -80,14 +85,20 @@ For example, after creating the `AdmiralReconciler`, the CLI adds the following 
 to register the controller with the manager:
 
 ```go
-if err = (&crewv1.AdmiralReconciler{
-    Client: mgr.GetClient(),
-    Scheme: mgr.GetScheme(),
-}).SetupWithManager(mgr); err != nil {
-    setupLog.Error(err, "unable to create controller", "controller", "Admiral")
-    os.Exit(1)
+func main() {
+    mgr := newManager()
+
+    if err := (&controller.AdmiralReconciler{
+        Client: mgr.GetClient(),
+        Scheme: mgr.GetScheme(),
+    }).SetupWithManager(mgr); err != nil {
+        setupLog.Error(err, "Failed to create controller", "controller", "admiral")
+        os.Exit(1)
+    }
+    // +kubebuilder:scaffold:builder
+
+    // ... Register health checks and start the manager.
 }
-// +kubebuilder:scaffold:builder
 ```
 
 The `+kubebuilder:scaffold:builder` marker ensures that newly scaffolded controllers are

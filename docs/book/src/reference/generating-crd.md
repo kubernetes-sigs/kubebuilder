@@ -28,9 +28,11 @@ attached to fields or to types. If you are defining complex validation, if
 you need to re-use validation, or if you need to validate slice elements,
 it is often best to define a new type to describe your validation.
 
-For example:
+Leave a blank line between type markers and the Go doc comment.
+This keeps the type name at the start of the comment that Go tools read.
 
 ```go
+// ToySpec defines the desired state of a Toy.
 type ToySpec struct {
 	// +kubebuilder:validation:MaxLength=15
 	// +kubebuilder:validation:MinLength=1
@@ -46,11 +48,15 @@ type ToySpec struct {
 }
 
 // +kubebuilder:validation:Enum=Lion;Wolf;Dragon
+
+// Alias identifies a type of toy.
 type Alias string
 
 // +kubebuilder:validation:Minimum=1
 // +kubebuilder:validation:Maximum=3
 // +kubebuilder:validation:ExclusiveMaximum=false
+
+// Rank specifies the rank of a toy.
 type Rank int32
 
 ```
@@ -77,6 +83,8 @@ example:
 // +kubebuilder:printcolumn:name="Rank",type=integer,JSONPath=`.spec.rank`
 // +kubebuilder:printcolumn:name="Bravely Run Away",type=boolean,JSONPath=`.spec.knights[?(@ == "Sir Robin")]`,description="when danger rears its ugly head, he bravely turned his tail and fled",priority=10
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
+
+// Toy defines the Toy resource.
 type Toy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -108,6 +116,8 @@ For example:
 
 ```go
 // +kubebuilder:subresource:status
+
+// Toy defines the Toy resource.
 type Toy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -128,18 +138,21 @@ your resource.
 For example:
 
 ```go
+// CustomSetSpec defines the desired replica count.
 type CustomSetSpec struct {
 	Replicas *int32 `json:"replicas"`
 }
 
+// CustomSetStatus reports the current replica count and selector.
 type CustomSetStatus struct {
 	Replicas int32 `json:"replicas"`
-    Selector string `json:"selector"` // this must be the string form of the selector
+	Selector string `json:"selector"` // this must be the string form of the selector
 }
-
 
 // +kubebuilder:subresource:status
 // +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas,selectorpath=.status.selector
+
+// CustomSet defines a scalable set of replicas.
 type CustomSet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

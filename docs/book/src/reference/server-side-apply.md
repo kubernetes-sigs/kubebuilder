@@ -83,6 +83,7 @@ import (
     appsv1apply "example.com/myproject/api/v1/applyconfiguration/api/v1"
 )
 
+// Reconcile applies the status fields that the controller manages.
 func (r *ApplicationReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
     // Build desired state - specify only fields you manage
     app := appsv1apply.Application(req.Name, req.Namespace).

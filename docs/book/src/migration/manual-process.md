@@ -8,6 +8,9 @@ This guide outlines the manual steps to migrate your existing Kubebuilder
 project to a newer version of the Kubebuilder framework. This process involves
 re-scaffolding your project and manually porting over your custom code and configurations.
 
+If you only want to adopt the current lint settings, go directly to
+[Adapt your code to the current lint rules](#47-adapt-your-code-to-the-current-lint-rules).
+
 From Kubebuilder `v3.0.0` onwards, all inputs used by Kubebuilder are tracked in the [PROJECT][project-config] file.
 Ensure that you check this file in your current project to verify the recorded configuration and metadata.
 Review the [PROJECT file documentation][project-config] for a better understanding.
@@ -431,13 +434,20 @@ Keep one storage marker for the resource. Implement both conversion methods on e
 See the [Multi-Version Tutorial][multiversion-tutorial] for comprehensive guidance on implementing the conversion logic.
 
 <aside class="note" role="note">
-<p class="note-title"> Forget a type of webhook ? </p>
+<p class="note-title">Adding a missing webhook type</p>
 
-If you forget a webhook type, use `--force` to re-run the command:
+If the resource already has a validation webhook, add defaulting with only the missing flag.
+Using `--force` can overwrite your custom webhook code and tests.
 
 ```bash
-kubebuilder create webhook --group batch --version v1 --kind CronJob --defaulting --force
+kubebuilder create webhook --group batch --version v1 --kind CronJob --defaulting
 ```
+
+If you customized `SetupCronJobWebhookWithManager`, check the registration after
+running the command. When `.Complete()` shares a line with another call, the
+updater can add the handler without registering it. If needed, add
+`WithDefaulter(&CronJobDefaulter{})` before `Complete()`. For validation, use
+`WithValidator(&CronJobValidator{})`.
 </aside>
 
 <aside class="note" role="note">
@@ -564,8 +574,8 @@ Webhooks have changed location between Kubebuilder versions. Be aware of the pat
 <aside class="note" role="note">
 <p class="note-title">Important</p>
 
-Even if the webhook file is in a different location, the implementation logic remains largely the same.
-Copy the method implementations, not just the entire file.
+Keep the new method signatures and port the logic from your backup.
+Use `logf.FromContext(ctx)` in admission handlers so log entries include the request details.
 
 </aside>
 
@@ -573,9 +583,12 @@ See [Webhook Overview][webhook-overview], [Admission Webhook][admission-webhook]
 
 **For conversion webhooks:**
 
-If you have conversion webhooks, ensure you used the `create webhook --conversion --spoke <version>` command in Step 3.4. This sets up the hub-spoke infrastructure automatically. You only need to fill in the conversion logic in the `ConvertTo()` and `ConvertFrom()` methods in your spoke versions, and the `Hub()` method in your hub version.
-
-The command creates all the necessary boilerplate - you just implement the business logic for converting fields between versions.
+Step 3.4 uses `create webhook --conversion --spoke <version>` to generate the hub and spoke methods.
+Keep the generated `Hub()` method on the hub and port your conversion logic to the spoke.
+Use the same receiver name for both methods on the spoke type. The scaffold uses `spoke`.
+In the example from Step 3.4, `ConvertTo` reads from the v2 spoke and writes to the v1 hub.
+`ConvertFrom` reads from the v1 hub and writes to the v2 spoke.
+Test both directions and check that the generated CRD still stores the intended version.
 
 After porting webhooks, regenerate and verify:
 
@@ -589,11 +602,13 @@ make build
 
 **File:** `cmd/main.go`
 
-Most projects do not need to customize `main.go` as Kubebuilder handles all the standard setup automatically
-(registering APIs, setting up controllers and webhooks, manager initialization, metrics, etc.).
+Kubebuilder handles standard manager setup, API registration, controllers and webhooks.
+If you have customized this file, compare it with your backup.
+Keep the scaffold markers and port your customizations
+to the function that uses them.
 
-Only port customizations that are not part of the standard scaffold. Compare your backup `main.go` with the
-new scaffolded one to identify any custom logic you added.
+- Register custom flags before `flag.Parse()` in `newManager()`. Configure the cache, metrics, TLS and other manager options there.
+- Keep additional controller and webhook registrations in `main()`, after `mgr := newManager()` and before `mgr.Start(...)`.
 
 ### 4.5 Configure Kustomize manifests
 
@@ -641,10 +656,42 @@ find pkg/ -name "*.go" -exec sed -i.bak 's|<module>/apis/|<module>/api/|g' {} \;
 find pkg/ -name "*.go.bak" -delete
 ```
 
-For dependencies, run `go mod tidy` or copy `go.mod`/`go.sum` from backup for complex projects.
+Merge custom dependencies into the new `go.mod` and run `go mod tidy`. Check the Makefile,
+Dockerfile and test files for other changes you need to port.
 
-Check for additional customizations (Makefile, Dockerfile, test files). Use diff tools to compare with backup and identify missed files.
+### 4.7 Adapt your code to the current lint rules
 
+Generate a fresh `go/v4` project in a separate directory with the target Kubebuilder version.
+Check the Go version in its `go.mod` before using the new examples. Merge the changes to `.golangci.yml`, `.custom-gcl.yml` and the
+Makefile lint targets together. Keep any project-specific checks and plugins.
+
+Run `make lint-config` and `make lint` to see which changes apply to your code.
+The default lint run skips files that require the `e2e` build tag.
+Resolve import name conflicts before you run the optional `make lint-fix`.
+For example, if you use `corev1` for your own API, give it a different alias before the
+linter assigns `corev1` to the Kubernetes core API.
+
+| Import path | Alias |
+| --- | --- |
+| `k8s.io/api/core/v1` | `corev1` |
+| `k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1` | `apiextensionsv1` |
+| `k8s.io/apimachinery/pkg/apis/meta/v1` | `metav1` |
+| `k8s.io/apimachinery/pkg/api/errors` | `apierrors` |
+| `k8s.io/apimachinery/pkg/util/errors` | `kerrors` |
+| `sigs.k8s.io/controller-runtime` | `ctrl` |
+
+- In `*_test.go`, replace `context.Background()` and `context.TODO()` with the context for the test.
+  Use `t.Context()` in Go tests (Go 1.24 or later) and `func(ctx SpecContext)` in Ginkgo specs.
+  Pass the context first to helpers. For a manager that runs across specs, derive a cancellable
+  context from `t.Context()` before `RunSpecs` and cancel it in `AfterSuite`.
+  See the [controller tests](../cronjob-tutorial/writing-tests.md).
+- Add comments to exported declarations and use consistent receiver names.
+  Leave a blank line between type markers and the Go doc comment.
+  Keep published API fields, JSON tags and validation markers intact.
+- Check errors, close HTTP response bodies and handle missing enum cases.
+  Use a `default` case when the controller has a defined response to unknown values.
+- Review any automatic fixes with `git diff`. Remove obsolete `//nolint` comments.
+  The complexity exception in `cmd/main.go` applies only to `main()`.
 
 <aside class="note" role="note">
 <p class="note-title">Using diff tools</p>
@@ -668,10 +715,13 @@ Compare against the backup to ensure all customizations were correctly ported, s
 diff -r --brief ../migration-backup/ . | grep "Only in ../migration-backup"
 ```
 
-Run tests and verify functionality:
+Regenerate the project after the last edit. Review the diff for unexpected API or RBAC changes,
+then verify that the final code builds, passes lint and passes the tests.
 
 ```bash
-make test && make lint-fix
+make generate manifests
+git diff
+make build lint test
 ```
 
 Deploy to a test cluster (e.g. [kind][kind-doc]) and verify the changes (i.e. validate expected behavior, run regression checks, confirm the full CI pipeline still passes, and execute the e2e tests).

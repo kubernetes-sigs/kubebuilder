@@ -78,7 +78,7 @@ When controller-gen sees the `namespace=` parameter, it generates `kind: Role` i
 
 **Cache configuration:**
 
-Kubebuilder automatically scaffolds the cache configuration in `cmd/main.go` when using `--namespaced` flag:
+With `--namespaced`, Kubebuilder adds a helper to `cmd/main.go` to configure the cache.
 
 ```go
 // setupCacheNamespaces configures the cache to watch specific namespace(s).
@@ -92,28 +92,39 @@ func setupCacheNamespaces(namespaces string) cache.Options {
         DefaultNamespaces: defaultNamespaces,
     }
 }
+```
 
-// In main()
-watchNamespace, err := getWatchNamespace()
-if err != nil {
-    setupLog.Error(err, "Unable to get WATCH_NAMESPACE")
-    os.Exit(1)
+In `newManager()`, the scaffold reads `WATCH_NAMESPACE` and passes the cache options to the manager.
+
+```go
+func newManager() ctrl.Manager {
+    // ...
+    watchNamespace, err := getWatchNamespace()
+    if err != nil {
+        setupLog.Error(err, "Unable to get WATCH_NAMESPACE")
+        os.Exit(1)
+    }
+
+    mgrOptions := ctrl.Options{
+        Scheme:                 scheme,
+        Metrics:                metricsServerOptions,
+        WebhookServer:          webhookServer,
+        HealthProbeBindAddress: probeAddr,
+        LeaderElection:         enableLeaderElection,
+        LeaderElectionID:       "your-leader-election-id",
+    }
+
+    // Configure cache to watch namespace(s) specified in WATCH_NAMESPACE
+    mgrOptions.Cache = setupCacheNamespaces(watchNamespace)
+    setupLog.Info("Watching namespace(s)", "namespaces", watchNamespace)
+
+    mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), mgrOptions)
+    if err != nil {
+        setupLog.Error(err, "Failed to start manager")
+        os.Exit(1)
+    }
+    return mgr
 }
-
-mgrOptions := ctrl.Options{
-    Scheme:                 scheme,
-    Metrics:                metricsServerOptions,
-    WebhookServer:          webhookServer,
-    HealthProbeBindAddress: probeAddr,
-    LeaderElection:         enableLeaderElection,
-    LeaderElectionID:       "your-leader-election-id",
-}
-
-// Configure cache to watch namespace(s) specified in WATCH_NAMESPACE
-mgrOptions.Cache = setupCacheNamespaces(watchNamespace)
-setupLog.Info("Watching namespace(s)", "namespaces", watchNamespace)
-
-mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), mgrOptions)
 ```
 
 This configuration works for both single namespace (`WATCH_NAMESPACE=my-namespace`) and multi-namespace (`WATCH_NAMESPACE=ns1,ns2,ns3`) scenarios.

@@ -118,13 +118,12 @@ func (sp *Sample) updateControllerTest() {
 func (sp *Sample) updateCronjobV1ForConversion() {
 	path := "internal/webhook/v1/cronjob_webhook.go"
 	err := pluginutil.ReplaceInFile(filepath.Join(sp.ctx.Dir, path),
-		"Then, we set up the webhook with the manager.",
+		"Next, we register the webhook with the manager.",
 		`This setup doubles as setup for our conversion webhooks: as long as our
 types implement the
 [Hub](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/conversion?tab=doc#Hub) and
 [Convertible](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/conversion?tab=doc#Convertible)
-interfaces, a conversion webhook will be registered.
-`)
+interfaces, a conversion webhook will be registered.`)
 	hackutils.CheckError("manager fix doc comment", err)
 
 	err = pluginutil.ReplaceInFile(filepath.Join(sp.ctx.Dir, "internal/webhook/v1/cronjob_webhook.go"),
@@ -195,10 +194,10 @@ methods to convert to/from the hub version.
 	err = pluginutil.ReplaceInFile(path,
 		`// TODO(user): Implement conversion logic from v2 to v1
 	// Example: Copying Spec fields
-	// dst.Spec.Size = src.Spec.Replicas
+	// dst.Spec.Size = spoke.Spec.Replicas
 
 	// Copy ObjectMeta to preserve name, namespace, labels, etc.
-	dst.ObjectMeta = src.ObjectMeta
+	dst.ObjectMeta = spoke.ObjectMeta
 
 	return nil
 }`,
@@ -208,10 +207,10 @@ methods to convert to/from the hub version.
 	err = pluginutil.ReplaceInFile(path,
 		`// TODO(user): Implement conversion logic from v1 to v2
 	// Example: Copying Spec fields
-	// dst.Spec.Replicas = src.Spec.Size
+	// spoke.Spec.Replicas = src.Spec.Size
 
 	// Copy ObjectMeta to preserve name, namespace, labels, etc.
-	dst.ObjectMeta = src.ObjectMeta
+	spoke.ObjectMeta = src.ObjectMeta
 
 	return nil
 }
@@ -525,7 +524,8 @@ func (sp *Sample) updateAPIV2() {
 		filepath.Join(sp.ctx.Dir, path),
 		`// +kubebuilder:subresource:status
 `,
-		`// +versionName=v2`,
+		`// +versionName=v2
+`,
 	)
 	hackutils.CheckError("add marker version for v2", err)
 
@@ -557,6 +557,7 @@ marker](/reference/markers/crd.md).
 /*
 We'll leave our spec largely unchanged, except to change the schedule field to a new type.
 */
+
 // CronJobSpec defines the desired state of CronJob`,
 	)
 	hackutils.CheckError("replace doc about CronjobSpec v2", err)

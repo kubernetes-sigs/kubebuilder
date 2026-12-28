@@ -57,7 +57,7 @@ the "real" clock just calls` + " `" + `time.Now` + "`" + `.
 */
 type realClock struct{}
 
-func (_ realClock) Now() time.Time { return time.Now() } //nolint:staticcheck
+func (realClock) Now() time.Time { return time.Now() }
 
 // Clock knows how to get the current time.
 // It can be used to fake out timing for testing.
@@ -95,9 +95,6 @@ var (
 	scheduledTimeAnnotation = "batch.tutorial.kubebuilder.io/scheduled-at"
 )
 `
-
-const skipGoCycloLint = `
-// nolint:gocyclo`
 
 const controllerReconcileLogic = `log := logf.FromContext(ctx)
 
@@ -244,13 +241,13 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	// +kubebuilder:docs-gen:collapse=getScheduledTimeForJob
 
 	for i, job := range childJobs.Items {
-		_, finishedType := isJobFinished(&job)
-		switch finishedType {
-		case "": // ongoing
+		finished, finishedType := isJobFinished(&job)
+		switch {
+		case !finished:
 			activeJobs = append(activeJobs, &childJobs.Items[i])
-		case kbatch.JobFailed:
+		case finishedType == kbatch.JobFailed:
 			failedJobs = append(failedJobs, &childJobs.Items[i])
-		case kbatch.JobComplete:
+		case finishedType == kbatch.JobComplete:
 			successfulJobs = append(successfulJobs, &childJobs.Items[i])
 		}
 
@@ -296,14 +293,15 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	isSuspended := cronJob.Spec.Suspend != nil && *cronJob.Spec.Suspend
 
 	// Update status conditions based on current state
-	if isSuspended {
+	switch {
+	case isSuspended:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeAvailableCronJob,
 			Status:  metav1.ConditionFalse,
 			Reason:  "Suspended",
 			Message: "CronJob is suspended",
 		})
-	} else if len(failedJobs) > 0 {
+	case len(failedJobs) > 0:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeDegradedCronJob,
 			Status:  metav1.ConditionTrue,
@@ -316,7 +314,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 			Reason:  "JobsFailed",
 			Message: fmt.Sprintf("%d job(s) have failed", len(failedJobs)),
 		})
-	} else if len(activeJobs) > 0 {
+	case len(activeJobs) > 0:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeProgressingCronJob,
 			Status:  metav1.ConditionTrue,
@@ -329,7 +327,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 			Reason:  "JobsActive",
 			Message: fmt.Sprintf("CronJob is progressing with %d active job(s)", len(activeJobs)),
 		})
-	} else {
+	default:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeAvailableCronJob,
 			Status:  metav1.ConditionTrue,

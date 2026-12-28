@@ -417,6 +417,11 @@ var _ = Describe("Webhook Incremental Scaffolding", func() {
 		obj.Spec.Foo = &value
 	}`)
 
+			By("simulating a renamed package logger from an older scaffold")
+			modifiedWebhook = strings.Replace(modifiedWebhook,
+				`logf.FromContext(ctx).WithName("testcustom-resource")`, "customLog", 1)
+			modifiedWebhook += "\nvar customLog = logf.Log.WithName(\"custom\")\n"
+
 			err = os.WriteFile(webhookFile, []byte(modifiedWebhook), 0o644)
 			Expect(err).NotTo(HaveOccurred())
 
@@ -456,6 +461,9 @@ var _ = Describe("Webhook Incremental Scaffolding", func() {
 			By("verifying validator implementation was added")
 			Expect(string(webhookContent)).To(ContainSubstring("type TestCustomValidator struct"))
 			Expect(string(webhookContent)).To(ContainSubstring("func (v *TestCustomValidator) ValidateCreate"))
+			Expect(string(webhookContent)).To(ContainSubstring(`customLog.Info("Defaulting for TestCustom")`))
+			Expect(strings.Count(string(webhookContent), "logf.FromContext(ctx)")).To(Equal(3))
+			Expect(kbc.Make("build")).To(Succeed())
 		})
 
 		It("should build, keep user code, and serve both handlers when a webhook is extended", func() {
@@ -694,6 +702,7 @@ var _ = Describe("Webhook Incremental Scaffolding", func() {
 			content, err = os.ReadFile(webhookFile)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(content)).To(ContainSubstring(`"context"`))
+			Expect(strings.Count(string(content), "logf.FromContext(ctx)")).To(Equal(4))
 
 			By("building and linting the project with all webhook types")
 			Expect(kbc.Make("all")).To(Succeed())

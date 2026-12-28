@@ -18,14 +18,9 @@ package v1
 
 import (
 	ctrl "sigs.k8s.io/controller-runtime"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	examplecomv1 "sigs.k8s.io/kubebuilder/testdata/project-v4-with-plugins/api/v1"
 )
-
-// nolint:unused
-// log is for logging in this package.
-var wordpresslog = logf.Log.WithName("wordpress-resource")
 
 // SetupWordpressWebhookWithManager registers the webhook for Wordpress in the manager.
 func SetupWordpressWebhookWithManager(mgr ctrl.Manager) error {
