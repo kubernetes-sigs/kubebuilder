@@ -75,6 +75,36 @@ without changing the expressions that Kubernetes will expand.
 {{- $envEntries = append $envEntries (dict "name" $name "value" (index $envByName $name)) }}
 {{- end }}
 
+{{- $envFrom := list }}
+{{- if ne .Values.manager.envFrom nil }}
+{{- if not (kindIs "slice" .Values.manager.envFrom) }}
+{{- fail "manager.envFrom must be a list" }}
+{{- end }}
+{{- $envFrom = deepCopy .Values.manager.envFrom }}
+{{- end }}
+{{- /* A null selector clears the old source when switching between a Secret and a ConfigMap. */}}
+{{- range $index, $source := $envFrom }}
+{{- if not (kindIs "map" $source) }}
+{{- fail (printf "manager.envFrom[%d] must be a map" $index) }}
+{{- end }}
+{{- $sourceCount := 0 }}
+{{- range $selector := list "secretRef" "configMapRef" }}
+{{- $reference := index $source $selector }}
+{{- if eq $reference nil }}
+{{- $_ := unset $source $selector }}
+{{- else if or (not (kindIs "map" $reference)) (not (kindIs "string" $reference.name)) (empty $reference.name) }}
+{{- fail (printf "manager.envFrom[%d]: %s requires a name" $index $selector) }}
+{{- else }}
+{{- $sourceCount = add1 $sourceCount }}
+{{- end }}
+{{- end }}
+{{- if ne $sourceCount 1 }}
+{{- fail (printf "manager.envFrom[%d]: specify exactly one of secretRef or configMapRef" $index) }}
+{{- end }}
+{{- end }}
+{{- with $envFrom }}
+envFrom: {{- include "project-v4-with-plugins.managerEnvYaml" . | nindent 2 }}
+{{- end }}
 {{- with $envEntries }}
 env: {{- include "project-v4-with-plugins.managerEnvYaml" . | nindent 2 }}
 {{- end }}

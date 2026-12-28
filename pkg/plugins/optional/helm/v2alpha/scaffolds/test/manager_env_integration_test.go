@@ -252,6 +252,89 @@ var _ = Describe("Manager environment in generated charts", func() {
 		))
 	})
 
+	It("adds envFrom through values when the manager has no imports", func() {
+		Expect(generateEnvChart(project, createBasicKustomizeOutput(sampleProject))).To(Succeed())
+		Expect(manager()).NotTo(HaveKey("envFrom"))
+		updated := manager(setFlag, "manager.envFrom[0].configMapRef.name=settings")
+		Expect(updated["envFrom"]).To(HaveExactElements(fields{"configMapRef": fields{"name": "settings"}}))
+
+		By("omitting null selectors even when the chart has no local resources to rename")
+		updated = manager("--set-json", `manager.envFrom=[{"configMapRef":{"name":"settings"},"secretRef":null}]`)
+		Expect(updated["envFrom"]).To(HaveExactElements(fields{"configMapRef": fields{"name": "settings"}}))
+	})
+
+	DescribeTable("ignores a null envFrom selector when resolving a local resource name",
+		func(kind, selector, cleared string) {
+			const name = samplePrefix + "settings"
+			manifests := createBasicKustomizeOutput(sampleProject) + fmt.Sprintf(`---
+apiVersion: v1
+kind: %s
+metadata: {name: %s}
+`, kind, name)
+			Expect(generateEnvChart(project, manifests)).To(Succeed())
+
+			override := fmt.Sprintf(`manager.envFrom=[{"prefix":"APP_","%s":{"name":%q,"optional":false},"%s":null}]`,
+				selector, name, cleared)
+			updated := manager(setFlag, "fullnameOverride=fleet", "--set-json", override)
+			Expect(updated["envFrom"]).To(HaveExactElements(fields{
+				"prefix": "APP_", selector: fields{"name": "fleet-settings", "optional": false},
+			}))
+		},
+		Entry("with configMapRef set to null", "Secret", "secretRef", "configMapRef"),
+		Entry("with secretRef set to null", "ConfigMap", "configMapRef", "secretRef"),
+	)
+
+	const oneSource = "specify exactly one of secretRef or configMapRef"
+	DescribeTable("rejects invalid envFrom entries",
+		func(entry, reason string) {
+			Expect(generateEnvChart(project, createBasicKustomizeOutput(sampleProject))).To(Succeed())
+			override := `manager.envFrom=[{"secretRef":{"name":"credentials"}},` + entry + `]`
+			output, err := templateEnvChart(project, "--set-json", override)
+			Expect(err).To(HaveOccurred())
+			Expect(string(output)).To(ContainSubstring("manager.envFrom[1]: " + reason))
+		},
+		Entry("a null selector", `{"secretRef":null}`, oneSource),
+		Entry("a prefix and a null selector", `{"prefix":"APP_","configMapRef":null}`, oneSource),
+		Entry("two sources", `{"secretRef":{"name":"credentials"},"configMapRef":{"name":"settings"}}`, oneSource),
+		Entry("an empty reference", `{"secretRef":{}}`, "secretRef requires a name"),
+		Entry("an empty name", `{"configMapRef":{"name":""}}`, "configMapRef requires a name"),
+		Entry("a scalar reference", `{"secretRef":"credentials"}`, "secretRef requires a name"),
+		Entry("a numeric name", `{"configMapRef":{"name":42}}`, "configMapRef requires a name"),
+	)
+
+	It("adds, replaces and clears envFrom through values on the same chart", func() {
+		const secret = samplePrefix + "credentials"
+		manifests := createBasicKustomizeOutput(sampleProject) + `        envFrom:
+        - configMapRef: {name: defaults}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ` + secret + "\n"
+		Expect(generateEnvChart(project, manifests)).To(Succeed())
+
+		defaults := fields{"configMapRef": fields{"name": "defaults"}}
+		Expect(manager()["envFrom"]).To(HaveExactElements(defaults))
+		override := `manager.envFrom=[{"prefix":"APP_","secretRef":{"name":"` + secret + `"}},
+			{"configMapRef":{"name":"settings","optional":true}}]`
+		updated := manager(setFlag, "fullnameOverride=fleet", "--set-json", override, setFlag, "manager.env.MODE=debug")
+		Expect(updated["envFrom"]).To(HaveExactElements(
+			fields{"prefix": "APP_", "secretRef": fields{"name": "fleet-credentials"}},
+			fields{"configMapRef": fields{"name": "settings", "optional": true}},
+		))
+		Expect(updated["env"]).To(HaveExactElements(literal("MODE", "debug")))
+		Expect(manager("--set-json", "manager.envFrom=[]")).NotTo(HaveKey("envFrom"))
+		Expect(manager()["envFrom"]).To(HaveExactElements(defaults))
+
+		output, err := templateEnvChart(project, setFlag, "manager.envFrom=invalid")
+		Expect(err).To(HaveOccurred())
+		Expect(string(output)).To(ContainSubstring("manager.envFrom must be a list"))
+
+		output, err = templateEnvChart(project, "--set-json", `manager.envFrom=["settings"]`)
+		Expect(err).To(HaveOccurred())
+		Expect(string(output)).To(ContainSubstring("manager.envFrom[0] must be a map"))
+	})
+
 	It("keeps literal text in names, values, prefixes and file paths", func() {
 		manifests := createBasicKustomizeOutput(sampleProject) + `        env:
         - {name: MODE, value: plain}

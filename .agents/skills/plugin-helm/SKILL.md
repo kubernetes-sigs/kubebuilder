@@ -202,6 +202,8 @@ When modifying what appears in values.yaml:
   Break ties by name. Ignore escaped dollars and retain cycles in name order.
 - Let Helm merge the map. A scalar sets a string, a source map sets `valueFrom` and `null`
   removes a name. Clear the old selector with `null` when switching sources.
+- Use the Deployment's `envFrom` imports by default. A `manager.envFrom` list replaces them
+  for a release. An empty list clears them.
 - Preserve `envFrom` order. Resolve local Secrets and ConfigMaps with the same naming rules
   as the resources. Treat user text as data.
 - Compare complete entries in real Helm renders. Test additions, removals, source changes,
