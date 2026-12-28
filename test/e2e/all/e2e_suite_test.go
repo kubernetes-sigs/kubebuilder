@@ -32,7 +32,6 @@ import (
 // to share infrastructure setup (cert-manager, Prometheus) and reduce overhead.
 func TestE2E(t *testing.T) {
 	RegisterFailHandler(Fail)
-	_, _ = fmt.Fprintf(GinkgoWriter, "Starting unified Kubebuilder e2e suite (all plugins)\n")
 	RunSpecs(t, "Kubebuilder Unified E2E Suite")
 }
 
@@ -41,6 +40,7 @@ func TestE2E(t *testing.T) {
 var _ = BeforeSuite(func() {
 	var err error
 
+	_, _ = fmt.Fprintf(GinkgoWriter, "Starting unified Kubebuilder e2e suite (all plugins)\n")
 	_, _ = fmt.Fprintf(GinkgoWriter, "\n=== Setting up shared test infrastructure ===\n")
 
 	kbc, err := utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")

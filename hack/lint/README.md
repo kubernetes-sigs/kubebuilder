@@ -11,6 +11,40 @@ project rules. CI runs the project rules through `make verify-lint`.
 
 The project rules run through `go vet`. Running golangci-lint alone skips them.
 
+## `testMustUseGinkgo`
+
+Write Go tests as Ginkgo v2 specs with Gomega assertions. Standalone Go tests
+run outside the suite, so Ginkgo cannot filter or randomize them along with
+the other specs. Reuse the package's existing suite.
+
+```go
+// Reported
+func TestPluginKey(t *testing.T) {
+	if key := plugin.GetPluginKeyForConfig(nil, Plugin{}); key != pluginDeployImage {
+		t.Errorf("unexpected key %q", key)
+	}
+}
+
+// Allowed
+var _ = Describe("GetPluginKeyForConfig", func() {
+	It("uses the plugin key when the chain is empty", func() {
+		Expect(plugin.GetPluginKeyForConfig(nil, Plugin{})).To(Equal(pluginDeployImage))
+	})
+})
+```
+
+Use `DescribeTable` and `Entry` for [table-driven cases](../../pkg/plugins/golang/deploy-image/v1alpha1/plugin_test.go).
+In a new package, add a suite entry point in `suite_test.go`. Put setup and
+cleanup in Ginkgo hooks. The rule allows `TestXxx(*testing.T)` in a `*_test.go`
+file only when it contains these two calls in order.
+
+```go
+func TestPlugin(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Plugin Suite")
+}
+```
+
 ## Tests that use the Kubebuilder binary
 
 These four checks apply to `*_test.go` files. Use the [test context](../../test/e2e/utils/test_context.go)
