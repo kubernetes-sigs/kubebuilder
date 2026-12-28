@@ -17,6 +17,7 @@ limitations under the License.
 package scaffolds
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,8 +122,35 @@ var _ = Describe("Controller template", func() {
 		Entry("in a namespaced project", true, "namespace=project-system,"),
 	)
 
-	DescribeTable("should set the event recorder in SetupWithManager",
-		func(multigroup bool, controllerPath string) {
+	It("should keep test namespaces distinct when a controller name ends in a test context", func() {
+		res := memcachedResource()
+		test := &controllers.ControllerTest{}
+		test.Resource = &res
+		test.ControllerName = "worker"
+		first := test.TestName("not-created")
+		test.ControllerName = "worker-not-created"
+		Expect(test.TestName("reconcile")).NotTo(Equal(first))
+	})
+
+	It("should shorten only recorder names that exceed the Event limit", func() {
+		res := memcachedResource()
+		res.Group = "crew"
+		controller := &controllers.Controller{ControllerName: strings.Repeat("a", 58)}
+		controller.Resource = &res
+		controller.MultiGroup = true
+		Expect(controller.RecorderName()).To(Equal("crew-" + controller.ControllerName))
+
+		controller.ControllerName += "b"
+		first := controller.RecorderName()
+		Expect(first).To(HaveLen(63))
+		Expect(first).To(HavePrefix("crew-"))
+		Expect(controller.ControllerRuntimeName()).To(Equal("crew-" + controller.ControllerName))
+		controller.ControllerName = strings.Repeat("a", 58) + "c"
+		Expect(controller.RecorderName()).NotTo(Equal(first))
+	})
+
+	DescribeTable("should give the event recorder the name of the controller in SetupWithManager",
+		func(multigroup bool, controllerName, controllerPath, runtimeName, reconcilerName string) {
 			res := memcachedResource()
 			cfg := cfgv3.New()
 			Expect(cfg.SetRepository("sigs.k8s.io/kubebuilder/test")).To(Succeed())
@@ -136,18 +164,30 @@ var _ = Describe("Controller template", func() {
 				machinery.WithBoilerplate("/* boilerplate */"),
 				machinery.WithResource(&res),
 			)
-			Expect(scaffold.Execute(&controllers.Controller{})).To(Succeed())
+			Expect(scaffold.Execute(&controllers.Controller{ControllerName: controllerName})).To(Succeed())
 
 			content, err := afero.ReadFile(fs.FS, controllerPath)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(content)).To(ContainSubstring(`	if r.Recorder == nil {
-		r.Recorder = mgr.GetEventRecorder("memcached-controller")
-	}`))
+			Expect(string(content)).To(And(
+				ContainSubstring(fmt.Sprintf("type %s struct", reconcilerName)),
+				ContainSubstring(fmt.Sprintf(`	if r.Recorder == nil {
+		r.Recorder = mgr.GetEventRecorder(%q)
+	}`, runtimeName)),
+				ContainSubstring(fmt.Sprintf("Named(%q)", runtimeName)),
+			))
 		},
-		Entry("in a single group project", false,
-			filepath.Join("internal", "controller", "memcached_controller.go")),
-		Entry("in a multigroup project", true,
-			filepath.Join("internal", "controller", "example.com", "memcached_controller.go")),
+		Entry("in a single group project", false, "",
+			filepath.Join("internal", "controller", "memcached_controller.go"),
+			"memcached", "MemcachedReconciler"),
+		Entry("in a multigroup project, with the group first", true, "",
+			filepath.Join("internal", "controller", "example.com", "memcached_controller.go"),
+			"example.com-memcached", "MemcachedReconciler"),
+		Entry("with a custom controller name", false, "memcached-backup",
+			filepath.Join("internal", "controller", "memcached_backup_controller.go"),
+			"memcached-backup", "MemcachedBackupReconciler"),
+		Entry("with a custom controller name in a multigroup project", true, "memcached-backup",
+			filepath.Join("internal", "controller", "example.com", "memcached_backup_controller.go"),
+			"example.com-memcached-backup", "MemcachedBackupReconciler"),
 	)
 })
 
@@ -221,6 +261,18 @@ var _ = Describe("addEnvVarIntoManager", func() {
 		DeferCleanup(func() {
 			Expect(os.Chdir(previousDir)).To(Succeed())
 		})
+	})
+
+	It("should keep one image when controllers share a variable", func() {
+		scaffolder := &apiScaffolder{resource: memcachedResource(), image: "busybox:1.36"}
+		Expect(scaffolder.addEnvVarIntoManager()).To(Succeed())
+		original, err := os.ReadFile(managerFile)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(scaffolder.addEnvVarIntoManager()).To(Succeed())
+		scaffolder.image = "busybox:1.37"
+		Expect(scaffolder.addEnvVarIntoManager()).To(Succeed())
+		Expect(os.ReadFile(managerFile)).To(Equal(original))
 	})
 
 	DescribeTable("should write the image as a string in config/manager/manager.yaml",

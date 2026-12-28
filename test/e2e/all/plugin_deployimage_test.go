@@ -71,17 +71,17 @@ var _ = Describe("kubebuilder", func() {
 
 		It("should generate a runnable project with deploy-image/v1-alpha options ", func() {
 			generateDeployImageWithOptions(kbc)
-			runDeployImageTests(kbc, deployImageContainerPort)
+			runDeployImageTests(kbc, deployImageContainerPort, strings.ToLower(kbc.Kind))
 		})
 
 		It("should generate a runnable project with deploy-image/v1-alpha without options ", func() {
 			generateDeployImage(kbc)
-			runDeployImageTests(kbc, "")
+			runDeployImageTests(kbc, "", strings.ToLower(kbc.Kind))
 		})
 
 		It("should generate a runnable multigroup project with deploy-image/v1-alpha", func() {
 			generateDeployImage(kbc, "--multigroup")
-			runDeployImageTests(kbc, "")
+			runDeployImageTests(kbc, "", kbc.Group+"-"+strings.ToLower(kbc.Kind))
 		})
 	})
 })
@@ -137,7 +137,7 @@ func initDeployImageProject(kbc *utils.TestContext, initOptions ...string) {
 
 // runDeployImageTests runs a set of e2e tests for a scaffolded deploy-image project. The port is the
 // container port that the API is created with, empty when it has none.
-func runDeployImageTests(kbc *utils.TestContext, port string) {
+func runDeployImageTests(kbc *utils.TestContext, port, expectedReporter string) {
 	var controllerPodName string
 	var err error
 
@@ -407,17 +407,18 @@ func runDeployImageTests(kbc *utils.TestContext, port string) {
 	}).Should(Succeed())
 
 	By("validating that the finalizer operations raised their Event")
+	selector := "--field-selector=type=Normal,reason=Finalizing,involvedObject.name=" + name
 	Eventually(func(g Gomega) {
-		g.Expect(kbc.Kubectl.Get(true, "events", "--field-selector=type=Normal,reason=Finalizing",
+		g.Expect(kbc.Kubectl.Get(true, "events", selector,
 			"-o", "jsonpath={.items[*].message}",
 		)).To(ContainSubstring(fmt.Sprintf("Custom Resource %s is being deleted from the namespace", name)))
 	}).Should(Succeed())
 
-	By("validating that the Event names the controller of the kind")
+	By("validating that the Event is reported under the name of the controller")
 	Eventually(func(g Gomega) {
-		g.Expect(kbc.Kubectl.Get(true, "events", "--field-selector=type=Normal,reason=Finalizing",
-			"-o", "jsonpath={.items[*].reportingComponent}",
-		)).To(ContainSubstring(kind + "-controller"))
+		reporters, getErr := kbc.Kubectl.Get(true, "events", selector, "-o", "jsonpath={.items[*].reportingComponent}")
+		g.Expect(getErr).NotTo(HaveOccurred())
+		g.Expect(strings.Fields(reporters)).To(ContainElement(expectedReporter))
 	}).Should(Succeed())
 
 	// kubectl returns the error text as its output too, so the error is checked on its own

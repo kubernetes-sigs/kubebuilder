@@ -79,6 +79,18 @@ export MEMCACHED_IMAGE="memcached:1.4.36-alpine"
 
 </aside>
 
+## Controller names
+
+Use `--controller-name` to name the controller and its event recorder.
+By default, Deploy Image uses the lowercase kind.
+
+| `Memcached` controller | Single group | Multigroup (`crew`) |
+|---|---|---|
+| Default | `memcached` | `crew-memcached` |
+| `--controller-name memcached-backup` | `memcached-backup` | `crew-memcached-backup` |
+
+In all cases, the controller reads the image from `MEMCACHED_IMAGE`.
+
 ## Subcommands
 
 The `deploy-image` plugin includes the following subcommand:
