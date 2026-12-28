@@ -34,7 +34,7 @@ const devContainerTemplate = `{
   "name": "Kubebuilder DevContainer",
   "image": "golang:1.26",
   "features": {
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+    "ghcr.io/devcontainers/features/docker-in-docker:4": {
       "moby": false,
       "dockerDefaultAddressPool": "base=172.30.0.0/16,size=24"
     },
