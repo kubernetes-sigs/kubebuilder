@@ -227,11 +227,11 @@ func handlePluginResponse(fs machinery.Filesystem, req external.PluginRequest, p
 		dir := filepath.Dir(file)
 
 		// create the directory if it does not exist
-		if err = os.MkdirAll(dir, 0o750); err != nil {
+		if err = fs.FS.MkdirAll(dir, machinery.DefaultDirectoryPermission); err != nil {
 			return fmt.Errorf("error creating the directory: %w", err)
 		}
 
-		f, createErr := fs.FS.Create(file)
+		f, createErr := fs.FS.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, machinery.DefaultFilePermission)
 		if createErr != nil {
 			return fmt.Errorf("error creating file %q: %w", file, createErr)
 		}

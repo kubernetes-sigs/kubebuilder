@@ -945,6 +945,30 @@ var _ = Describe("Run external plugin using Scaffold", func() {
 				Expect(content).To(Equal(file.content))
 			}
 		})
+
+		It("handlePluginResponse should write new files and directories with the default permissions", func() {
+			outputGetter = &mockFlagsResponseGetter{response: external.PluginResponse{
+				Universe: map[string]string{"docs/guide/notes.md": "notes\n"},
+			}}
+			currentDirGetter = &mockValidOsWdGetter{}
+			fs := machinery.Filesystem{
+				FS: afero.NewMemMapFs(),
+			}
+
+			err := handlePluginResponse(fs, external.PluginRequest{}, pluginScriptPath, nil)
+			Expect(err).ToNot(HaveOccurred())
+
+			newDir := filepath.Join("tmp", "externalPlugin", "docs")
+			for _, dir := range []string{newDir, filepath.Join(newDir, "guide")} {
+				info, statErr := fs.FS.Stat(dir)
+				Expect(statErr).ToNot(HaveOccurred())
+				Expect(info.Mode().Perm()).To(Equal(machinery.DefaultDirectoryPermission), dir)
+			}
+
+			info, err := fs.FS.Stat(filepath.Join(newDir, "guide", "notes.md"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(info.Mode().Perm()).To(Equal(machinery.DefaultFilePermission))
+		})
 	})
 
 	Context("plugin chain propagation", func() {
