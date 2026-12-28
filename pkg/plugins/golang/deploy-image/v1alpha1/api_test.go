@@ -155,6 +155,8 @@ var _ = Describe("createAPISubcommand", func() {
 				Entry("image with no name", ":1.6"),
 				Entry("registry and no name", "example.com/:1.6"),
 				Entry("image with an empty registry", "/memcached:1.6"),
+				Entry("registry with a port and no host", ":5000/memcached:1.6"),
+				Entry("registry with an empty port", "example.com:/memcached:1.6"),
 				Entry("empty tag", "memcached:"),
 				Entry("empty tag with a digest", "memcached:@sha256:"+strings.Repeat("a", 64)),
 				Entry("tag that starts with -", "memcached:-dev"),

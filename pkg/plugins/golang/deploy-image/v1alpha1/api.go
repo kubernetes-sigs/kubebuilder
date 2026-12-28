@@ -220,8 +220,9 @@ func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
 		return fmt.Errorf("--image must not have leading or trailing whitespace, got %q", p.image)
 	}
 
-	// No part of the name can be empty. In :1.6 and in /memcached:1.6 a part is missing, which is what
-	// --image=$NAME:1.6 and --image=$REGISTRY/memcached:1.6 give when the variable is not set.
+	// No part of the name can be empty. In :1.6, in /memcached:1.6 and in :5000/memcached:1.6 a part is
+	// missing, which is what --image=$NAME:1.6, --image=$REGISTRY/memcached:1.6 and
+	// --image=$HOST:5000/memcached:1.6 give when the variable is not set.
 	if !validImageName(p.image) {
 		return fmt.Errorf("the name of --image must have no empty part, got %q", p.image)
 	}
@@ -396,7 +397,7 @@ func validImageDigest(digest string) bool {
 }
 
 // validImageName reports whether the name of the image, which is all that comes before the tag and the
-// digest, has no empty part between its slashes.
+// digest, has no empty part between its slashes and no registry with an empty host or an empty port.
 func validImageName(image string) bool {
 	// Remove the digest, such as @sha256:<digest>
 	name, _, _ := strings.Cut(image, "@")
@@ -405,7 +406,10 @@ func validImageName(image string) bool {
 	if i := strings.Index(name[last:], ":"); i >= 0 {
 		name = name[:last+i]
 	}
-	return !slices.Contains(strings.Split(name, "/"), "")
+	// A part that starts or ends with ":" is a registry with no host or no port, such as :5000 and example.com:
+	return !slices.ContainsFunc(strings.Split(name, "/"), func(part string) bool {
+		return part == "" || strings.HasPrefix(part, ":") || strings.HasSuffix(part, ":")
+	})
 }
 
 // imageTag returns the tag of the image.
