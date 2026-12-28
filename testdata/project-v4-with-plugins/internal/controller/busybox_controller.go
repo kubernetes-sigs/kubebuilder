@@ -298,10 +298,14 @@ func (r *BusyboxReconciler) finalizeBusybox(ctx context.Context, crBusybox *exam
 }
 
 // doFinalizerOperationsForBusybox runs the cleanup that must finish before the Busybox is deleted
-//
-//nolint:unparam // TODO(user): return the error of a cleanup step that fails
 func (r *BusyboxReconciler) doFinalizerOperationsForBusybox(ctx context.Context,
 	crBusybox *examplecomv1alpha1.Busybox) error {
+	// Do not start the cleanup when the reconcile was canceled, for example because the manager stops.
+	// The returned error keeps the finalizer, and a later reconcile runs the cleanup.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	log := logf.FromContext(ctx)
 	log.Info("Running the finalizer operations")
 
@@ -474,8 +478,8 @@ func degradedConditionForBusybox(deployment *appsv1.Deployment) metav1.Condition
 				deploymentCondition.Status == corev1.ConditionTrue {
 				return metav1.Condition{Type: typeDegraded, Status: metav1.ConditionTrue,
 					Reason: reasonDeploymentReplicaFailure,
-					Message: fmt.Sprintf("Deployment (%s) cannot create its Pods: %s", deployment.Name,
-						deploymentCondition.Message)}
+					Message: conditionMessageForBusybox(fmt.Sprintf("Deployment (%s) cannot create its Pods: %s",
+						deployment.Name, deploymentCondition.Message))}
 			}
 		}
 	}
@@ -526,9 +530,10 @@ func progressingConditionForBusybox(deployment *appsv1.Deployment) metav1.Condit
 		if deploymentCondition.Type == appsv1.DeploymentProgressing {
 			// The Deployment controller keeps NewReplicaSetAvailable from the last rollout until the Pods of a
 			// new one are updated, such as after a rollback to an earlier image. Report it only when every
-			// replica is updated, as kubectl rollout status does.
+			// replica is updated and no old replica is left, as kubectl rollout status does.
 			if deploymentCondition.Reason == reasonNewReplicaSetAvailable && deployment.Spec.Replicas != nil &&
-				deployment.Status.UpdatedReplicas < *deployment.Spec.Replicas {
+				(deployment.Status.UpdatedReplicas < *deployment.Spec.Replicas ||
+					deployment.Status.Replicas > deployment.Status.UpdatedReplicas) {
 				continue
 			}
 			condition.Status = metav1.ConditionStatus(deploymentCondition.Status)
@@ -536,10 +541,24 @@ func progressingConditionForBusybox(deployment *appsv1.Deployment) metav1.Condit
 			if deploymentCondition.Reason != "" {
 				condition.Reason = deploymentCondition.Reason
 			}
-			condition.Message = fmt.Sprintf("Deployment (%s): %s", deployment.Name, deploymentCondition.Message)
+			condition.Message = conditionMessageForBusybox(fmt.Sprintf("Deployment (%s): %s", deployment.Name,
+				deploymentCondition.Message))
 		}
 	}
 	return condition
+}
+
+// conditionMessageForBusybox cuts a message to the 32768 bytes that a condition message holds. The
+// Deployment controller copies errors of the API server into its conditions with no limit, such as the refusal
+// of an admission webhook, and the API server refuses the whole status write of a Busybox with a
+// longer message.
+func conditionMessageForBusybox(message string) string {
+	const maxLength = 32768
+	if len(message) <= maxLength {
+		return message
+	}
+	// The cut can split a character, and ToValidUTF8 drops its bytes, so the message stays valid UTF-8
+	return strings.ToValidUTF8(message[:maxLength], "")
 }
 
 // setOwnedFieldsForBusybox sets on the Deployment the fields that the Busybox owns, with the
