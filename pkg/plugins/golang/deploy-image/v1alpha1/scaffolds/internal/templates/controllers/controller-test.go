@@ -666,6 +666,21 @@ var _ = Describe("{{ .Resource.Kind }} controller", func() {
 			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ConsistOf("example.com/hold"))
 		})
 
+		It("should not run the finalizer operations when the reconcile was canceled", func() {
+			// The manager cancels the context of a reconcile when it stops. The finalizer operations then
+			// return the error of the context, so that the finalizer stays and a later reconcile runs them.
+			canceledCtx, cancel := context.WithCancel(ctx)
+			cancel()
+
+			cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
+			err := {{ lower .Resource.Kind }}Reconciler.doFinalizerOperationsFor{{ .Resource.Kind }}(canceledCtx, cr{{ .Resource.Kind }})
+			Expect(err).To(MatchError(context.Canceled))
+
+			By("Checking that no Event of the finalizer operations was raised")
+			Expect(recorder.Events).NotTo(Receive())
+		})
+
 		It("should run the finalizer operations and let the {{ .Resource.Kind }} be deleted", func() {
 			// Deleting the {{ .Resource.Kind }} sets its deletionTimestamp. The API server keeps the {{ .Resource.Kind }} until the
 			// controller runs the finalizer operations and removes the finalizer.

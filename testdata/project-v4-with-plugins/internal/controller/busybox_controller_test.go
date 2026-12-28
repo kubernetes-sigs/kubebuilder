@@ -568,6 +568,21 @@ var _ = Describe("Busybox controller", func() {
 			Expect(crBusybox.Finalizers).To(ConsistOf("example.com/hold"))
 		})
 
+		It("should not run the finalizer operations when the reconcile was canceled", func() {
+			// The manager cancels the context of a reconcile when it stops. The finalizer operations then
+			// return the error of the context, so that the finalizer stays and a later reconcile runs them.
+			canceledCtx, cancel := context.WithCancel(ctx)
+			cancel()
+
+			crBusybox := &examplecomv1alpha1.Busybox{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crBusybox)).To(Succeed())
+			err := busyboxReconciler.doFinalizerOperationsForBusybox(canceledCtx, crBusybox)
+			Expect(err).To(MatchError(context.Canceled))
+
+			By("Checking that no Event of the finalizer operations was raised")
+			Expect(recorder.Events).NotTo(Receive())
+		})
+
 		It("should run the finalizer operations and let the Busybox be deleted", func() {
 			// Deleting the Busybox sets its deletionTimestamp. The API server keeps the Busybox until the
 			// controller runs the finalizer operations and removes the finalizer.

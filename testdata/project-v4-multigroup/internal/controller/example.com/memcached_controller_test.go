@@ -602,6 +602,21 @@ var _ = Describe("Memcached controller", func() {
 			Expect(crMemcached.Finalizers).To(ConsistOf("example.com/hold"))
 		})
 
+		It("should not run the finalizer operations when the reconcile was canceled", func() {
+			// The manager cancels the context of a reconcile when it stops. The finalizer operations then
+			// return the error of the context, so that the finalizer stays and a later reconcile runs them.
+			canceledCtx, cancel := context.WithCancel(ctx)
+			cancel()
+
+			crMemcached := &examplecomv1alpha1.Memcached{}
+			Expect(k8sClient.Get(ctx, typeNamespacedName, crMemcached)).To(Succeed())
+			err := memcachedReconciler.doFinalizerOperationsForMemcached(canceledCtx, crMemcached)
+			Expect(err).To(MatchError(context.Canceled))
+
+			By("Checking that no Event of the finalizer operations was raised")
+			Expect(recorder.Events).NotTo(Receive())
+		})
+
 		It("should run the finalizer operations and let the Memcached be deleted", func() {
 			// Deleting the Memcached sets its deletionTimestamp. The API server keeps the Memcached until the
 			// controller runs the finalizer operations and removes the finalizer.
