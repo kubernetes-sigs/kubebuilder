@@ -1249,7 +1249,51 @@ repo: github.com/example/test
 			[]string{captainCtrl, captainBackup}),
 	)
 
-	// Each case runs with and without --force: --force allows recreating an API, never a controller clash.
+	DescribeTable("should recreate only the named controller with create api --force and its name",
+		func(controllers, name, stem, reconciler, otherStem string, recorded []string) {
+			writeProject(entry(captainKind, controllers))
+			dir := filepath.Join("internal", "controller")
+			namedTest := filepath.Join(dir, stem+"_controller_test.go")
+			otherTest := filepath.Join(dir, otherStem+"_controller_test.go")
+			for _, file := range []string{controllerFile(stem), namedTest, controllerFile(otherStem), otherTest} {
+				Expect(afero.WriteFile(fs.FS, file, []byte(backupFile), 0o644)).To(Succeed())
+			}
+
+			Expect(createAPI(crewGroup, "v1", captainKind, noAPIFlag, nameFlag, name, "--force")).To(Succeed())
+
+			all := files()
+			Expect(all[controllerFile(stem)]).To(ContainSubstring("type " + reconciler + " struct"))
+			Expect(all[namedTest]).To(ContainSubstring("&" + reconciler + "{"))
+			Expect(all[controllerFile(otherStem)]).To(Equal(backupFile))
+			Expect(all[otherTest]).To(Equal(backupFile))
+			Expect(controllersOf(crewGroup, captainKind)).To(Equal(recorded))
+		},
+		Entry("a named controller", named(captainCtrl, captainBackup),
+			captainBackup, "captain_backup", "CaptainBackupReconciler", captainCtrl,
+			[]string{captainCtrl, captainBackup}),
+		Entry("the default controller given by name", named(captainCtrl, captainBackup),
+			captainCtrl, captainCtrl, "CaptainReconciler", "captain_backup",
+			[]string{captainCtrl, captainBackup}),
+		Entry("the legacy default given by name", legacy+named(captainBackup),
+			captainCtrl, captainCtrl, "CaptainReconciler", "captain_backup",
+			[]string{captainBackup, captainCtrl}),
+	)
+
+	DescribeTable("should refuse a name the resource already records without --force",
+		func(controllers, name string) {
+			writeProject(entry(captainKind, controllers))
+			before := files()
+
+			Expect(createAPI(crewGroup, "v1", captainKind, noAPIFlag, nameFlag, name)).
+				To(MatchError(ContainSubstring("already exists for resource crew/v1/Captain; use '--force'")))
+			Expect(files()).To(Equal(before))
+		},
+		Entry("a named controller", named(captainBackup), captainBackup),
+		Entry("the legacy default given by name", legacy, captainCtrl),
+	)
+
+	// Each case runs with and without --force: --force allows recreating an API or a controller the
+	// resource records, never a controller clash.
 	DescribeTable("should refuse a controller clash before writing any file",
 		func(existing, group, version, kind string, args []string, expected string) {
 			for _, force := range []bool{false, true} {
@@ -1277,15 +1321,9 @@ repo: github.com/example/test
 		Entry("a name generating the default reconciler of another kind",
 			entry(captainKind, named("first-mate")), crewGroup, "v1", firstMateKind,
 			nil, "both generate FirstMateReconciler"),
-		Entry("a name already recorded for the resource",
-			entry(captainKind, named(captainBackup)), crewGroup, "v1", captainKind,
-			[]string{noAPIFlag, nameFlag, captainBackup}, "already exists"),
 		Entry("a name generating a reconciler of the resource",
 			entry(captainKind, named(captainBackup)), crewGroup, "v1", captainKind,
 			[]string{noAPIFlag, nameFlag, "captain--backup"}, "both generate CaptainBackupReconciler"),
-		Entry("the legacy default given by name",
-			entry(captainKind, legacy), crewGroup, "v1", captainKind,
-			[]string{noAPIFlag, nameFlag, captainCtrl}, "already exists"),
 		Entry("a name that is not a DNS label",
 			entry(captainKind, named(captainCtrl)), crewGroup, "v1", captainKind,
 			[]string{noAPIFlag, nameFlag, "Captain_Backup"}, "invalid '--controller-name'"),
