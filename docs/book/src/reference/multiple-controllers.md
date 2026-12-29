@@ -133,7 +133,7 @@ reconcilers before saving the file again.
 **"conflicts with ... both generate"**: Different names generate the same reconciler struct name. Choose distinct names.
 
 **"controller with name ... already exists"**: Controller already exists for this resource. Use a different name.
-To scaffold the default controller again, run the request without `--controller-name` and with `--force`.
+To scaffold that controller again, run the same request with `--force`.
 
 **"resource already has controllers defined"**: An unnamed request with
 `--resource=false` asks for the default controller, which is only added along

@@ -280,17 +280,13 @@ func (p *createAPISubcommand) validateController() error {
 		return nil
 	}
 
-	// The resource already records this controller: only an unnamed request with --force
-	// scaffolds the default controller again.
-	if unnamed && p.force {
+	// The resource already records this controller: --force scaffolds it again,
+	// with or without --controller-name.
+	if p.force {
 		return nil
 	}
-	hint := ""
-	if unnamed {
-		hint = "; use '--force' to scaffold it again"
-	}
-	return fmt.Errorf("controller with name %q already exists for resource %s/%s/%s%s",
-		newName, p.resource.Group, p.resource.Version, p.resource.Kind, hint)
+	return fmt.Errorf("controller with name %q already exists for resource %s/%s/%s; use '--force' to scaffold it again",
+		newName, p.resource.Group, p.resource.Version, p.resource.Kind)
 }
 
 func (p *createAPISubcommand) PreScaffold(machinery.Filesystem) error {
