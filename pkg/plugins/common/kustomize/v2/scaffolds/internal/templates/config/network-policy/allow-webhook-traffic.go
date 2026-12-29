@@ -60,9 +60,9 @@ spec:
       control-plane: controller-manager
       app.kubernetes.io/name: {{ .ProjectName }}
   policyTypes:
-    - Ingress
+  - Ingress
   ingress:
-    - ports:
-        - port: 9443
-          protocol: TCP
+  - ports:
+    - port: 9443
+      protocol: TCP
 `

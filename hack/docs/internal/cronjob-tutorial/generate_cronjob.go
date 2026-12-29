@@ -621,9 +621,9 @@ func (sp *Sample) updateKustomization() {
 	err = pluginutil.UncommentCode(
 		filepath.Join(sp.ctx.Dir, "config/prometheus/kustomization.yaml"),
 		`#patches:
-#  - path: monitor_tls_patch.yaml
-#    target:
-#      kind: ServiceMonitor`, `#`)
+#- path: monitor_tls_patch.yaml
+#  target:
+#    kind: ServiceMonitor`, `#`)
 	hackutils.CheckError("enabling monitor tls patch", err)
 
 	err = pluginutil.UncommentCode(
@@ -671,28 +671,28 @@ func (sp *Sample) updateKustomization() {
 	// Add anchor for webhook replacements section (from webhook service to MutatingWebhookConfiguration)
 	err = pluginutil.ReplaceInFile(
 		filepath.Join(sp.ctx.Dir, "config/default/kustomization.yaml"),
-		` - source: # Uncomment the following block if you have any webhook
-     kind: Service
-     version: v1
-     name: webhook-service
-     fieldPath: .metadata.name # Name of the service`,
-		` # ANCHOR: webhook-replacements
- - source: # Uncomment the following block if you have any webhook
-     kind: Service
-     version: v1
-     name: webhook-service
-     fieldPath: .metadata.name # Name of the service`)
+		`- source: # Uncomment the following block if you have any webhook
+    kind: Service
+    version: v1
+    name: webhook-service
+    fieldPath: .metadata.name # Name of the service`,
+		`# ANCHOR: webhook-replacements
+- source: # Uncomment the following block if you have any webhook
+    kind: Service
+    version: v1
+    name: webhook-service
+    fieldPath: .metadata.name # Name of the service`)
 	hackutils.CheckError("adding webhook-replacements anchor start", err)
 
 	err = pluginutil.ReplaceInFile(
 		filepath.Join(sp.ctx.Dir, "config/default/kustomization.yaml"),
-		`        create: true
+		`      create: true
 
-# - source: # Uncomment the following block if you have a ConversionWebhook (--conversion)`,
-		`        create: true
+#- source: # Uncomment the following block if you have a ConversionWebhook (--conversion)`,
+		`      create: true
 # ANCHOR_END: webhook-replacements
 
-# - source: # Uncomment the following block if you have a ConversionWebhook (--conversion)`)
+#- source: # Uncomment the following block if you have a ConversionWebhook (--conversion)`)
 	hackutils.CheckError("adding webhook-replacements anchor end", err)
 }
 

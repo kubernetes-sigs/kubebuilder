@@ -75,10 +75,10 @@ const metricsManagerPatchTemplate = `# This patch adds the args, volumes, and po
       secretName: metrics-server-cert
       optional: false
       items:
-        - key: ca.crt
-          path: ca.crt
-        - key: tls.crt
-          path: tls.crt
-        - key: tls.key
-          path: tls.key
+      - key: ca.crt
+        path: ca.crt
+      - key: tls.crt
+        path: tls.crt
+      - key: tls.key
+        path: tls.key
 `

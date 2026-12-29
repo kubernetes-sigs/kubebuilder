@@ -17,11 +17,17 @@ rules:
       **/config/prometheus/*.yaml
   indentation:
     spaces: 2
-    # Kubernetes manifests often use list items at same indent as key (rules:\n- apiGroups:)
-    indent-sequences: whatever
-    # Uncommented replacement blocks in config/default/kustomization.yaml use 1-space for list items
+    # Kubernetes manifests put list items at the same indent as their key (rules:\n- apiGroups:),
+    # as kubectl, kustomize and controller-gen write them.
+    indent-sequences: false
+    # test/testdata/generate.sh indents the lists of these files as a formatter does, to test
+    # editing them. Helm charts conventionally indent the lists of Chart.yaml and values.yaml.
     ignore: |
-      **/config/default/kustomization.yaml
+      testdata/project-v4-multigroup/config/crd/kustomization.yaml
+      testdata/project-v4-multigroup/config/default/kustomization.yaml
+      testdata/project-v4-multigroup/config/rbac/kustomization.yaml
+      **/dist/chart/Chart.yaml
+      **/dist/chart/values.yaml
   # Kubernetes: prefer true/false over yes/no; do not check keys (e.g. "on" in workflows)
   truthy:
     check-keys: false
