@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 
 	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
+	"sigs.k8s.io/kubebuilder/v4/pkg/model/resource"
 )
 
 var (
@@ -42,6 +43,10 @@ type SuiteTest struct {
 	CRDDirectoryRelativePath string
 
 	Force bool
+
+	// OtherResources are the other resources whose controllers share the suite test.
+	// Their APIs are registered as well, so that a suite test written again keeps them.
+	OtherResources []resource.Resource
 }
 
 // SetTemplateDefaults implements machinery.Template
@@ -102,16 +107,19 @@ Expect(err).NotTo(HaveOccurred())
 func (f *SuiteTest) GetCodeFragments() machinery.CodeFragmentsMap {
 	fragments := make(machinery.CodeFragmentsMap, 2)
 
-	// Generate import code fragments
+	// Generate the import and add scheme code fragments, once for each import alias.
+	// The resource being scaffolded comes first, so it keeps an alias that another API also has.
 	imports := make([]string, 0)
-	if f.Resource.Path != "" {
-		imports = append(imports, fmt.Sprintf(apiImportCodeFragment, f.Resource.ImportAlias(), f.Resource.Path))
-	}
-
-	// Generate add scheme code fragments
 	addScheme := make([]string, 0)
-	if f.Resource.Path != "" {
-		addScheme = append(addScheme, fmt.Sprintf(addschemeCodeFragment, f.Resource.ImportAlias()))
+	registered := make(map[string]struct{}, 1+len(f.OtherResources))
+	for _, res := range append([]resource.Resource{*f.Resource}, f.OtherResources...) {
+		alias := res.ImportAlias()
+		if _, found := registered[alias]; found || res.Path == "" {
+			continue
+		}
+		registered[alias] = struct{}{}
+		imports = append(imports, fmt.Sprintf(apiImportCodeFragment, alias, res.Path))
+		addScheme = append(addScheme, fmt.Sprintf(addschemeCodeFragment, alias))
 	}
 
 	// Only store code fragments in the map if the slices are non-empty

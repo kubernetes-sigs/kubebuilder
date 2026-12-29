@@ -143,37 +143,7 @@ func (s *apiScaffolder) Scaffold() error {
 		return fmt.Errorf("error creating controller/**_controller_test.go: %w", err)
 	}
 
-	if err := s.registerOtherTestAPIs(filepath.Join(filepath.Dir(controller.Path), "suite_test.go")); err != nil {
-		return fmt.Errorf("error registering APIs in the controller test suite: %w", err)
-	}
-
 	return s.addEnvVarIntoManager()
-}
-
-// registerOtherTestAPIs adds the other controllers' APIs to the fresh suite written by go/v4 with force.
-func (s *apiScaffolder) registerOtherTestAPIs(path string) error {
-	resources, err := s.config.GetResources()
-	if err != nil {
-		return fmt.Errorf("get project resources: %w", err)
-	}
-	for _, res := range resources {
-		if res.Core || !res.HasController() || res.Path == "" || res.Path == s.resource.Path {
-			continue
-		}
-		if s.config.IsMultiGroup() && res.Group != s.resource.Group {
-			continue
-		}
-		alias := res.ImportAlias()
-		if err := util.InsertCodeIfNotExist(path, machinery.NewMarkerFor(path, "imports").String(),
-			fmt.Sprintf("\n\t%s %q", alias, res.Path)); err != nil {
-			return fmt.Errorf("import %s: %w", res.Path, err)
-		}
-		if err := util.InsertCodeIfNotExist(path, machinery.NewMarkerFor(path, "scheme").String(),
-			fmt.Sprintf("\n\terr = %s.AddToScheme(scheme.Scheme)\n\tExpect(err).NotTo(HaveOccurred())\n", alias)); err != nil {
-			return fmt.Errorf("register %s: %w", res.Path, err)
-		}
-	}
-	return nil
 }
 
 // controllerName returns the name of the controller to scaffold: the last one the resource records,
