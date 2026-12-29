@@ -299,6 +299,125 @@ var _ = Describe("scaffolding a legacy controller", func() {
 	)
 })
 
+var _ = Describe("scaffolding a controller with force", func() {
+	const addToScheme = ".AddToScheme(scheme.Scheme)"
+
+	var (
+		cfg config.Config
+		fs  machinery.Filesystem
+	)
+
+	// kind returns a resource with an API, and with a controller when asked for.
+	kind := func(name, group, version string, withController bool) resource.Resource {
+		res := ssaTestResourceGV(name, group, version, false)
+		res.Path = resource.APIPackagePath(cfg.GetRepository(), group, version, cfg.IsMultiGroup())
+		if withController {
+			res.Controllers = &resource.Controllers{{Name: resource.DefaultControllerName(name)}}
+		}
+
+		return res
+	}
+
+	scaffold := func(res resource.Resource, force bool) {
+		GinkgoHelper()
+
+		scaffolder := NewAPIScaffolder(cfg, res, force)
+		scaffolder.InjectFS(fs)
+		Expect(scaffolder.Scaffold()).To(Succeed())
+	}
+
+	suiteTest := func(dir ...string) string {
+		GinkgoHelper()
+
+		content, err := afero.ReadFile(fs.FS, filepath.Join(append(dir, "suite_test.go")...))
+		Expect(err).NotTo(HaveOccurred())
+
+		return string(content)
+	}
+
+	BeforeEach(func() {
+		cfg = newSSATestConfig()
+		fs = machinery.Filesystem{FS: afero.NewMemMapFs()}
+		Expect(machinery.NewScaffold(fs, machinery.WithConfig(cfg)).Execute(&cmd.Main{})).To(Succeed())
+	})
+
+	It("should keep the APIs of the other controllers in the suite test", func() {
+		scaffold(kind("Captain", "crew", "v1", true), false)
+		// A controller of the same API package, which the suite test registers once
+		scaffold(kind("FirstMate", "crew", "v1", true), false)
+		scaffold(kind("Sailor", "crew", "v2", true), false)
+		// An API with no controller, which the suite test does not register
+		scaffold(kind("Admiral", "crew", "v3", false), false)
+
+		scaffold(kind("Captain", "crew", "v1", true), true)
+
+		suite := suiteTest("internal", "controller")
+		for _, version := range []string{"v1", "v2"} {
+			Expect(strings.Count(suite, `crew`+version+` "sigs.k8s.io/kubebuilder/test/api/`+version+`"`)).To(Equal(1))
+			Expect(strings.Count(suite, "crew"+version+addToScheme)).To(Equal(1))
+		}
+		Expect(suite).NotTo(ContainSubstring("crewv3"))
+	})
+
+	It("should keep the APIs of the other controllers when the forced kind is new", func() {
+		scaffold(kind("Captain", "crew", "v1", true), false)
+
+		scaffold(kind("Sailor", "crew", "v2", true), true)
+
+		suite := suiteTest("internal", "controller")
+		Expect(strings.Count(suite, "crewv1"+addToScheme)).To(Equal(1))
+		Expect(strings.Count(suite, "crewv2"+addToScheme)).To(Equal(1))
+	})
+
+	It("should keep the API of a controller whose resource does not record its package", func() {
+		sailor := kind("Sailor", "crew", "v2", true)
+		sailor.Path = ""
+		scaffold(sailor, false)
+		scaffold(kind("Captain", "crew", "v1", true), false)
+
+		scaffold(kind("Captain", "crew", "v1", true), true)
+
+		Expect(suiteTest("internal", "controller")).To(And(
+			ContainSubstring(`crewv2 "sigs.k8s.io/kubebuilder/test/api/v2"`),
+			ContainSubstring("crewv2"+addToScheme),
+		))
+	})
+
+	It("should register 1 API for an import alias that a built-in type shares with the forced kind", func() {
+		job := resource.Resource{
+			GVK:         resource.GVK{Group: "batch", Version: "v1", Kind: "Job"},
+			Plural:      "jobs",
+			Path:        "k8s.io/api/batch/v1",
+			Core:        true,
+			Controllers: &resource.Controllers{{Name: resource.DefaultControllerName("Job")}},
+		}
+		scaffold(job, false)
+
+		scaffold(kind("Captain", "batch", "v1", true), true)
+
+		suite := suiteTest("internal", "controller")
+		Expect(strings.Count(suite, "batchv1 \"")).To(Equal(1))
+		Expect(suite).To(ContainSubstring(`batchv1 "sigs.k8s.io/kubebuilder/test/api/v1"`))
+		Expect(strings.Count(suite, "batchv1"+addToScheme)).To(Equal(1))
+	})
+
+	It("should keep the APIs of the controllers of the same group in a multigroup project", func() {
+		Expect(cfg.SetMultiGroup()).To(Succeed())
+		scaffold(kind("Captain", "crew", "v1", true), false)
+		scaffold(kind("Sailor", "crew", "v2", true), false)
+		scaffold(kind("Frigate", "ship", "v1", true), false)
+		shipSuite := suiteTest("internal", "controller", "ship")
+
+		scaffold(kind("Captain", "crew", "v1", true), true)
+
+		crewSuite := suiteTest("internal", "controller", "crew")
+		Expect(strings.Count(crewSuite, "crewv1"+addToScheme)).To(Equal(1))
+		Expect(strings.Count(crewSuite, "crewv2"+addToScheme)).To(Equal(1))
+		Expect(crewSuite).NotTo(ContainSubstring("shipv1"))
+		Expect(suiteTest("internal", "controller", "ship")).To(Equal(shipSuite))
+	})
+})
+
 var _ = Describe("API scaffolding with Server-Side Apply", func() {
 	Describe("hasSSAInPackage", func() {
 		It("should return true when another kind in the same group/version has SSA enabled", func() {

@@ -154,8 +154,19 @@ func (s *apiScaffolder) Scaffold() error {
 
 	controllerName := s.controllerName()
 	if doController {
+		suiteTest := &controllers.SuiteTest{Force: s.force}
+		if s.force {
+			// The suite test is shared by the controllers of the package, so one that is
+			// written again also registers the APIs of the others.
+			others, err := s.otherResourcesInSuiteTest()
+			if err != nil {
+				return fmt.Errorf("error scaffolding controller: %w", err)
+			}
+			suiteTest.OtherResources = others
+		}
+
 		if err := scaffold.Execute(
-			&controllers.SuiteTest{Force: s.force},
+			suiteTest,
 			&controllers.Controller{
 				ControllerRuntimeVersion: ControllerRuntimeVersion,
 				Force:                    s.force,
@@ -178,6 +189,32 @@ func (s *apiScaffolder) Scaffold() error {
 	}
 
 	return nil
+}
+
+// otherResourcesInSuiteTest returns the other resources of the project whose
+// controllers share the suite test of the resource being scaffolded.
+func (s *apiScaffolder) otherResourcesInSuiteTest() ([]resource.Resource, error) {
+	resources, err := s.config.GetResources()
+	if err != nil {
+		return nil, fmt.Errorf("error getting resources: %w", err)
+	}
+
+	others := make([]resource.Resource, 0, len(resources))
+	for _, res := range resources {
+		// In the multi-group layout, each group has its own suite test
+		sharesSuite := !s.config.IsMultiGroup() || res.Group == s.resource.Group
+		if !sharesSuite || !res.HasController() || res.IsEqualTo(s.resource.GVK) {
+			continue
+		}
+		// Use the same default as for the resource being scaffolded
+		if res.HasAPI() && res.Path == "" {
+			res.Path = resource.APIPackagePath(s.config.GetRepository(),
+				res.Group, res.Version, s.config.IsMultiGroup())
+		}
+		others = append(others, res)
+	}
+
+	return others, nil
 }
 
 // controllerName returns the last explicitly named controller, preserving the
