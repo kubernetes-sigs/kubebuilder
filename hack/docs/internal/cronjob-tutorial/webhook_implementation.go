@@ -22,7 +22,7 @@ const webhookIntro = `batchv1 "tutorial.kubebuilder.io/project/api/v1"
 // +kubebuilder:docs-gen:collapse=Imports
 
 /*
-Next, we'll setup a logger for the webhooks.
+Next, we register the webhook with the manager. Each handler gets its logger from the request context.
 */
 
 `

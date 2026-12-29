@@ -24,10 +24,6 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var podlog = logf.Log.WithName("pod-resource")
-
 // SetupPodWebhookWithManager registers the webhook for Pod in the manager.
 func SetupPodWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &corev1.Pod{}).
@@ -49,8 +45,8 @@ type PodDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind Pod.
-func (d *PodDefaulter) Default(_ context.Context, obj *corev1.Pod) error {
-	podlog.Info("Defaulting for Pod", "name", obj.GetName())
+func (d *PodDefaulter) Default(ctx context.Context, obj *corev1.Pod) error {
+	logf.FromContext(ctx).WithName("pod-resource").Info("Defaulting for Pod")
 
 	// TODO(user): fill in your defaulting logic.
 

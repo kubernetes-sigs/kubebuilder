@@ -27,10 +27,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var admirallog = logf.Log.WithName("admiral-resource")
-
 // SetupAdmiralWebhookWithManager registers the webhook for Admiral in the manager.
 func SetupAdmiralWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &crewv1.Admiral{}).
@@ -54,8 +50,8 @@ type AdmiralDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind Admiral.
-func (d *AdmiralDefaulter) Default(_ context.Context, obj *crewv1.Admiral) error {
-	admirallog.Info("Defaulting for Admiral", "name", obj.GetName())
+func (d *AdmiralDefaulter) Default(ctx context.Context, obj *crewv1.Admiral) error {
+	logf.FromContext(ctx).WithName("admiral-resource").Info("Defaulting for Admiral")
 
 	// TODO(user): fill in your defaulting logic.
 
@@ -76,8 +72,8 @@ type AdmiralValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type Admiral.
-func (v *AdmiralValidator) ValidateCreate(_ context.Context, obj *crewv1.Admiral) (admission.Warnings, error) {
-	admirallog.Info("Validation for Admiral upon creation", "name", obj.GetName())
+func (v *AdmiralValidator) ValidateCreate(ctx context.Context, obj *crewv1.Admiral) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("admiral-resource").Info("Validation for Admiral upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -85,8 +81,8 @@ func (v *AdmiralValidator) ValidateCreate(_ context.Context, obj *crewv1.Admiral
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type Admiral.
-func (v *AdmiralValidator) ValidateUpdate(_ context.Context, oldObj, newObj *crewv1.Admiral) (admission.Warnings, error) {
-	admirallog.Info("Validation for Admiral upon update", "name", newObj.GetName())
+func (v *AdmiralValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *crewv1.Admiral) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("admiral-resource").Info("Validation for Admiral upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -94,8 +90,8 @@ func (v *AdmiralValidator) ValidateUpdate(_ context.Context, oldObj, newObj *cre
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type Admiral.
-func (v *AdmiralValidator) ValidateDelete(_ context.Context, obj *crewv1.Admiral) (admission.Warnings, error) {
-	admirallog.Info("Validation for Admiral upon deletion", "name", obj.GetName())
+func (v *AdmiralValidator) ValidateDelete(ctx context.Context, obj *crewv1.Admiral) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("admiral-resource").Info("Validation for Admiral upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

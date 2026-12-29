@@ -89,7 +89,9 @@ import (
 	{{- end }}
 
 	ctrl "sigs.k8s.io/controller-runtime"
+	{{- if or .Resource.HasValidationWebhook .Resource.HasDefaultingWebhook }}
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
+	{{- end }}
 	{{- if .Resource.HasValidationWebhook }}
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 	{{- end }}
@@ -97,10 +99,6 @@ import (
 	{{ .Resource.ImportAlias }} "{{ .Resource.Path }}"
 	{{- end }}
 )
-
-// nolint:unused
-// log is for logging in this package.
-var {{ lower .Resource.Kind }}log = logf.Log.WithName("{{ lower .Resource.Kind }}-resource")
 
 // Setup{{ .Resource.Kind }}WebhookWithManager registers the webhook for {{ .Resource.Kind }} in the manager.
 func Setup{{ .Resource.Kind }}WebhookWithManager(mgr ctrl.Manager) error {
@@ -141,8 +139,8 @@ type {{ .Resource.Kind }}Defaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind {{ .Resource.Kind }}.
-func (d *{{ .Resource.Kind }}Defaulter) Default(_ context.Context, obj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) error {
-	{{ lower .Resource.Kind }}log.Info("Defaulting for {{ .Resource.Kind }}", "name", obj.GetName())
+func (d *{{ .Resource.Kind }}Defaulter) Default(ctx context.Context, obj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) error {
+	logf.FromContext(ctx).WithName("{{ lower .Resource.Kind }}-resource").Info("Defaulting for {{ .Resource.Kind }}")
 
 	// TODO(user): fill in your defaulting logic.
 
@@ -166,8 +164,8 @@ type {{ .Resource.Kind }}Validator struct{
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type {{ .Resource.Kind }}.
-func (v *{{ .Resource.Kind }}Validator) ValidateCreate(_ context.Context, obj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (admission.Warnings, error) {
-	{{ lower .Resource.Kind }}log.Info("Validation for {{ .Resource.Kind }} upon creation", "name", obj.GetName())
+func (v *{{ .Resource.Kind }}Validator) ValidateCreate(ctx context.Context, obj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("{{ lower .Resource.Kind }}-resource").Info("Validation for {{ .Resource.Kind }} upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -175,8 +173,8 @@ func (v *{{ .Resource.Kind }}Validator) ValidateCreate(_ context.Context, obj *{
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type {{ .Resource.Kind }}.
-func (v *{{ .Resource.Kind }}Validator) ValidateUpdate(_ context.Context, oldObj, newObj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (admission.Warnings, error) {
-	{{ lower .Resource.Kind }}log.Info("Validation for {{ .Resource.Kind }} upon update", "name", newObj.GetName())
+func (v *{{ .Resource.Kind }}Validator) ValidateUpdate(ctx context.Context, oldObj, newObj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("{{ lower .Resource.Kind }}-resource").Info("Validation for {{ .Resource.Kind }} upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -184,8 +182,8 @@ func (v *{{ .Resource.Kind }}Validator) ValidateUpdate(_ context.Context, oldObj
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type {{ .Resource.Kind }}.
-func (v *{{ .Resource.Kind }}Validator) ValidateDelete(_ context.Context, obj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (admission.Warnings, error) {
-	{{ lower .Resource.Kind }}log.Info("Validation for {{ .Resource.Kind }} upon deletion", "name", obj.GetName())
+func (v *{{ .Resource.Kind }}Validator) ValidateDelete(ctx context.Context, obj *{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("{{ lower .Resource.Kind }}-resource").Info("Validation for {{ .Resource.Kind }} upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

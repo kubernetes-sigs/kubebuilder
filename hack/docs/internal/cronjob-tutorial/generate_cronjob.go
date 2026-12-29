@@ -442,19 +442,8 @@ func (sp *Sample) updateWebhook() {
 		`batchv1 "tutorial.kubebuilder.io/project/api/v1"
 )
 
-// nolint:unused
-// log is for logging in this package.
 `, webhookIntro)
 	hackutils.CheckError("fixing cronjob_webhook.go", err)
-
-	err = pluginutil.InsertCode(
-		filepath.Join(sp.ctx.Dir, "internal/webhook/v1/cronjob_webhook.go"),
-		`var cronjoblog = logf.Log.WithName("cronjob-resource")`,
-		`
-/*
-Then, we set up the webhook with the manager.
-*/`)
-	hackutils.CheckError("fixing cronjob_webhook.go by setting webhook with manager comment", err)
 
 	err = pluginutil.ReplaceInFile(
 		filepath.Join(sp.ctx.Dir, "internal/webhook/v1/cronjob_webhook.go"),
