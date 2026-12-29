@@ -17,7 +17,9 @@ limitations under the License.
 package appliers
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -29,7 +31,7 @@ import (
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/optional/helm/v2alpha/internal/common"
 )
 
-// TemplateDeploymentFields applies all Deployment-specific transformations. The text of multi-line
+// TemplateDeploymentFields templates fields of the manager Deployment. The text of multi-line
 // values is hidden from them, as a line such as "replicas: 3" in an annotation is not a field.
 // containerName is the name of the manager container, as ManagerContainerNameOf returns it.
 func TemplateDeploymentFields(detectedPrefix, chartName, containerName, yamlContent string) string {
@@ -42,7 +44,6 @@ func templateDeploymentFields(detectedPrefix, chartName, containerName, yamlCont
 	yamlContent = templateReplicas(yamlContent)
 	yamlContent = templateImageReference(yamlContent, containerName)
 	yamlContent = TemplateServiceAccountNameInDeployment(detectedPrefix, chartName, yamlContent)
-	yamlContent = templateEnvironmentVariables(yamlContent, containerName, chartName)
 	yamlContent = templateImagePullSecrets(yamlContent)
 	yamlContent = templatePodSecurityContext(yamlContent)
 	yamlContent = templateContainerSecurityContext(yamlContent, containerName)
@@ -184,15 +185,60 @@ func FailOnExcludedPodName(
 	return strings.Join(slices.Insert(lines, metadataLine, check), "\n")
 }
 
-// The extractor removed env and envFrom before the Deployment was serialized.
-func templateEnvironmentVariables(yamlContent, containerName, chartName string) string {
-	return applyToManagerContainer(yamlContent, containerName, func(container string) string {
-		prefix, _ := LeadingWhitespace(container)
-		indent := prefix + "  "
-		return container + "\n" + indent + "{{- with include \"" + chartName + ".managerEnv\" . | trim }}" +
-			"\n" + indent + "{{- . | nindent " + strconv.Itoa(len(indent)) + " }}" +
-			"\n" + indent + "{{- end }}"
+// ManagerEnvironment holds the inputs from config/ that the Deployment passes to managerEnv.
+type ManagerEnvironment struct {
+	imports       string
+	resourceNames []string
+}
+
+// NewManagerEnvironment keeps envFrom in manifest order and quotes user text as data.
+func NewManagerEnvironment(envFrom []map[string]any, references map[string]string) (ManagerEnvironment, error) {
+	var environment ManagerEnvironment
+	if len(envFrom) > 0 {
+		imports, err := json.Marshal(envFrom)
+		if err != nil {
+			return ManagerEnvironment{}, fmt.Errorf("encode envFrom: %w", err)
+		}
+		environment.imports = strconv.Quote(string(imports))
+	}
+	for _, key := range slices.Sorted(maps.Keys(references)) {
+		environment.resourceNames = append(environment.resourceNames,
+			strconv.Quote(key)+" "+stringExpression(references[key], true))
+	}
+	return environment, nil
+}
+
+// Apply inserts the managerEnv call after the other Deployment transformations, so the data
+// supplied to the helper cannot be mistaken for Deployment fields.
+func (e ManagerEnvironment) Apply(yamlContent, containerName, chartName string) string {
+	return withBlockScalarsHidden(yamlContent, func(content string) string {
+		return applyToManagerContainer(content, containerName, func(container string) string {
+			return e.appendHelper(container, chartName)
+		})
 	})
+}
+
+func (e ManagerEnvironment) appendHelper(container, chartName string) string {
+	prefix, _ := LeadingWhitespace(container)
+	indent := prefix + "  "
+	var args string
+	if e.imports != "" {
+		container += "\n" + indent + "{{- $envFrom := mustFromJson " + e.imports + " }}"
+		args += ` "envFrom" $envFrom`
+	}
+	if len(e.resourceNames) > 0 {
+		separator := "\n" + indent + "  "
+		container += "\n" + indent + "{{- $resourceNames := dict" + separator +
+			strings.Join(e.resourceNames, separator) + " }}"
+		args += ` "resourceNames" $resourceNames`
+	}
+	context := "."
+	if args != "" {
+		context = "(merge (dict" + args + ") .)"
+	}
+	return container + "\n" + indent + "{{- with include \"" + chartName + ".managerEnv\" " + context + " | trim }}" +
+		"\n" + indent + "{{- . | nindent " + strconv.Itoa(len(indent)) + " }}" +
+		"\n" + indent + "{{- end }}"
 }
 
 func templateResources(yamlContent, containerName string) string {

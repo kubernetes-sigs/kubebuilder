@@ -1,6 +1,11 @@
 {{/*
-Kubernetes expands references to earlier variables. Order the merged values
-without changing the expressions that Kubernetes will expand.
+Renders the manager's env entries from .Values.manager.env in dependency order
+so Kubernetes can expand $(NAME) references. The Deployment can pass envFrom
+to import keys from Secrets and ConfigMaps. The optional resourceNames map
+resolves references in both lists to the names used by this release.
+Usage: include "project.managerEnv" .
+       include "project.managerEnv" (merge (dict "envFrom" $envFrom
+         "resourceNames" $resourceNames) .)
 */}}
 {{- define "project.managerEnv" -}}
 {{- $envByName := .Values.manager.env }}
@@ -75,6 +80,27 @@ without changing the expressions that Kubernetes will expand.
 {{- $envEntries = append $envEntries (dict "name" $name "value" (index $envByName $name)) }}
 {{- end }}
 
+{{- $envFrom := .envFrom | default list }}
+{{- /* Use the same names in env and envFrom as in the rendered resources. */}}
+{{- with $resourceNames := .resourceNames }}
+{{- $kindBySelector := dict
+  "secretKeyRef" "Secret" "secretRef" "Secret"
+  "configMapKeyRef" "ConfigMap" "configMapRef" "ConfigMap" }}
+{{- range $entry := concat $envFrom $envEntries }}
+{{- range $selector, $reference := ($entry.valueFrom | default $entry) }}
+{{- $kind := index $kindBySelector $selector }}
+{{- if $kind }}
+{{- $resource := printf "%s/%s" $kind $reference.name }}
+{{- with $renderedName := index $resourceNames $resource }}
+{{- $_ := set $reference "name" $renderedName }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with $envFrom }}
+envFrom: {{- include "project.managerEnvYaml" . | nindent 2 }}
+{{- end }}
 {{- with $envEntries }}
 env: {{- include "project.managerEnvYaml" . | nindent 2 }}
 {{- end }}

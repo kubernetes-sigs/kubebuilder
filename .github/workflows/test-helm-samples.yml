@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - "testdata/project-v4-with-plugins/**"
+      - "pkg/plugins/optional/helm/v2alpha/**"
       - ".github/workflows/test-helm-samples.yml"
   pull_request:
     paths:
       - "testdata/project-v4-with-plugins/**"
+      - "pkg/plugins/optional/helm/v2alpha/**"
       - ".github/workflows/test-helm-samples.yml"
 
 permissions: {}
