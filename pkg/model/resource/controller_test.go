@@ -174,7 +174,52 @@ var _ = Describe("Controller", func() {
 		})
 	})
 
+	// TODO: remove when Kubebuilder 5.x is released. This should no longer be part of 5.x
+	// and is kept only for backwards compatibility.
+	Context("Resource.Normalize", func() {
+		It("should keep its v4.16 signature", func() {
+			Expect((*Resource).Normalize).To(BeAssignableToTypeOf(func(*Resource) {}))
+		})
+
+		It("should accept a nil receiver", func() {
+			var res *Resource
+			Expect(res.Normalize).NotTo(Panic())
+		})
+
+		DescribeTable("should leave the resource unchanged",
+			func(res Resource) {
+				before := res.Copy()
+				res.Normalize()
+				Expect(res).To(Equal(before))
+			},
+			Entry("without a kind", Resource{Controller: true}),
+			Entry("with only a legacy controller", Resource{GVK: GVK{Kind: captainKind}, Controller: true}),
+			Entry("with an empty list", Resource{
+				GVK: GVK{Kind: captainKind}, Controller: true, Controllers: &Controllers{},
+			}),
+			Entry("with only named controllers", Resource{
+				GVK: GVK{Kind: captainKind}, Controllers: &Controllers{{Name: captainBackupKebab}},
+			}),
+		)
+
+		It("should keep only the explicit controller when both fields are set", func() {
+			res := Resource{
+				GVK: GVK{Kind: captainKind}, Controller: true,
+				Controllers: &Controllers{{Name: captainBackupKebab}},
+			}
+			res.Normalize()
+			Expect(res.Controller).To(BeFalse())
+			Expect(res.GetControllerNames()).To(Equal([]string{captainBackupKebab}))
+		})
+	})
+
+	// TODO: remove when Kubebuilder 5.x is released if no other migrations are needed.
 	Context("Resource.Migrate", func() {
+		It("should accept a nil receiver", func() {
+			var res *Resource
+			Expect(res.Migrate()).To(Succeed())
+		})
+
 		DescribeTable("should leave a failed migration unchanged",
 			func(res Resource, message string) {
 				before := res.Copy()
@@ -192,37 +237,6 @@ var _ = Describe("Controller", func() {
 				GVK: GVK{Kind: captainKind}, Controller: true,
 				Controllers: &Controllers{{Name: "Invalid"}},
 			}, "invalid controller name"),
-		)
-
-		It("should leave a legacy resource unchanged when Normalize cannot migrate it", func() {
-			res := Resource{Controller: true}
-			res.Normalize()
-			Expect(res.Controller).To(BeTrue())
-			Expect(res.Controllers).To(BeNil())
-		})
-
-		// Normalize is deprecated but kept for library callers, so its signature and result must not change.
-		DescribeTable("Normalize should record the controllers Migrate records",
-			func(res, expected Resource) {
-				Expect((*Resource).Normalize).To(BeAssignableToTypeOf(func(*Resource) {}))
-				res.Normalize()
-				Expect(res).To(Equal(expected))
-			},
-			Entry("for a legacy controller",
-				Resource{GVK: GVK{Kind: captainKind}, Controller: true},
-				Resource{GVK: GVK{Kind: captainKind}, Controllers: &Controllers{{Name: captain}}}),
-			Entry("for a legacy controller beside a named one",
-				Resource{
-					GVK: GVK{Kind: captainKind}, Controller: true,
-					Controllers: &Controllers{{Name: captainBackupKebab}},
-				},
-				Resource{
-					GVK:         GVK{Kind: captainKind},
-					Controllers: &Controllers{{Name: captainBackupKebab}, {Name: captain}},
-				}),
-			Entry("for named controllers only",
-				Resource{GVK: GVK{Kind: captainKind}, Controllers: &Controllers{{Name: captainBackupKebab}}},
-				Resource{GVK: GVK{Kind: captainKind}, Controllers: &Controllers{{Name: captainBackupKebab}}}),
 		)
 
 		It("should not duplicate an already recorded default controller", func() {
@@ -274,6 +288,13 @@ var _ = Describe("Controller", func() {
 			Expect(res.Migrate()).To(Succeed())
 			Expect(res.HasController()).To(BeFalse())
 			Expect(res.Controllers).To(BeNil())
+		})
+
+		It("should leave named controllers unchanged", func() {
+			res := Resource{GVK: GVK{Kind: captainKind}, Controllers: &Controllers{{Name: captainBackupKebab}}}
+			before := res.Copy()
+			Expect(res.Migrate()).To(Succeed())
+			Expect(res).To(Equal(before))
 		})
 
 		It("should be idempotent", func() {
@@ -372,26 +393,44 @@ var _ = Describe("Controller", func() {
 			Expect(res.GetControllerNames()).To(Equal([]string{captain}))
 		})
 
-		It("should migrate a legacy controller into the controllers list", func() {
-			res := Resource{GVK: gvk, Plural: captainsPlural, Controller: true}
-			other := Resource{
-				GVK:         gvk,
-				Plural:      captainsPlural,
-				Controllers: &Controllers{{Name: captainBackupKebab}},
-			}
+		// TODO: remove when Kubebuilder 5.x is released. This should no longer be part of 5.x
+		// and is kept only for backwards compatibility.
+		Context("updating the legacy Controller flag", func() {
+			It("should migrate a legacy controller into the controllers list", func() {
+				res := Resource{GVK: gvk, Plural: captainsPlural, Controller: true}
+				other := Resource{
+					GVK:         gvk,
+					Plural:      captainsPlural,
+					Controllers: &Controllers{{Name: captainBackupKebab}},
+				}
 
-			Expect(res.Update(other)).To(Succeed())
-			Expect(res.Controller).To(BeFalse())
-			Expect(res.GetControllerNames()).To(Equal([]string{captain, captainBackupKebab}))
-		})
+				Expect(res.Update(other)).To(Succeed())
+				Expect(res.Controller).To(BeFalse())
+				Expect(res.GetControllerNames()).To(Equal([]string{captain, captainBackupKebab}))
+			})
 
-		It("should migrate a legacy controller coming from the other resource", func() {
-			res := Resource{GVK: gvk, Plural: captainsPlural}
-			other := Resource{GVK: gvk, Plural: captainsPlural, Controller: true}
+			It("should keep the legacy flag when adding a webhook", func() {
+				res := Resource{GVK: gvk, Controller: true}
+				other := Resource{GVK: gvk, Webhooks: &Webhooks{WebhookVersion: "v1", Defaulting: true}}
 
-			Expect(res.Update(other)).To(Succeed())
-			Expect(res.Controller).To(BeFalse())
-			Expect(res.GetControllerNames()).To(Equal([]string{captain}))
+				Expect(res.Update(other)).To(Succeed())
+				Expect(res.HasDefaultingWebhook()).To(BeTrue())
+				Expect(res.Controller).To(BeTrue())
+				Expect(res.Controllers).To(BeNil())
+			})
+
+			It("should migrate a legacy controller coming from the other resource", func() {
+				res := Resource{GVK: gvk, Plural: captainsPlural}
+				other := Resource{GVK: gvk, Plural: captainsPlural, Controller: true}
+
+				Expect(res.Update(other)).To(Succeed())
+				Expect(res.Controller).To(BeTrue())
+				Expect(res.GetControllerNames()).To(Equal([]string{captain}))
+
+				Expect(res.Migrate()).To(Succeed())
+				Expect(res.Controller).To(BeFalse())
+				Expect(res.GetControllerNames()).To(Equal([]string{captain}))
+			})
 		})
 	})
 

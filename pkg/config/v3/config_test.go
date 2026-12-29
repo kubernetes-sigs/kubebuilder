@@ -936,6 +936,79 @@ resources:
 				return save(load(projectWith(resources...)))
 			}
 
+			// TODO: remove when Kubebuilder 5.x is released. This should no longer be part of 5.x
+			// and is kept only for backwards compatibility.
+			Context("saving projects with legacy controllers", func() {
+				DescribeTable("should save controller names regardless of the recorded CLI version",
+					func(version string) {
+						cfg := load(projectWith(legacySailor, namedAdmiral, captainWithoutController))
+						cfg.CliVersion = version
+
+						content, out := save(cfg)
+						Expect(out.Resources).To(HaveLen(3))
+						Expect(content).NotTo(ContainSubstring("controller: true"))
+						Expect(out.Resources[0].GetControllerNames()).To(Equal([]string{sailorCtrl}))
+						Expect(out.Resources[1].GetControllerNames()).To(Equal([]string{"admiral"}))
+						Expect(out.Resources[2].HasController()).To(BeFalse())
+						Expect(cfg.Resources[0].Controllers).To(BeNil())
+						Expect(cfg.Resources[1].Controllers).NotTo(BeNil())
+						Expect(out.MarshalYAML()).To(Equal(content))
+					},
+					Entry("with the v prefix", "v4.6.0"),
+					Entry("before v4.14 without the prefix", "4.13.1"),
+					Entry("at the first version with controller names", "v4.14.0"),
+					Entry("after v4.14", "4.16.0"),
+					Entry("without a recorded version", ""),
+					Entry("with a development build", "devel"),
+					Entry("with a Go pseudo-version from a shallow checkout", "4.0.0-20261229120000-abcdef123456"),
+					Entry("with a Go pseudo-version based on an older tag", "v4.13.2-0.20261229120000-abcdef123456"),
+				)
+
+				It("should keep the saved controller name across a project upgrade", func() {
+					cfg := load(projectWith(legacyCaptain))
+					cfg.CliVersion = "4.13.1"
+
+					saved, oldProject := save(cfg)
+					Expect(saved).NotTo(ContainSubstring("controller: true"))
+					Expect(oldProject.Resources[0].Controllers).NotTo(BeNil())
+					Expect(oldProject.Resources[0].GetControllerNames()).To(Equal([]string{captainCtrl}))
+
+					oldProject.CliVersion = "4.17.0"
+					current, newProject := save(oldProject)
+					Expect(current).NotTo(ContainSubstring("controller: true"))
+					Expect(newProject.Resources[0].HasController()).To(BeTrue())
+					Expect(newProject.Resources[0].GetControllerNames()).To(Equal([]string{captainCtrl}))
+				})
+
+				DescribeTable("should reject invalid controllers before saving an older project",
+					func(entry, message string) {
+						cfg := load(projectWith(entry))
+						cfg.CliVersion = "v4.13.1"
+						before := cfg.Resources[0].Copy()
+						content, err := cfg.MarshalYAML()
+						Expect(err).To(MatchError(ContainSubstring(message)))
+						Expect(content).To(BeNil())
+						Expect(cfg.Resources[0]).To(Equal(before))
+					},
+					Entry("a missing kind", "- controller: true\n", "kind cannot be empty"),
+					Entry("an invalid default name", "- controller: true\n  kind: Invalid_Kind\n", `kind "Invalid_Kind"`),
+					Entry("a default reconciler collision", fmt.Sprintf(bothFormsTemplate, "my-kind", "MyKind"),
+						"both generate MyKindReconciler"),
+					Entry("invalid existing controllers", fmt.Sprintf(bothFormsTemplate, "Invalid", captainKind),
+						"invalid controller name"),
+				)
+
+				It("should preserve custom names and multiple controllers even on an older project", func() {
+					cfg := load(projectWith(namedCaptainBackup, legacySailor))
+					cfg.CliVersion = "v4.13.0"
+					cfg.Resources[1].Controllers = &resource.Controllers{{Name: "cleanup"}}
+
+					_, out := save(cfg)
+					Expect(out.Resources[0].GetControllerNames()).To(Equal([]string{captainBackup}))
+					Expect(out.Resources[1].GetControllerNames()).To(Equal([]string{"cleanup", "sailor"}))
+				})
+			})
+
 			It("should convert a legacy controller to the controllers list", func() {
 				_, out := roundTrip(legacyCaptain)
 

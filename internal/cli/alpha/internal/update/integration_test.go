@@ -311,6 +311,62 @@ var _ = Describe("kubebuilder", func() {
 		})
 	})
 
+	// TODO: remove when Kubebuilder 5.x is released if pre-v4.14 upgrades are no longer supported.
+	It("should upgrade a migrated controller from v4.13.1 to the latest release", func() {
+		const controllerFromVersion = "v4.13.1"
+		const testFile = "internal/controller/testoperator_controller_test.go"
+		const customization = `logf.FromContext(ctx).Info("Reconciling TestOperator")`
+		project := filepath.Join(kbc.Dir, "PROJECT")
+		controller := filepath.Join(kbc.Dir, "internal", "controller", "testoperator_controller.go")
+		gitFile := func(ref, path string) []byte {
+			GinkgoHelper()
+			content, err := exec.Command("git", "-C", kbc.Dir, "show", ref+":"+path).Output()
+			Expect(err).NotTo(HaveOccurred(), "expected %s in %s", path, ref)
+			return content
+		}
+
+		By("creating a v4.13.1 project with a default controller and a custom reconciliation")
+		scaffoldTestOperator(kbc, controllerFromVersion)
+		Expect(os.ReadFile(project)).To(ContainSubstring("controller: true"))
+		Expect(util.ReplaceInFile(controller, "// TODO(user): your logic here", customization)).To(Succeed())
+		original, err := os.ReadFile(controller)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(original).To(ContainSubstring(customization))
+
+		By("saving the legacy controller with the current CLI before upgrading")
+		Expect(kbc.Edit("--license=apache2")).To(Succeed())
+		saved, err := os.ReadFile(project)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(ContainSubstring("cliVersion: 4.13.1"))
+		Expect(saved).To(ContainSubstring("name: testoperator"))
+		Expect(saved).NotTo(ContainSubstring("controller: true"))
+		Expect(os.ReadFile(controller)).To(Equal(original))
+		initializeGitRepo(kbc.Dir)
+
+		By("upgrading to the latest release and keeping the generated scaffolds for comparison")
+		out, err := kbc.RunKubebuilder("alpha", "update",
+			"--from-version", controllerFromVersion, "--from-branch", "main", "--show-commits")
+		Expect(err).NotTo(HaveOccurred(), string(out))
+
+		By("checking that both generators produced the test and the merge kept the upgraded copy")
+		// The first parent is the upgrade scaffold. Its parent is the v4.13.1 scaffold.
+		Expect(gitFile("HEAD~2", testFile)).NotTo(BeEmpty())
+		Expect(gitFile("HEAD~2", "PROJECT")).To(Equal(saved))
+		Expect(os.ReadFile(filepath.Join(kbc.Dir, testFile))).To(Equal(gitFile("HEAD~1", testFile)))
+
+		By("checking that the merge preserved the customization and left main unchanged")
+		Expect(os.ReadFile(controller)).To(ContainSubstring(customization))
+		upgraded := gitFile("HEAD~1", "PROJECT")
+		Expect(upgraded).To(ContainSubstring("name: testoperator"))
+		Expect(upgraded).NotTo(ContainSubstring("cliVersion: 4.13.1"))
+		Expect(os.ReadFile(project)).To(Equal(upgraded))
+		Expect(gitFile("main", "PROJECT")).To(Equal(saved))
+
+		By("compiling the upgraded controller and its tests without starting envtest")
+		out, err = kbc.Run(exec.Command("go", "test", "-run", "^$", "./internal/controller"))
+		Expect(err).NotTo(HaveOccurred(), string(out))
+	})
+
 	Context("alpha update with memcached operator and all plugins (Grafana, Helm, deploy-image)", func() {
 		BeforeEach(func() {
 			release := releaseContext(kbc, memcachedFromVersion)
@@ -488,13 +544,18 @@ func validateCommonGoModule(projectDir string) {
 
 func releaseContext(kbc *utils.TestContext, version string) *utils.TestContext {
 	GinkgoHelper()
+	// Reuse a versioned test binary without replacing the CLI under test.
+	release := *kbc
+	if path, err := exec.LookPath(util.KubebuilderBinName + "-" + version); err == nil {
+		release.BinaryName = path
+		return &release
+	}
+
 	By("downloading Kubebuilder " + version)
 	dir, err := helpers.DownloadReleaseVersionWith(version)
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(os.RemoveAll, dir)
 
-	// Scaffold with the release and keep the installed CLI for alpha update.
-	release := *kbc
 	release.BinaryName = filepath.Join(dir, util.KubebuilderBinName)
 	return &release
 }

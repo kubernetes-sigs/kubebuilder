@@ -117,6 +117,10 @@ ANALYZE PROJECT:
    - Find all *_types.go files OR types.go (exclude groupversion_info.go, zz_generated.deepcopy.go)
    - For each file, find: type <Kind> struct with // +kubebuilder:object:root=true above it
    - Extract: Kind name, group (from groupversion_info.go +groupName comment), version (from directory)
+   - Read controllers[].name for each resource in PROJECT. Count controller: true as the lowercase kind only once.
+   - If the first controller has a custom name, pass --controller-name=<name> when creating the API.
+   - For every additional controller, pass --resource=false --controller=true --controller-name=<name>.
+     Use --controller-name=captain when adding the default Captain controller after a custom one.
    - Check controller: look for controllers/<lowercaseKind>_controller.go OR internal/controller/<lowercaseKind>_controller.go OR pkg/controllers/<lowercaseKind>_controller.go
    - Check webhooks: look for api/v1/<lowercaseKind>_webhook.go OR internal/webhook/v1/<lowercaseKind>_webhook.go
    - If webhook file found, scan for methods:

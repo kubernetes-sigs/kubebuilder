@@ -286,8 +286,8 @@ resources:
 <aside class="note" role="note">
 <p class="note-title">Tip</p>
 
-Make a list of all APIs with their group, version, kind, and whether they have a controller.
-This will help you systematically re-scaffold everything.
+In older projects, `controller: true` means the default controller (`cronjob` here).
+If `controllers` also lists that name, count it only once.
 
 </aside>
 
@@ -302,6 +302,10 @@ kubebuilder create api --group batch --version v1 --kind CronJob
 When prompted:
 - Answer **yes** to "Create Resource [y/n]" to generate the API types
 - Answer **yes** to "Create Controller [y/n]" if your original project has a controller for this API
+
+If the first controller has a custom name, pass `--controller-name=<name>`.
+For each [additional controller](../reference/multiple-controllers.md#adding-additional-controllers),
+repeat the command with `--resource=false --controller=true --controller-name=<name>`.
 
 **After creating each API**, update the generated manifests and code:
 

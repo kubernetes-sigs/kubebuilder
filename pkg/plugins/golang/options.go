@@ -196,6 +196,7 @@ func (opts Options) UpdateResource(res *resource.Resource, c config.Config) {
 // updateControllers records the controller in the Controllers list.
 // UpdateResource has no error return, so failures are logged.
 func (opts Options) updateControllers(res *resource.Resource) {
+	//nolint:staticcheck // Preserve the legacy controller before adding a named controller.
 	if err := res.Migrate(); err != nil {
 		log.Error("failed to migrate resource", "kind", res.Kind, "error", err)
 		return

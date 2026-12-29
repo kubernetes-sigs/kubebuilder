@@ -318,9 +318,11 @@ var _ = Describe("alpha generate", func() {
 
 	DescribeTable("should scaffold a controller that versions of a kind share once and keep it on each version",
 		func(multiGroup, legacy, inPlace, named bool) {
-			kind, name, plural := kbc.Kind, strings.ToLower(kbc.Kind), ""
+			kind, name, plural := "CronJob", "cronjob", ""
+			fileStem, reconciler := "cronjob_controller", "CronJobReconciler"
 			if named {
 				kind, name, plural = "Captain", "captain-backup", "captainz"
+				fileStem, reconciler = "captain_backup_controller", "CaptainBackupReconciler"
 			}
 			sharedControllerProject(multiGroup, legacy, kind, name, plural)
 			outputDir := kbc.Dir
@@ -337,10 +339,11 @@ var _ = Describe("alpha generate", func() {
 			}
 			controllers, err := filepath.Glob(filepath.Join(controllerDir, "*_controller.go"))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(controllers).To(ConsistOf(filepath.Join(controllerDir, resource.NormalizeFileName(name)+"_controller.go")))
+			Expect(controllers).To(ConsistOf(filepath.Join(controllerDir, fileStem+".go")))
+			Expect(filepath.Join(controllerDir, fileStem+"_test.go")).To(BeAnExistingFile())
 			mainFile, err := os.ReadFile(filepath.Join(outputDir, "cmd", "main.go"))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(strings.Count(string(mainFile), resource.NormalizeReconcilerName(name, kind)+"{")).To(Equal(1))
+			Expect(strings.Count(string(mainFile), reconciler+"{")).To(Equal(1))
 			Expect(strings.Count(string(mainFile), "Setup"+kind+"WebhookWithManager(mgr)")).To(Equal(1))
 
 			regenerated, err := loadProjectConfig(outputDir)

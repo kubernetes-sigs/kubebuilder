@@ -386,6 +386,7 @@ func (c *Cfg) migrate() error {
 // migrateResources replaces the deprecated fields of each resource.
 func (c *Cfg) migrateResources() error {
 	for i := range c.Resources {
+		//nolint:staticcheck // Kubebuilder still migrates legacy controllers when saving PROJECT.
 		if err := c.Resources[i].Migrate(); err != nil {
 			return fmt.Errorf("failed to migrate resources: %w", err)
 		}
@@ -394,7 +395,7 @@ func (c *Cfg) migrateResources() error {
 	return nil
 }
 
-// MarshalYAML implements config.Config
+// MarshalYAML encodes PROJECT without modifying the configuration.
 func (c Cfg) MarshalYAML() ([]byte, error) {
 	// Copy resources so serialization leaves the caller's config unchanged.
 	resources := c.Resources

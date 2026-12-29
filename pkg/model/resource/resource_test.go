@@ -531,7 +531,9 @@ var _ = Describe("Resource", func() {
 			// The rest of the cases are tested in API.Update
 		})
 
-		Context("Controller", func() {
+		// TODO: remove when Kubebuilder 5.x is released. This should no longer be part of 5.x
+		// and is kept only for backwards compatibility.
+		Context("legacy Controller flag", func() {
 			It("should record the controller if provided and not previously set", func() {
 				r = Resource{GVK: gvk}
 				other = Resource{
@@ -540,6 +542,10 @@ var _ = Describe("Resource", func() {
 				}
 				Expect(r.Update(other)).To(Succeed())
 				Expect(r.HasController()).To(BeTrue())
+				Expect(r.Controller).To(BeTrue())
+				Expect(r.Controllers).To(BeNil())
+
+				Expect(r.Migrate()).To(Succeed())
 				Expect(r.Controller).To(BeFalse())
 				Expect(r.GetControllerNames()).To(Equal([]string{strings.ToLower(kind)}))
 			})
@@ -554,6 +560,7 @@ var _ = Describe("Resource", func() {
 				other = Resource{GVK: gvk}
 				Expect(r.Update(other)).To(Succeed())
 				Expect(r.HasController()).To(BeTrue())
+				Expect(r.Controller).To(BeTrue())
 				Expect(r.GetControllerNames()).To(Equal([]string{strings.ToLower(kind)}))
 
 				By("providing it")
@@ -563,6 +570,10 @@ var _ = Describe("Resource", func() {
 				}
 				Expect(r.Update(other)).To(Succeed())
 				Expect(r.HasController()).To(BeTrue())
+				Expect(r.Controller).To(BeTrue())
+				Expect(r.Controllers).To(BeNil())
+
+				Expect(r.Migrate()).To(Succeed())
 				Expect(r.Controller).To(BeFalse())
 				Expect(r.GetControllerNames()).To(Equal([]string{strings.ToLower(kind)}))
 			})
@@ -573,7 +584,9 @@ var _ = Describe("Resource", func() {
 				Expect(r.Update(other)).To(Succeed())
 				Expect(r.Controller).To(BeFalse())
 			})
+		})
 
+		Context("Controller", func() {
 			It("should leave the resource unchanged if the merged controllers are invalid", func() {
 				r = Resource{
 					GVK:         gvk,
