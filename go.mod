@@ -8,7 +8,7 @@ require (
 	github.com/gobuffalo/flect v1.0.3
 	github.com/h2non/gock v1.2.0
 	github.com/onsi/ginkgo/v2 v2.40.1
-	github.com/onsi/gomega v1.47.3
+	github.com/onsi/gomega v1.47.5
 	github.com/spf13/afero v1.16.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
