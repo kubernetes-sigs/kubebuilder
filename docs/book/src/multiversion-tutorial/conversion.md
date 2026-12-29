@@ -1,17 +1,14 @@
 # Implementing conversion
 
-With the model for conversion in place, it is time to actually implement
-the conversion functions.  Create a conversion webhook
-for the CronJob API version `v1` (Hub) to Spoke the CronJob API version
-`v2` see:
+Create the conversion webhook with `v1` as the hub and `v2` as the spoke.
 
-```go
+```bash
 kubebuilder create webhook --group batch --version v1 --kind CronJob --conversion --spoke v2
 ```
 
-The above command generates the `cronjob_conversion.go` next to the
-`cronjob_types.go` file, to avoid
-cluttering up the main types file with extra functions.
+Kubebuilder creates a `cronjob_conversion.go` file next to `cronjob_types.go` in each version.
+It also adds `// +kubebuilder:storageversion` to the v1 CronJob type.
+Keep a single storage version for this resource.
 
 <aside class="note" role="note">
 <p class="note-title">Conversion Webhooks and Custom Paths</p>
@@ -23,9 +20,9 @@ marker annotations. The path for conversion webhooks is managed differently and 
 be customized through kubebuilder flags.
 </aside>
 
-## Hub...
+## Hub
 
-First, implement the hub.  Choose the v1 version as the hub:
+The `Hub()` method identifies v1 as the hub.
 
 {{#literatego ./testdata/project/api/v1/cronjob_conversion.go}}
 

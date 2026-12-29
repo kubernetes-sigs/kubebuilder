@@ -79,23 +79,15 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	memcached := &cachev1alpha1.Memcached{}
 	err := r.Get(ctx, req.NamespacedName, memcached)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			// If the custom resource is not found then it usually means that it was deleted or not created
-			// In this way, we will stop the reconciliation
-			log.Info("Memcached resource not found. Ignoring since object must be deleted")
-			return ctrl.Result{}, nil
-		}
-		// Error reading the object - requeue the request.
-		log.Error(err, "Failed to get memcached")
-		return ctrl.Result{}, err
+		// Ignore deleted resources. The controller logs other errors and retries.
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
 	// Let's just set the status as Unknown when no status is available
 	if len(memcached.Status.Conditions) == 0 {
 		meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeAvailableMemcached, Status: metav1.ConditionUnknown, Reason: reasonReconciling, Message: "Starting reconciliation"})
 		if err = r.Status().Update(ctx, memcached); err != nil {
-			log.Error(err, "Failed to update Memcached status")
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("update Memcached status: %w", err)
 		}
 
 		// Let's re-fetch the memcached Custom Resource after updating the status
@@ -104,8 +96,7 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		// your changes to the latest version and try again" which would re-trigger the reconciliation
 		// if we try to update it again in the following operations
 		if err := r.Get(ctx, req.NamespacedName, memcached); err != nil {
-			log.Error(err, "Failed to re-fetch memcached")
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("refresh Memcached: %w", err)
 		}
 	}
 
@@ -116,37 +107,29 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		// Define a new deployment
 		dep, err := r.deploymentForMemcached(memcached)
 		if err != nil {
-			log.Error(err, "Failed to define new Deployment resource for Memcached")
-
 			// The following implementation will update the status
 			meta.SetStatusCondition(&memcached.Status.Conditions, metav1.Condition{Type: typeAvailableMemcached,
 				Status: metav1.ConditionFalse, Reason: reasonReconciling,
 				Message: fmt.Sprintf("Failed to create Deployment for the custom resource (%s): (%s)", memcached.Name, err)})
 
-			if err := r.Status().Update(ctx, memcached); err != nil {
-				log.Error(err, "Failed to update Memcached status")
-				return ctrl.Result{}, err
+			if statusErr := r.Status().Update(ctx, memcached); statusErr != nil {
+				return ctrl.Result{}, fmt.Errorf("define Deployment: %w (update Memcached status: %w)", err, statusErr)
 			}
 
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("define Deployment: %w", err)
 		}
 
-		log.Info("Creating a new Deployment",
-			"Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
 		if err = r.Create(ctx, dep); err != nil {
-			log.Error(err, "Failed to create new Deployment",
-				"Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("create Deployment %s: %w", dep.Name, err)
 		}
+		log.Info("Created Deployment", "deployment", dep.Name)
 
 		// Deployment created successfully
 		// We will requeue the reconciliation so that we can ensure the state
 		// and move forward for the next operations
 		return ctrl.Result{RequeueAfter: time.Minute}, nil
 	} else if err != nil {
-		log.Error(err, "Failed to get Deployment")
-		// Let's return the error for the reconciliation be re-trigged again
-		return ctrl.Result{}, err
+		return ctrl.Result{}, fmt.Errorf("get Deployment: %w", err)
 	}
 
 	// If the size is not defined in the Custom Resource then we will set the desired replicas to 0
@@ -162,16 +145,12 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if found.Spec.Replicas == nil || *found.Spec.Replicas != desiredReplicas {
 		found.Spec.Replicas = new(desiredReplicas)
 		if err = r.Update(ctx, found); err != nil {
-			log.Error(err, "Failed to update Deployment",
-				"Deployment.Namespace", found.Namespace, "Deployment.Name", found.Name)
-
 			// Re-fetch the memcached Custom Resource before updating the status
 			// so that we have the latest state of the resource on the cluster and we will avoid
 			// raising the error "the object has been modified, please apply
 			// your changes to the latest version and try again" which would re-trigger the reconciliation
-			if err := r.Get(ctx, req.NamespacedName, memcached); err != nil {
-				log.Error(err, "Failed to re-fetch memcached")
-				return ctrl.Result{}, err
+			if fetchErr := r.Get(ctx, req.NamespacedName, memcached); fetchErr != nil {
+				return ctrl.Result{}, fmt.Errorf("update Deployment: %w (refresh Memcached: %w)", err, fetchErr)
 			}
 
 			// The following implementation will update the status
@@ -179,13 +158,13 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 				Status: metav1.ConditionFalse, Reason: "Resizing",
 				Message: fmt.Sprintf("Failed to update the size for the custom resource (%s): (%s)", memcached.Name, err)})
 
-			if err := r.Status().Update(ctx, memcached); err != nil {
-				log.Error(err, "Failed to update Memcached status")
-				return ctrl.Result{}, err
+			if statusErr := r.Status().Update(ctx, memcached); statusErr != nil {
+				return ctrl.Result{}, fmt.Errorf("update Deployment: %w (update Memcached status: %w)", err, statusErr)
 			}
 
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("update Deployment %s: %w", found.Name, err)
 		}
+		log.Info("Updated Deployment replica count", "deployment", found.Name, "replicas", desiredReplicas)
 
 		// Now, that we update the size we want to requeue the reconciliation
 		// so that we can ensure that we have the latest state of the resource before
@@ -199,8 +178,7 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		Message: fmt.Sprintf("Deployment for custom resource (%s) with %d replicas created successfully", memcached.Name, desiredReplicas)})
 
 	if err := r.Status().Update(ctx, memcached); err != nil {
-		log.Error(err, "Failed to update Memcached status")
-		return ctrl.Result{}, err
+		return ctrl.Result{}, fmt.Errorf("update Memcached status: %w", err)
 	}
 
 	return ctrl.Result{}, nil

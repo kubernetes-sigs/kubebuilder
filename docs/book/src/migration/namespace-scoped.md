@@ -75,17 +75,23 @@ This command automatically:
 
 ### 2. Update cmd/main.go (Required Manual Step)
 
-The edit command cannot update cmd/main.go automatically. You must manually add namespace-scoped configuration.
+The edit command leaves `cmd/main.go` unchanged. Add the namespace configuration manually.
+These examples use `strings.SplitSeq` from Go 1.24. If your project uses an older Go version,
+iterate over `strings.Split(namespaces, ",")` with `for _, ns := range` instead.
 
-**a. Add import:**
+**a. Add any missing imports.**
 ```go
 import (
-    // ... existing imports ...
+    "fmt"
+    "os"
+    "strings"
+
     "sigs.k8s.io/controller-runtime/pkg/cache"
+    // ... Keep the other existing imports.
 )
 ```
 
-**b. Add helper functions (after `init()` and before `main()`):**
+**b. Add these helper functions after `init()`.**
 ```go
 // getWatchNamespace returns the namespace(s) the manager should watch for changes.
 // It reads the value from the WATCH_NAMESPACE environment variable.
@@ -101,7 +107,7 @@ func getWatchNamespace() (string, error) {
 // setupCacheNamespaces configures the cache to watch specific namespace(s).
 func setupCacheNamespaces(namespaces string) cache.Options {
     defaultNamespaces := make(map[string]cache.Config)
-    for _, ns := range strings.Split(namespaces, ",") {
+    for ns := range strings.SplitSeq(namespaces, ",") {
         defaultNamespaces[strings.TrimSpace(ns)] = cache.Config{}
     }
     return cache.Options{
@@ -180,8 +186,11 @@ In `internal/controller/cronjob_controller.go`:
 // +kubebuilder:rbac:groups=batch.tutorial.kubebuilder.io,resources=cronjobs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=batch.tutorial.kubebuilder.io,resources=cronjobs/finalizers,verbs=update
 
-// Reconcile is part of the main Kubernetes reconciliation loop
+// Reconcile is part of the main Kubernetes reconciliation loop.
 func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    // ... Keep the existing reconciliation logic.
+    return ctrl.Result{}, nil
+}
 ```
 
 **After (namespace-scoped):**
@@ -190,11 +199,14 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 // +kubebuilder:rbac:groups=batch.tutorial.kubebuilder.io,namespace=<project-name>-system,resources=cronjobs/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=batch.tutorial.kubebuilder.io,namespace=<project-name>-system,resources=cronjobs/finalizers,verbs=update
 
-// Reconcile is part of the main Kubernetes reconciliation loop
+// Reconcile is part of the main Kubernetes reconciliation loop.
 func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    // ... Keep the existing reconciliation logic.
+    return ctrl.Result{}, nil
+}
 ```
 
-Replace `project-system` with your namespace (found in `config/default/kustomization.yaml` under the `namespace:` field).
+Replace `<project-name>-system` with your namespace (found in `config/default/kustomization.yaml` under the `namespace:` field).
 
 <aside class="note" role="note">
 <p class="note-title">New Controllers Get This Automatically</p>
@@ -340,14 +352,22 @@ Steps to execute:
 
 3. Update cmd/main.go:
 
-   a. Add import:
+   a. Add any missing imports:
 
    import (
-       // ... existing imports ...
+       "fmt"
+       "os"
+       "strings"
+
        "sigs.k8s.io/controller-runtime/pkg/cache"
+       // ... Keep the other existing imports.
    )
 
-   b. Add these two helper functions after init() and before main():
+   b. Add these two helper functions after init():
+
+   Check the Go version in go.mod. For Go versions before 1.24, use
+   `for _, ns := range strings.Split(namespaces, ",") {` in place of the
+   strings.SplitSeq loop header below.
 
    // getWatchNamespace returns the namespace(s) the manager should watch for changes.
    // It reads the value from the WATCH_NAMESPACE environment variable.
@@ -363,7 +383,7 @@ Steps to execute:
    // setupCacheNamespaces configures the cache to watch specific namespace(s).
    func setupCacheNamespaces(namespaces string) cache.Options {
        defaultNamespaces := make(map[string]cache.Config)
-       for _, ns := range strings.Split(namespaces, ",") {
+       for ns := range strings.SplitSeq(namespaces, ",") {
            defaultNamespaces[strings.TrimSpace(ns)] = cache.Config{}
        }
        return cache.Options{

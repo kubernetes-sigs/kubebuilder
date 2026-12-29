@@ -297,6 +297,7 @@ AI can make mistakes. You are responsible for ensuring correctness.
 
 **From backup** (`api/v1/captain_types.go`):
 ```go
+// CaptainSpec defines the desired state of a Captain.
 type CaptainSpec struct {
     // +kubebuilder:validation:Minimum=1
     // +kubebuilder:validation:Maximum=100
@@ -309,6 +310,7 @@ type CaptainSpec struct {
 
 **To new project** (TODO removed, custom fields added):
 ```go
+// CaptainSpec defines the desired state of a Captain.
 type CaptainSpec struct {
     // +kubebuilder:validation:Minimum=1
     // +kubebuilder:validation:Maximum=100
@@ -323,15 +325,15 @@ type CaptainSpec struct {
 
 **From backup** (Reconcile function body):
 ```go
+// Reconcile fetches the Captain and applies its desired state.
 func (r *CaptainReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    log := log.FromContext(ctx)
-
     // Your custom reconciliation logic here
     var captain crewv1.Captain
     if err := r.Get(ctx, req.NamespacedName, &captain); err != nil {
         return ctrl.Result{}, client.IgnoreNotFound(err)
     }
 
+    ctrl.LoggerFrom(ctx).V(1).Info("Fetched Captain")
     // Custom business logic...
 
     return ctrl.Result{}, nil
@@ -340,15 +342,15 @@ func (r *CaptainReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 **To new project** (TODO removed, custom logic added):
 ```go
+// Reconcile fetches the Captain and applies its desired state.
 func (r *CaptainReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    log := log.FromContext(ctx)
-
     // Custom reconciliation logic from backup
     var captain crewv1.Captain
     if err := r.Get(ctx, req.NamespacedName, &captain); err != nil {
         return ctrl.Result{}, client.IgnoreNotFound(err)
     }
 
+    ctrl.LoggerFrom(ctx).V(1).Info("Fetched Captain")
     // Custom business logic...
 
     return ctrl.Result{}, nil
@@ -359,6 +361,7 @@ func (r *CaptainReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 **From go/v3 backup**:
 ```go
+// Default sets the replica count when it is zero.
 func (r *Captain) Default() {
     if r.Spec.Replicas == 0 {
         r.Spec.Replicas = 1
@@ -368,8 +371,10 @@ func (r *Captain) Default() {
 
 **To go/v4 new project**:
 ```go
+// Default sets the replica count when it is zero.
 func (d *CaptainDefaulter) Default(ctx context.Context, obj *crewv1.Captain) error {
-    // Ported logic adapted (obj is type-safe, no assertion needed):
+    // The defaulter receives a typed Captain, so it needs no type assertion.
+    ctrl.LoggerFrom(ctx).Info("Defaulting Captain", "name", obj.Name)
     if obj.Spec.Replicas == 0 {
         obj.Spec.Replicas = 1
     }

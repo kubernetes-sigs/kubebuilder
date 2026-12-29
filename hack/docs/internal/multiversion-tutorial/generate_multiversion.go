@@ -242,14 +242,15 @@ Most of the conversion is straightforward copying, except for converting our cha
 
 func (sp *Sample) updateAPIV1() {
 	path := "api/v1/cronjob_types.go"
+	// create webhook --conversion already adds +kubebuilder:storageversion to the v1 hub.
 	err := pluginutil.InsertCode(
 		filepath.Join(sp.ctx.Dir, path),
 		`// +kubebuilder:subresource:status
 `,
 		`// +versionName=v1
-// +kubebuilder:storageversion`,
+`,
 	)
-	hackutils.CheckError("add version and marker for storage version", err)
+	hackutils.CheckError("add version marker for v1", err)
 
 	err = pluginutil.ReplaceInFile(
 		filepath.Join(sp.ctx.Dir, path),

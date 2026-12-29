@@ -67,53 +67,67 @@ Therefore, you can check an example of Status Conditional usage by looking at it
 
 ## You should adopt Kubernetes conventions for instrumentation and observability
 
-Proper logging is essential for observability in Kubernetes-native applications. However, it is important to understand which logging conventions to apply based on the context of your code.
-
 ### Understanding Go vs. Kubernetes logging conventions
 
-When developing with Go, you may be familiar with the [Go Code Review Comments][go-code-review] guidelines, which state that error strings should not be capitalized and should not end with punctuation. These conventions are designed for error messages that are often composed into larger contexts:
+A reconciler creates both Go errors and Kubernetes log messages. For a returned
+error, follow the [Go error string conventions][go-code-review]. Start with a
+lowercase word unless it is a proper noun or acronym, and omit final punctuation.
+Use `%w` to preserve the original error when you add context.
 
 ```go
-// Go conventions (for general Go code, libraries, CLI tools)
-return fmt.Errorf("something bad happened")  // lowercase, no period
-log.Printf("failed to connect: %v", err)     // lowercase
+// Inside Reconcile, after building the Deployment.
+if err := r.Create(ctx, dep); err != nil {
+    return ctrl.Result{}, fmt.Errorf("create Deployment %s: %w", dep.Name, err)
+}
+log.Info("Created Deployment", "deployment", dep.Name)
 ```
 
-**However**, when developing Kubernetes-native solutions (controllers, operators, webhooks) that run on the cluster, you should follow the [Kubernetes Logging Conventions][k8s-logging] for better observability and consistency with the Kubernetes ecosystem.
+Controller-runtime logs errors returned by `Reconcile`. Follow the
+[Kubernetes error logging guidance][k8s-log-errors] to avoid logging the same
+failure twice. When fetching the primary resource, deletion is expected.
+
+```go
+// The CronJob may have been deleted after the request was queued.
+if err := r.Get(ctx, req.NamespacedName, cronJob); err != nil {
+    return ctrl.Result{}, client.IgnoreNotFound(err)
+}
+```
 
 ### Kubernetes logging conventions
 
-For controllers, operators, and webhooks, follow these guidelines:
+For controllers, operators and webhooks, follow the
+[Kubernetes logging conventions][k8s-logging].
 
-- Start from a capital letter.
-- Do not end the message with a period.
-- Use active voice. Use complete sentences when there is an acting subject ("A could not do B") or omit the subject if the subject would be the program itself ("Could not do B").
-- Use past tense ("Could not delete B" instead of "Cannot delete B")
-- When referring to an object, state what type of object it is. ("Deleted Pod" instead of "Deleted")
-- Use structured logging with balanced key-value pairs.
+- Capitalize the first word and omit the final period.
+- Describe what happened in the active voice and past tense. Name the resource kind.
+- Keep the message stable. Pass variable data as key-value pairs with descriptive
+  keys such as `activeJobs`. Prefer object names over entire objects.
 
-**Examples:**
+For example, the CronJob controller can report a problem with one child Job
+and continue processing the others.
 
 ```go
-// Kubernetes conventions (for controllers, operators, webhooks)
-log.Info("Starting reconciliation")                              // Capital letter, no period
-log.Info("Creating Deployment", "name", name, "namespace", ns)   // Specify object type, structured logging
-log.Info("Created Deployment", "name", deploy.Name)              // Past tense, specify type
-log.Error(err, "Failed to create Pod", "name", name)             // Past tense, specify type
-log.Info("Deployment could not create Pod", "deployment", name)  // Acting subject
-log.Info("Could not delete Pod", "name", name)                   // Subject is the program itself
+var mostRecentTime *time.Time
+for _, job := range childJobs.Items {
+    scheduledTimeForJob, err := getScheduledTimeForJob(&job)
+    if err != nil {
+        log.Error(err, "Failed to parse scheduled time for Job", "job", job.Name)
+        continue
+    }
+    if scheduledTimeForJob != nil && (mostRecentTime == nil || mostRecentTime.Before(*scheduledTimeForJob)) {
+        mostRecentTime = scheduledTimeForJob
+    }
+}
 ```
 
 ### Why different conventions?
 
-- **Go conventions** are optimized for error messages that get composed into larger contexts and displayed inline with other text
-- **Kubernetes conventions** are optimized for structured logging in distributed systems where logs are:
-  - Aggregated from multiple components across the cluster
-  - Parsed by log collectors (Fluentd, Fluentbit, Loki, etc.)
-  - Displayed in monitoring dashboards and UIs
-  - Used for alerting and troubleshooting in production
+Callers can wrap a Go error with more context. A log message stands on its own,
+and structured fields let operators filter events by resource or operation.
 
-Following these conventions ensures your logs integrate seamlessly with Kubernetes observability tools and provide clear, actionable information for cluster operators and SREs.
+In generated projects, `make lint` runs `logcheck` to catch issues such as missing
+values in key-value pairs and formatting directives in structured messages.
+Review capitalization, punctuation and duplicate error logs separately.
 
 [docs]: /cronjob-tutorial/gvks.html
 [operator-pattern]: https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
@@ -126,4 +140,5 @@ Following these conventions ensures your logs integrate seamlessly with Kubernet
 [k8s-control-loop]: https://kubernetes.io/docs/concepts/architecture/controller/
 [k8s-operator-pattern]: https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
 [go-code-review]: https://go.dev/wiki/CodeReviewComments#error-strings
-[k8s-logging]: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-instrumentation/logging.md#message-style-guidelines
+[k8s-logging]: https://github.com/kubernetes/community/blob/main/contributors/devel/sig-instrumentation/logging.md#message-style-guidelines
+[k8s-log-errors]: https://github.com/kubernetes/community/blob/main/contributors/devel/sig-instrumentation/logging.md#what-method-to-use
