@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright 2026 The Kubernetes authors.
@@ -25,8 +24,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -99,9 +98,11 @@ var _ = Describe("Manager", Ordered, func() {
 	// and pod descriptions for debugging.
 	AfterEach(func() {
 		By("Cleaning up test CronJob resources")
-		cmd := exec.Command("kubectl", "delete", "-f", "config/samples/batch_v1_cronjob.yaml", "-n", namespace, "--ignore-not-found=true")
+		cmd := exec.Command("kubectl", "delete", "-f", "config/samples/batch_v1_cronjob.yaml",
+			"-n", namespace, "--ignore-not-found=true")
 		_, _ = utils.Run(cmd)
-		cmd = exec.Command("kubectl", "delete", "-f", "config/samples/batch_v2_cronjob.yaml", "-n", namespace, "--ignore-not-found=true")
+		cmd = exec.Command("kubectl", "delete", "-f", "config/samples/batch_v2_cronjob.yaml",
+			"-n", namespace, "--ignore-not-found=true")
 		_, _ = utils.Run(cmd)
 
 		specReport := CurrentSpecReport()
@@ -263,6 +264,9 @@ var _ = Describe("Manager", Ordered, func() {
 			// +kubebuilder:scaffold:e2e-metrics-webhooks-readiness
 
 			By("creating the curl-metrics pod to access the metrics endpoint")
+			curlCommand := fmt.Sprintf("for i in $(seq 1 30); do curl -v -k -H 'Authorization: Bearer %s' "+
+				"https://%s.%s.svc.cluster.local:8443/metrics && exit 0 || sleep 2; done; exit 1",
+				token, metricsServiceName, namespace)
 			cmd = exec.Command("kubectl", "run", "curl-metrics", "--restart=Never",
 				"--namespace", namespace,
 				"--image=curlimages/curl:8.23.0",
@@ -273,9 +277,7 @@ var _ = Describe("Manager", Ordered, func() {
 							"name": "curl",
 							"image": "curlimages/curl:8.23.0",
 							"command": ["/bin/sh", "-c"],
-							"args": [
-								"for i in $(seq 1 30); do curl -v -k -H 'Authorization: Bearer %s' https://%s.%s.svc.cluster.local:8443/metrics && exit 0 || sleep 2; done; exit 1"
-							],
+							"args": ["%s"],
 							"securityContext": {
 								"readOnlyRootFilesystem": true,
 								"allowPrivilegeEscalation": false,
@@ -291,7 +293,7 @@ var _ = Describe("Manager", Ordered, func() {
 						}],
 						"serviceAccountName": "%s"
 					}
-				}`, token, metricsServiceName, namespace, serviceAccountName))
+				}`, curlCommand, serviceAccountName))
 			_, err = utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), "Failed to create curl-metrics pod")
 
@@ -382,8 +384,8 @@ var _ = Describe("Manager", Ordered, func() {
 		It("should successfully convert between v1 and v2 versions", func() {
 			By("waiting for the webhook service to be ready")
 			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "endpoints", "-n", namespace, 
-					"-l", "control-plane=controller-manager", 
+				cmd := exec.Command("kubectl", "get", "endpoints", "-n", namespace,
+					"-l", "control-plane=controller-manager",
 					"-o", "jsonpath={.items[0].subsets[0].addresses[0].ip}")
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred(), "Failed to get webhook service endpoints")
@@ -395,20 +397,22 @@ var _ = Describe("Manager", Ordered, func() {
 			_, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), "Failed to create v1 CronJob")
 
-		By("waiting for the v1 CronJob to be created")
-		Eventually(func(g Gomega) {
-			cmd := exec.Command("kubectl", "get", "cronjob.batch.tutorial.kubebuilder.io", "cronjob-sample", "-n", namespace)
-			output, err := utils.Run(cmd)
-			if err != nil {
-				// Log controller logs on failure for debugging
-				logCmd := exec.Command("kubectl", "logs", "-l", "control-plane=controller-manager", "-n", namespace, "--tail=50")
-				logs, _ := utils.Run(logCmd)
-				_, _ = fmt.Fprintf(GinkgoWriter, "Controller logs when CronJob not found:\n%s\n", logs)
-			}
-			g.Expect(err).NotTo(HaveOccurred(), "v1 CronJob should exist, output: "+output)
-		}, time.Minute, time.Second).Should(Succeed())
+			By("waiting for the v1 CronJob to be created")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "cronjob.batch.tutorial.kubebuilder.io", "cronjob-sample",
+					"-n", namespace)
+				output, err := utils.Run(cmd)
+				if err != nil {
+					// Log controller logs on failure for debugging
+					logCmd := exec.Command("kubectl", "logs", "-l", "control-plane=controller-manager",
+						"-n", namespace, "--tail=50")
+					logs, _ := utils.Run(logCmd)
+					_, _ = fmt.Fprintf(GinkgoWriter, "Controller logs when CronJob not found:\n%s\n", logs)
+				}
+				g.Expect(err).NotTo(HaveOccurred(), "v1 CronJob should exist, output: "+output)
+			}, time.Minute, time.Second).Should(Succeed())
 
-		By("fetching the v1 CronJob and verifying the schedule format")
+			By("fetching the v1 CronJob and verifying the schedule format")
 			cmd = exec.Command("kubectl", "get", "cronjob.v1.batch.tutorial.kubebuilder.io", "cronjob-sample",
 				"-n", namespace, "-o", "jsonpath={.spec.schedule}")
 			v1Schedule, err := utils.Run(cmd)

@@ -638,8 +638,8 @@ const webhookConversionE2ETest = `
 		It("should successfully convert between v1 and v2 versions", func() {
 			By("waiting for the webhook service to be ready")
 			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "endpoints", "-n", namespace, 
-					"-l", "control-plane=controller-manager", 
+				cmd := exec.Command("kubectl", "get", "endpoints", "-n", namespace,
+					"-l", "control-plane=controller-manager",
 					"-o", "jsonpath={.items[0].subsets[0].addresses[0].ip}")
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred(), "Failed to get webhook service endpoints")
@@ -651,20 +651,22 @@ const webhookConversionE2ETest = `
 			_, err := utils.Run(cmd)
 			Expect(err).NotTo(HaveOccurred(), "Failed to create v1 CronJob")
 
-		By("waiting for the v1 CronJob to be created")
-		Eventually(func(g Gomega) {
-			cmd := exec.Command("kubectl", "get", "cronjob.batch.tutorial.kubebuilder.io", "cronjob-sample", "-n", namespace)
-			output, err := utils.Run(cmd)
-			if err != nil {
-				// Log controller logs on failure for debugging
-				logCmd := exec.Command("kubectl", "logs", "-l", "control-plane=controller-manager", "-n", namespace, "--tail=50")
-				logs, _ := utils.Run(logCmd)
-				_, _ = fmt.Fprintf(GinkgoWriter, "Controller logs when CronJob not found:\n%s\n", logs)
-			}
-			g.Expect(err).NotTo(HaveOccurred(), "v1 CronJob should exist, output: "+output)
-		}, time.Minute, time.Second).Should(Succeed())
+			By("waiting for the v1 CronJob to be created")
+			Eventually(func(g Gomega) {
+				cmd := exec.Command("kubectl", "get", "cronjob.batch.tutorial.kubebuilder.io", "cronjob-sample",
+					"-n", namespace)
+				output, err := utils.Run(cmd)
+				if err != nil {
+					// Log controller logs on failure for debugging
+					logCmd := exec.Command("kubectl", "logs", "-l", "control-plane=controller-manager",
+						"-n", namespace, "--tail=50")
+					logs, _ := utils.Run(logCmd)
+					_, _ = fmt.Fprintf(GinkgoWriter, "Controller logs when CronJob not found:\n%s\n", logs)
+				}
+				g.Expect(err).NotTo(HaveOccurred(), "v1 CronJob should exist, output: "+output)
+			}, time.Minute, time.Second).Should(Succeed())
 
-		By("fetching the v1 CronJob and verifying the schedule format")
+			By("fetching the v1 CronJob and verifying the schedule format")
 			cmd = exec.Command("kubectl", "get", "cronjob.v1.batch.tutorial.kubebuilder.io", "cronjob-sample",
 				"-n", namespace, "-o", "jsonpath={.spec.schedule}")
 			v1Schedule, err := utils.Run(cmd)
@@ -715,8 +717,7 @@ func (sp *Sample) updateE2EWebhookConversion() {
 	// Add strings import if not already present
 	err := pluginutil.InsertCodeIfNotExist(cronjobE2ETest,
 		`	"os/exec"
-	"path/filepath"
-	"time"`,
+	"path/filepath"`,
 		`
 	"strings"`)
 	hackutils.CheckError("adding strings import for e2e test", err)
@@ -728,9 +729,11 @@ func (sp *Sample) updateE2EWebhookConversion() {
 	AfterEach(func() {`,
 		`
 		By("Cleaning up test CronJob resources")
-		cmd := exec.Command("kubectl", "delete", "-f", "config/samples/batch_v1_cronjob.yaml", "-n", namespace, "--ignore-not-found=true")
+		cmd := exec.Command("kubectl", "delete", "-f", "config/samples/batch_v1_cronjob.yaml",
+			"-n", namespace, "--ignore-not-found=true")
 		_, _ = utils.Run(cmd)
-		cmd = exec.Command("kubectl", "delete", "-f", "config/samples/batch_v2_cronjob.yaml", "-n", namespace, "--ignore-not-found=true")
+		cmd = exec.Command("kubectl", "delete", "-f", "config/samples/batch_v2_cronjob.yaml",
+			"-n", namespace, "--ignore-not-found=true")
 		_, _ = utils.Run(cmd)
 `)
 	hackutils.CheckError("adding CronJob cleanup to AfterEach", err)
