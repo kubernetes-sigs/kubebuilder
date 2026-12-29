@@ -20,7 +20,7 @@ First, we start out with some standard imports.
 As before, we need the core controller-runtime library, as well as
 the client package, and the package for our API types.
 */
-package controllers
+package controller
 
 import (
 	"context"
@@ -56,16 +56,16 @@ needed to run.  As we add more functionality, we'll need to revisit these.
 // +kubebuilder:rbac:groups=batch.tutorial.kubebuilder.io,resources=cronjobs/status,verbs=get;update;patch
 
 /*
-The `ClusterRole` manifest at `config/rbac/role.yaml` is generated from the above markers via controller-gen with the following command:
-*/
+Use controller-gen to generate the `ClusterRole` in `config/rbac/role.yaml`
+from the RBAC markers above.
 
+```bash
 make manifests
+```
 
-/*
-NOTE: If you receive an error, please run the specified command in the error and re-run `make manifests`.
-*/
+If the error message suggests a command to fix the problem, run that
+command and try `make manifests` again.
 
-/*
 `Reconcile` actually performs the reconciling for a single named object.
 Our [Request](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/reconcile?tab=doc#Request) just has a name, but we can use the client to fetch
 that object from the cache.
@@ -74,12 +74,10 @@ We return an empty result and no error, which indicates to controller-runtime th
 we've successfully reconciled this object and don't need to try again until there's
 some changes.
 
-Most controllers need a logging handle and a context, so we set them up here.
-
-The [context](https://golang.org/pkg/context/) is used to allow cancellation of
-requests, and potentially things like tracing.  It's the first argument to all
-client methods.  The `Background` context is just a basic context without any
-extra data or timing restrictions.
+Controller-runtime passes a [context](https://pkg.go.dev/context) to `Reconcile`.
+Use it as the first argument to client calls so they can stop when reconciliation
+is canceled. The context can also carry tracing information and a logger.
+Starting a new `context.Background()` here would lose that information.
 
 The logging handle lets us log.  controller-runtime uses structured logging through a
 library called [logr](https://github.com/go-logr/logr).  As we'll see shortly,
@@ -87,6 +85,8 @@ logging works by attaching key-value pairs to a static message.  We can pre-assi
 some pairs at the top of our reconcile method to have those attached to all log
 lines in this reconciler.
 */
+
+// Reconcile handles a request for a CronJob.
 func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	_ = logf.FromContext(ctx)
 
@@ -104,6 +104,7 @@ we'll use this to mark that we care about related objects as well.
 
 */
 
+// SetupWithManager registers the CronJob controller with the manager.
 func (r *CronJobReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&batchv1.CronJob{}).

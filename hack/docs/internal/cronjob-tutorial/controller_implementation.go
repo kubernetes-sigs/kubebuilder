@@ -34,7 +34,6 @@ const controllerImport = `import (
 	"github.com/robfig/cron"
 	kbatch "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -116,15 +115,8 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	*/
 	var cronJob batchv1.CronJob
 	if err := r.Get(ctx, req.NamespacedName, &cronJob); err != nil {
-		if apierrors.IsNotFound(err) {
-			// If the custom resource is not found then it usually means that it was deleted or not created
-			// In this way, we will stop the reconciliation
-			log.Info("CronJob resource not found. Ignoring since object must be deleted")
-			return ctrl.Result{}, nil
-		}
-		// Error reading the object - requeue the request.
-		log.Error(err, "Failed to get CronJob")
-		return ctrl.Result{}, err
+		// A deleted CronJob needs no further work. The controller logs other errors and retries.
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
 	// Initialize status conditions if not yet present
@@ -136,8 +128,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 			Message: "Starting reconciliation",
 		})
 		if err := r.Status().Update(ctx, &cronJob); err != nil {
-			log.Error(err, "Failed to update CronJob status")
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("update CronJob status: %w", err)
 		}
 
 		/*
@@ -153,8 +144,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		cluster state and avoid unnecessary conflicts and requeues.
 		*/
 		if err := r.Get(ctx, req.NamespacedName, &cronJob); err != nil {
-			log.Error(err, "Failed to re-fetch CronJob")
-			return ctrl.Result{}, err
+			return ctrl.Result{}, fmt.Errorf("refresh CronJob: %w", err)
 		}
 	}
 
@@ -167,15 +157,13 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	*/
 	var childJobs kbatch.JobList
 	if err := r.List(ctx, &childJobs, client.InNamespace(req.Namespace), client.MatchingFields{jobOwnerKey: req.Name}); err != nil {
-		log.Error(err, "unable to list child Jobs")
 		/*
 		Before updating, ensure we have the latest state of the resource to avoid
 		conflict errors (e.g. "the object has been modified") that would re-trigger
 		the reconcile loop.
 		*/
 		if fetchErr := r.Get(ctx, req.NamespacedName, &cronJob); fetchErr != nil {
-			log.Error(fetchErr, "Failed to re-fetch CronJob")
-			return ctrl.Result{}, fetchErr
+			return ctrl.Result{}, fmt.Errorf("list child Jobs: %w (refresh CronJob: %w)", err, fetchErr)
 		}
 		// Update status condition to reflect the error
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
@@ -187,7 +175,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		if statusErr := r.Status().Update(ctx, &cronJob); statusErr != nil {
 			log.Error(statusErr, "Failed to update CronJob status")
 		}
-		return ctrl.Result{}, err
+		return ctrl.Result{}, fmt.Errorf("list child Jobs: %w", err)
 	}
 
 	/*
@@ -270,7 +258,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		// the active jobs themselves.
 		scheduledTimeForJob, err := getScheduledTimeForJob(&job)
 		if err != nil {
-			log.Error(err, "unable to parse schedule time for child job", "job", &job)
+			log.Error(err, "Failed to parse scheduled time for Job", "job", job.Name)
 			continue
 		}
 		if scheduledTimeForJob != nil {
@@ -289,7 +277,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	for _, activeJob := range activeJobs {
 		jobRef, err := ref.GetReference(r.Scheme, activeJob)
 		if err != nil {
-			log.Error(err, "unable to make reference to active job", "job", activeJob)
+			log.Error(err, "Failed to get a reference to the active Job", "job", activeJob.Name)
 			continue
 		}
 		cronJob.Status.Active = append(cronJob.Status.Active, *jobRef)
@@ -301,7 +289,8 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		and attach key-value pairs with the extra information.  This makes it easier to
 		filter and query log lines.
 	*/
-	log.V(1).Info("job count", "active jobs", len(activeJobs), "successful jobs", len(successfulJobs), "failed jobs", len(failedJobs))
+	log.V(1).Info("Counted child Jobs", "activeJobs", len(activeJobs),
+		"successfulJobs", len(successfulJobs), "failedJobs", len(failedJobs))
 
 	// Check if CronJob is suspended
 	isSuspended := cronJob.Spec.Suspend != nil && *cronJob.Spec.Suspend
@@ -365,8 +354,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		with any other updates, and can have separate permissions.
 	*/
 	if err := r.Status().Update(ctx, &cronJob); err != nil {
-		log.Error(err, "unable to update CronJob status")
-		return ctrl.Result{}, err
+		return ctrl.Result{}, fmt.Errorf("update CronJob status: %w", err)
 	}
 
 	/*
@@ -405,9 +393,9 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 				break
 			}
 			if err := r.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
-				log.Error(err, "unable to delete old failed job", "job", job)
-			} else {
-				log.V(1).Info("deleted old failed job", "job", job)
+				log.Error(err, "Failed to delete old failed Job", "job", job.Name)
+			} else if err == nil {
+				log.V(1).Info("Deleted old failed Job", "job", job.Name)
 			}
 		}
 	}
@@ -436,9 +424,9 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 				break
 			}
 			if err := r.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
-				log.Error(err, "unable to delete old successful job", "job", job)
-			} else {
-				log.V(1).Info("deleted old successful job", "job", job)
+				log.Error(err, "Failed to delete old successful Job", "job", job.Name)
+			} else if err == nil {
+				log.V(1).Info("Deleted old successful Job", "job", job.Name)
 			}
 		}
 	}
@@ -451,7 +439,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	*/
 
 	if cronJob.Spec.Suspend != nil && *cronJob.Spec.Suspend {
-		log.V(1).Info("cronjob suspended, skipping")
+		log.V(1).Info("Skipped suspended CronJob")
 		return ctrl.Result{}, nil
 	}
 
@@ -520,7 +508,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 			starts++
 			if starts > 100 {
 				// We can't get the most recent times so just return an empty slice
-				return time.Time{}, time.Time{}, fmt.Errorf("Too many missed start times (> 100). Set or decrease .spec.startingDeadlineSeconds or check clock skew.") //nolint:staticcheck
+				return time.Time{}, time.Time{}, fmt.Errorf("too many missed start times (> 100). Set or decrease .spec.startingDeadlineSeconds or check clock skew")
 			}
 		}
 		return lastMissed, sched.Next(now), nil
@@ -531,10 +519,9 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	// jobs at (or anything we missed).
 	missedRun, nextRun, err := getNextSchedule(&cronJob, r.Now())
 	if err != nil {
-		log.Error(err, "unable to figure out CronJob schedule")
+		log.Error(err, "Failed to determine the next CronJob run")
 		if fetchErr := r.Get(ctx, req.NamespacedName, &cronJob); fetchErr != nil {
-			log.Error(fetchErr, "Failed to re-fetch CronJob")
-			return ctrl.Result{}, fetchErr
+			return ctrl.Result{}, fmt.Errorf("refresh CronJob: %w", fetchErr)
 		}
 		// Update status condition to reflect the schedule error
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
@@ -556,7 +543,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		out if we actually need to run.
 	*/
 	scheduledResult := ctrl.Result{RequeueAfter: nextRun.Sub(r.Now())} // save this so we can re-use it elsewhere
-	log = log.WithValues("now", r.Now(), "next run", nextRun)
+	log = log.WithValues("now", r.Now(), "nextRun", nextRun)
 
 	/*
 		### 6: Run a new job if it's on schedule, not past the deadline, and not blocked by our concurrency policy
@@ -564,21 +551,20 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		If we've missed a run, and we're still within the deadline to start it, we'll need to run a job.
 	*/
 	if missedRun.IsZero() {
-		log.V(1).Info("no upcoming scheduled times, sleeping until next")
+		log.V(1).Info("Found no missed CronJob runs")
 		return scheduledResult, nil
 	}
 
 	// make sure we're not too late to start the run
-	log = log.WithValues("current run", missedRun)
+	log = log.WithValues("currentRun", missedRun)
 	tooLate := false
 	if cronJob.Spec.StartingDeadlineSeconds != nil {
 		tooLate = missedRun.Add(time.Duration(*cronJob.Spec.StartingDeadlineSeconds) * time.Second).Before(r.Now())
 	}
 	if tooLate {
-		log.V(1).Info("missed starting deadline for last run, sleeping till next")
+		log.V(1).Info("Missed the start deadline for the CronJob run")
 		if fetchErr := r.Get(ctx, req.NamespacedName, &cronJob); fetchErr != nil {
-			log.Error(fetchErr, "Failed to re-fetch CronJob")
-			return ctrl.Result{}, fetchErr
+			return ctrl.Result{}, fmt.Errorf("refresh CronJob: %w", fetchErr)
 		}
 		// Update status condition to reflect missed deadline
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
@@ -601,7 +587,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	// figure out how to run this job -- concurrency policy might forbid us from running
 	// multiple at the same time...
 	if cronJob.Spec.ConcurrencyPolicy == batchv1.ForbidConcurrent && len(activeJobs) > 0 {
-		log.V(1).Info("concurrency policy blocks concurrent runs, skipping", "num active", len(activeJobs))
+		log.V(1).Info("Skipped concurrent CronJob run", "activeJobs", len(activeJobs))
 		return scheduledResult, nil
 	}
 
@@ -610,8 +596,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		for _, activeJob := range activeJobs {
 			// we don't care if the job was already deleted
 			if err := r.Delete(ctx, activeJob, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
-				log.Error(err, "unable to delete active job", "job", activeJob)
-				return ctrl.Result{}, err
+				return ctrl.Result{}, fmt.Errorf("delete active Job %s: %w", activeJob.Name, err)
 			}
 		}
 	}
@@ -658,7 +643,7 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 	// actually make the job...
 	job, err := constructJobForCronJob(&cronJob, missedRun)
 	if err != nil {
-		log.Error(err, "unable to construct job from template")
+		log.Error(err, "Failed to construct Job from CronJob template")
 		// don't retry immediately; this failure occurred while constructing the Job.
 		// we'll reconcile again at the next scheduled run, and updates to the CronJob
 		// can also trigger reconciliation sooner
@@ -667,10 +652,8 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 
 	// ...and create it on the cluster
 	if err := r.Create(ctx, job); err != nil {
-		log.Error(err, "unable to create Job for CronJob", "job", job)
 		if fetchErr := r.Get(ctx, req.NamespacedName, &cronJob); fetchErr != nil {
-			log.Error(fetchErr, "Failed to re-fetch CronJob")
-			return ctrl.Result{}, fetchErr
+			return ctrl.Result{}, fmt.Errorf("create Job %s: %w (refresh CronJob: %w)", job.Name, err, fetchErr)
 		}
 		// Update status condition to reflect the error
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
@@ -682,14 +665,13 @@ const controllerReconcileLogic = `log := logf.FromContext(ctx)
 		if statusErr := r.Status().Update(ctx, &cronJob); statusErr != nil {
 			log.Error(statusErr, "Failed to update CronJob status")
 		}
-		return ctrl.Result{}, err
+		return ctrl.Result{}, fmt.Errorf("create Job %s: %w", job.Name, err)
 	}
 
-	log.V(1).Info("created Job for CronJob run", "job", job)
+	log.V(1).Info("Created Job for CronJob run", "job", job.Name)
 
 	if fetchErr := r.Get(ctx, req.NamespacedName, &cronJob); fetchErr != nil {
-		log.Error(fetchErr, "Failed to re-fetch CronJob")
-		return ctrl.Result{}, fetchErr
+		return ctrl.Result{}, fmt.Errorf("refresh CronJob: %w", fetchErr)
 	}
 	// Update status condition to reflect successful job creation
 	meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{

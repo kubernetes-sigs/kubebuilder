@@ -79,8 +79,9 @@ Now, define the values that each instance of your Memcached resource on the clus
 the configuration allows setting the number of instances with the following:
 
 ```go
+// MemcachedSpec defines the desired state of Memcached.
 type MemcachedSpec struct {
-	...
+	// ...
 	// +kubebuilder:validation:Minimum=0
 	// +required
 	Size *int32 `json:"size,omitempty"`
@@ -189,7 +190,7 @@ reconcile App {
     // Then, requeue the reconciliation to ensure the desired state is reached
     return reconcile.Result{RequeueAfter: time.Minute}, nil
   }
-  ...
+  // ...
 
   // If at the end of the loop:
   // Everything executed successfully, and the reconcile can stop
@@ -224,54 +225,104 @@ return ctrl.Result{RequeueAfter: nextRun.Sub(r.Now())}, nil
 
 #### In the context of our example
 
-When you apply the sample Custom Resource (CR) to the cluster (i.e. `kubectl apply -f config/sample/cache_v1alpha1_memcached.yaml`),
+When you apply the sample Custom Resource (CR) to the cluster with `kubectl apply -f config/samples/cache_v1alpha1_memcached.yaml`,
 ensure that the controller creates a Deployment for the Memcached image and that it matches the number of replicas you define in the CR.
 
-To achieve this, first implement an operation that checks whether the Deployment for the Memcached instance already exists on the cluster.
-If it does not, the controller creates the Deployment accordingly. Therefore, our reconciliation process must include an operation to ensure that
-this desired state is consistently maintained. This operation would involve:
+Look up the Deployment by the name and namespace of the Memcached resource.
+Create it only when the API returns a not-found error. Use `fmt.Errorf` with `%w`
+to describe the failed operation and preserve the original error. The controller
+logs errors returned by `Reconcile` and retries the request.
 
 ```go
-	// Check if the deployment already exists, if not create a new one
-	found := &appsv1.Deployment{}
-	err = r.Get(ctx, types.NamespacedName{Name: memcached.Name, Namespace: memcached.Namespace}, found)
-	if err != nil && apierrors.IsNotFound(err) {
-		// Define a new deployment
-		dep := r.deploymentForMemcached()
-		// Create the Deployment on the cluster
-		if err = r.Create(ctx, dep); err != nil {
-            log.Error(err, "Failed to create new Deployment",
-            "Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
-            return ctrl.Result{}, err
+// Reconcile ensures that a Deployment exists for the Memcached resource.
+func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    log := logf.FromContext(ctx)
+
+    // Fetch the Memcached resource that triggered reconciliation.
+    memcached := &cachev1alpha1.Memcached{}
+    err := r.Get(ctx, req.NamespacedName, memcached)
+    if err != nil {
+        return ctrl.Result{}, client.IgnoreNotFound(err)
+    }
+    // ... Initialize the status if needed.
+
+    // Check whether the Deployment already exists.
+    found := &appsv1.Deployment{}
+    err = r.Get(ctx, types.NamespacedName{Name: memcached.Name, Namespace: memcached.Namespace}, found)
+    if apierrors.IsNotFound(err) {
+        // Define a new Deployment from the Memcached resource.
+        dep, err := r.deploymentForMemcached(memcached)
+        if err != nil {
+            return ctrl.Result{}, fmt.Errorf("define Deployment: %w", err)
         }
-		...
-	}
+
+        // Create the Deployment on the cluster.
+        if err := r.Create(ctx, dep); err != nil {
+            return ctrl.Result{}, fmt.Errorf("create Deployment %s: %w", dep.Name, err)
+        }
+        log.Info("Created Deployment", "deployment", dep.Name)
+
+        // Requeue to check the Deployment after the cluster processes the request.
+        return ctrl.Result{RequeueAfter: time.Minute}, nil
+    }
+    if err != nil {
+        return ctrl.Result{}, fmt.Errorf("get Deployment: %w", err)
+    }
+
+    // ... Reconcile the replica count and update the status.
+    return ctrl.Result{}, nil
+}
 ```
 
 Next, note that the `deploymentForMemcached()` function needs to define and return the Deployment that should be
 created on the cluster. This function should construct the Deployment object with the necessary
-specifications, as demonstrated in the following example:
+specifications. The example uses the `memcachedContainerName` constant from the
+generated controller. Keep the Pod and container security settings shown in the full
+controller below.
 
 ```go
+func (r *MemcachedReconciler) deploymentForMemcached(
+    memcached *cachev1alpha1.Memcached) (*appsv1.Deployment, error) {
+    image := "memcached:1.6.26-alpine3.19"
+
     dep := &appsv1.Deployment{
-		Spec: appsv1.DeploymentSpec{
-			Replicas: &replicas,
-			Template: corev1.PodTemplateSpec{
-				Spec: corev1.PodSpec{
-					Containers: []corev1.Container{{
-						Image:           "memcached:1.6.26-alpine3.19",
-						Name:            "memcached",
-						ImagePullPolicy: corev1.PullIfNotPresent,
-						Ports: []corev1.ContainerPort{{
-							ContainerPort: 11211,
-							Name:          "memcached",
-						}},
-						Command: []string{"memcached", "--memory-limit=64", "-o", "modern", "-v"},
-					}},
-				},
-			},
-		},
-	}
+        ObjectMeta: metav1.ObjectMeta{
+            Name:      memcached.Name,
+            Namespace: memcached.Namespace,
+        },
+        Spec: appsv1.DeploymentSpec{
+            Replicas: memcached.Spec.Size,
+            Selector: &metav1.LabelSelector{
+                MatchLabels: map[string]string{"app.kubernetes.io/name": "project"},
+            },
+            Template: corev1.PodTemplateSpec{
+                ObjectMeta: metav1.ObjectMeta{
+                    Labels: map[string]string{"app.kubernetes.io/name": "project"},
+                },
+                Spec: corev1.PodSpec{
+                    // ... Keep the Pod security context.
+                    Containers: []corev1.Container{{
+                        Image:           image,
+                        Name:            memcachedContainerName,
+                        ImagePullPolicy: corev1.PullIfNotPresent,
+                        // ... Keep the container security context.
+                        Ports: []corev1.ContainerPort{{
+                            ContainerPort: 11211,
+                            Name:          memcachedContainerName,
+                        }},
+                        Command: []string{"memcached", "--memory-limit=64", "-o", "modern", "-v"},
+                    }},
+                },
+            },
+        },
+    }
+
+    // Set the owner reference so Deployment changes trigger reconciliation.
+    if err := ctrl.SetControllerReference(memcached, dep, r.Scheme); err != nil {
+        return nil, err
+    }
+    return dep, nil
+}
 ```
 
 Additionally, implement a mechanism to verify that the number of Memcached replicas
@@ -279,19 +330,25 @@ on the cluster matches the desired count specified in the Custom Resource (CR). 
 discrepancy, the reconciliation must update the cluster to ensure consistency. This means that
 whenever you create or update a CR of the Memcached Kind on the cluster, the controller will
 continuously reconcile the state until the actual number of replicas matches the desired count.
-The following example illustrates this process:
+In `Reconcile`, add this check after the successful Deployment lookup and
+before the final status update.
 
 ```go
-	...
-	size := memcached.Spec.Size
-	if *found.Spec.Replicas != size {
-		found.Spec.Replicas = &size
-		if err = r.Update(ctx, found); err != nil {
-			log.Error(err, "Failed to update Deployment",
-				"Deployment.Namespace", found.Namespace, "Deployment.Name", found.Name)
-            return ctrl.Result{}, err
-        }
-    ...
+// ...
+// Use zero replicas if the Memcached resource does not specify a size.
+var desiredReplicas int32
+if memcached.Spec.Size != nil {
+    desiredReplicas = *memcached.Spec.Size
+}
+// Update the Deployment only when the replica count differs from the desired size.
+if found.Spec.Replicas == nil || *found.Spec.Replicas != desiredReplicas {
+    found.Spec.Replicas = new(desiredReplicas)
+    if err := r.Update(ctx, found); err != nil {
+        return ctrl.Result{}, fmt.Errorf("update Deployment %s: %w", found.Name, err)
+    }
+    log.Info("Updated Deployment replica count", "deployment", found.Name, "replicas", desiredReplicas)
+}
+// ...
 ```
 
 Now, you can review the complete controller responsible for managing Custom Resources of the
@@ -319,20 +376,18 @@ Notice how you configure the Manager to monitor events such as the creation, upd
 as well as any changes to the Deployment that the controller manages and owns:
 
 ```go
-// SetupWithManager sets up the controller with the Manager.
-// The Deployment is also watched to ensure its
-// desired state in the cluster.
+// SetupWithManager watches Memcached resources and their Deployments.
 func (r *MemcachedReconciler) SetupWithManager(mgr ctrl.Manager) error {
     return ctrl.NewControllerManagedBy(mgr).
-		// Watch the Memcached Custom Resource and trigger reconciliation whenever it
-		//when you create, update, or delete it
-		For(&cachev1alpha1.Memcached{}).
-		// Watch the Deployment managed by the Memcached controller. If any changes occur to the Deployment
-        // owned and managed by this controller, it triggers reconciliation, ensuring that the cluster
-        // state aligns with the desired state.
-		Owns(&appsv1.Deployment{}).
-		Complete(r)
-    }
+        // Watch the Memcached custom resource. Creating, updating or deleting
+        // a Memcached object triggers reconciliation for that object.
+        For(&cachev1alpha1.Memcached{}).
+        // Watch Deployments owned by a Memcached object. If a Deployment
+        // changes or is deleted, reconcile its owner to restore the desired state.
+        Owns(&appsv1.Deployment{}).
+        Named("memcached").
+        Complete(r)
+}
 ```
 
 #### But, how does the manager know which resources are owned by it?
@@ -343,11 +398,20 @@ Deployment running the Memcached instance is changed. For example,
 if someone accidentally deletes the Deployment or changes the number of replicas, trigger
 the reconciliation to ensure that it returns to the desired state.
 
-The Manager knows which Deployment to observe because you set the `ownerRef` (Owner Reference):
+The `Owns` watch uses the Deployment's owner reference to find the Memcached
+resource to reconcile. In `deploymentForMemcached()`, set the owner reference
+before returning the Deployment.
 
 ```go
-if err := ctrl.SetControllerReference(memcached, dep, r.Scheme); err != nil {
-    return nil, err
+func (r *MemcachedReconciler) deploymentForMemcached(
+    memcached *cachev1alpha1.Memcached) (*appsv1.Deployment, error) {
+    // ... Build the Deployment as shown above.
+
+    // Set the Memcached resource as the controller owner of the Deployment.
+    if err := ctrl.SetControllerReference(memcached, dep, r.Scheme); err != nil {
+        return nil, err
+    }
+    return dep, nil
 }
 ```
 

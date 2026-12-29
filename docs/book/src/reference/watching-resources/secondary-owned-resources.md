@@ -24,24 +24,25 @@ Controller-runtime provides the [controllerutil.SetControllerReference][cr-owner
 
 ### Setting the owner reference
 
+This example uses a `Busybox` API with an `int32` field for `spec.size` and an
+`int32` field for `status.availableReplicas`.
+
 Below, create the `Deployment` and set the Owner reference between the `Busybox` custom resource and the `Deployment` using `controllerutil.SetControllerReference()`.
 
 ```go
 // deploymentForBusybox returns a Deployment object for Busybox
-func (r *BusyboxReconciler) deploymentForBusybox(busybox *examplecomv1alpha1.Busybox) *appsv1.Deployment {
-    replicas := busybox.Spec.Size
-
+func (r *BusyboxReconciler) deploymentForBusybox(busybox *examplecomv1alpha1.Busybox) (*appsv1.Deployment, error) {
     dep := &appsv1.Deployment{
         ObjectMeta: metav1.ObjectMeta{
             Name:      busybox.Name,
             Namespace: busybox.Namespace,
         },
         Spec: appsv1.DeploymentSpec{
-            Replicas: &replicas,
+            Replicas: new(busybox.Spec.Size),
             Selector: &metav1.LabelSelector{
                 MatchLabels: map[string]string{"app": busybox.Name},
             },
-            Template: metav1.PodTemplateSpec{
+            Template: corev1.PodTemplateSpec{
                 ObjectMeta: metav1.ObjectMeta{
                     Labels: map[string]string{"app": busybox.Name},
                 },
@@ -59,8 +60,10 @@ func (r *BusyboxReconciler) deploymentForBusybox(busybox *examplecomv1alpha1.Bus
 
     // Set the ownerRef for the Deployment, ensuring that the Deployment
     // is deleted when the Busybox CR is deleted.
-    controllerutil.SetControllerReference(busybox, dep, r.Scheme)
-    return dep
+    if err := controllerutil.SetControllerReference(busybox, dep, r.Scheme); err != nil {
+        return nil, err
+    }
+    return dep, nil
 }
 ```
 
@@ -80,45 +83,42 @@ is scaled back to 1 replica.
 ```go
 // Reconcile handles the main reconciliation loop for Busybox and the Deployment
 func (r *BusyboxReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-    log := logf.FromContext(ctx)
+    log := ctrl.LoggerFrom(ctx)
 
-    // Fetch the Busybox instance
+    // The Busybox resource may have been deleted after the request was queued.
     busybox := &examplecomv1alpha1.Busybox{}
     if err := r.Get(ctx, req.NamespacedName, busybox); err != nil {
-        if apierrors.IsNotFound(err) {
-            log.Info("Busybox resource not found. Ignoring since it must be deleted")
-            return ctrl.Result{}, nil
-        }
-        log.Error(err, "Failed to get Busybox")
-        return ctrl.Result{}, err
+        return ctrl.Result{}, client.IgnoreNotFound(err)
     }
 
     // Check if the Deployment already exists, if not create a new one
     found := &appsv1.Deployment{}
     err := r.Get(ctx, types.NamespacedName{Name: busybox.Name, Namespace: busybox.Namespace}, found)
-    if err != nil && apierrors.IsNotFound(err) {
-        // Define a new Deployment
-        dep := r.deploymentForBusybox(busybox)
-        log.Info("Creating a new Deployment", "Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
-        if err := r.Create(ctx, dep); err != nil {
-            log.Error(err, "Failed to create new Deployment", "Deployment.Namespace", dep.Namespace, "Deployment.Name", dep.Name)
-            return ctrl.Result{}, err
+    if apierrors.IsNotFound(err) {
+        // Define a new Deployment and set its owner reference.
+        dep, err := r.deploymentForBusybox(busybox)
+        if err != nil {
+            return ctrl.Result{}, fmt.Errorf("define Deployment: %w", err)
         }
+        if err := r.Create(ctx, dep); err != nil {
+            return ctrl.Result{}, fmt.Errorf("create Deployment %s: %w", dep.Name, err)
+        }
+        log.Info("Created Deployment", "deployment", dep.Name)
         // Requeue the request to ensure the Deployment is created
         return ctrl.Result{RequeueAfter: time.Minute}, nil
-    } else if err != nil {
-        log.Error(err, "Failed to get Deployment")
-        return ctrl.Result{}, err
+    }
+    if err != nil {
+        return ctrl.Result{}, fmt.Errorf("get Deployment: %w", err)
     }
 
     // Ensure the Deployment size matches the desired state
     size := busybox.Spec.Size
-    if *found.Spec.Replicas != size {
-        found.Spec.Replicas = &size
+    if found.Spec.Replicas == nil || *found.Spec.Replicas != size {
+        found.Spec.Replicas = new(size)
         if err := r.Update(ctx, found); err != nil {
-            log.Error(err, "Failed to update Deployment size", "Deployment.Namespace", found.Namespace, "Deployment.Name", found.Name)
-            return ctrl.Result{}, err
+            return ctrl.Result{}, fmt.Errorf("update Deployment %s: %w", found.Name, err)
         }
+        log.Info("Updated Deployment replica count", "deployment", found.Name, "replicas", size)
         // Requeue to ensure the correct state is achieved
         return ctrl.Result{RequeueAfter: time.Minute}, nil
     }
@@ -126,8 +126,7 @@ func (r *BusyboxReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
     // Update Busybox status to reflect that the Deployment is available
     busybox.Status.AvailableReplicas = found.Status.AvailableReplicas
     if err := r.Status().Update(ctx, busybox); err != nil {
-        log.Error(err, "Failed to update Busybox status")
-        return ctrl.Result{}, err
+        return ctrl.Result{}, fmt.Errorf("update Busybox status: %w", err)
     }
 
     return ctrl.Result{}, nil

@@ -19,12 +19,11 @@ First, we start out with some standard imports.
 As before, we need the core controller-runtime library, as well as
 the client package, and the package for our API types.
 */
-package controllers
+package controller
 
 import (
 	"context"
 
-	"k8s.io/kubernetes/pkg/apis/batch"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -46,15 +45,14 @@ By default, kubebuilder will include the RBAC rules necessary to update finalize
 The code snippet below shows skeleton code for implementing a finalizer.
 */
 
+// Reconcile manages the CronJob and its external resources.
 func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := r.Log.WithValues("cronjob", req.NamespacedName)
+	log := ctrl.LoggerFrom(ctx)
 
 	cronJob := &batchv1.CronJob{}
 	if err := r.Get(ctx, req.NamespacedName, cronJob); err != nil {
-		log.Error(err, "unable to fetch CronJob")
-		// we'll ignore not-found errors, since they can't be fixed by an immediate
-		// requeue (we'll need to wait for a new notification), and we can get them
-		// on deleted requests.
+		// The CronJob may have been deleted after the request was queued.
+		// Ignore NotFound. The controller logs other errors and retries.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
@@ -62,7 +60,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	myFinalizerName := "batch.tutorial.kubebuilder.io/finalizer"
 
 	// examine DeletionTimestamp to determine if object is under deletion
-	if cronJob.ObjectMeta.DeletionTimestamp.IsZero() {
+	if cronJob.DeletionTimestamp.IsZero() {
 		// The object is not being deleted, so if it does not have our finalizer,
 		// then let's add the finalizer and update the object. This is equivalent
 		// to registering our finalizer.
@@ -71,12 +69,13 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			if err := r.Update(ctx, cronJob); err != nil {
 				return ctrl.Result{}, err
 			}
+			log.V(1).Info("Added finalizer to CronJob", "finalizer", myFinalizerName)
 		}
 	} else {
 		// The object is being deleted
 		if controllerutil.ContainsFinalizer(cronJob, myFinalizerName) {
 			// our finalizer is present, so let's handle any external dependency
-			if err := r.deleteExternalResources(cronJob); err != nil {
+			if err := r.deleteExternalResources(ctx, cronJob); err != nil {
 				// if fail to delete the external dependency here, return with error
 				// so that it can be retried.
 				return ctrl.Result{}, err
@@ -87,6 +86,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			if err := r.Update(ctx, cronJob); err != nil {
 				return ctrl.Result{}, err
 			}
+			log.V(1).Info("Removed finalizer from CronJob", "finalizer", myFinalizerName)
 		}
 
 		// Stop reconciliation as the item is being deleted
@@ -98,10 +98,9 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	return ctrl.Result{}, nil
 }
 
-func (r *Reconciler) deleteExternalResources(cronJob *batch.CronJob) error {
-	//
-	// delete any external resources associated with the cronJob
-	//
-	// Ensure that delete implementation is idempotent and safe to invoke
-	// multiple times for same object.
+func (r *CronJobReconciler) deleteExternalResources(ctx context.Context, cronJob *batchv1.CronJob) error {
+	// Delete any external resources associated with this CronJob.
+	// Make deletion idempotent. Reconciliation can retry after a partial failure,
+	// so deleting a resource that is already gone should succeed.
+	return nil
 }

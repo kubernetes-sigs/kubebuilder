@@ -425,9 +425,8 @@ This sets up `v1` as the **hub** with both `v2` and `v1alpha1` as **spokes**.
 
 **What you need to implement:**
 
-The command generates method stubs that you'll fill in during Step 4:
-- **Hub version**: Implement `Hub()` method (usually just a marker)
-- **Spoke versions**: Implement `ConvertTo(hub)` and `ConvertFrom(hub)` methods with your conversion logic
+The scaffold adds the marker method `Hub()` and `// +kubebuilder:storageversion` to the hub version.
+Keep one storage marker for the resource. Implement both conversion methods on each spoke in Step 4.
 
 See the [Multi-Version Tutorial][multiversion-tutorial] for comprehensive guidance on implementing the conversion logic.
 

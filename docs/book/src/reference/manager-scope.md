@@ -127,15 +127,25 @@ Managers can watch multiple specific namespaces using comma-separated values in 
 - Uses the same `setupCacheNamespaces` helper function
 - Same code as single-namespace mode (KISS principle)
 
-**Example:**
+To run the manager locally, pass the namespace list to `make run`.
 
 ```bash
-# Deploy manager to watch multiple namespaces
-export WATCH_NAMESPACE=namespace1,namespace2,namespace3
-kubectl apply -f dist/install.yaml
+WATCH_NAMESPACE=namespace1,namespace2,namespace3 make run
 ```
 
-The `setupCacheNamespaces` helper function automatically handles both single and multiple namespaces without conditional logic.
+When you deploy the manager, the generated Deployment reads its own namespace
+from the Pod by default. In `config/manager/manager.yaml`, replace the
+`valueFrom` field for `WATCH_NAMESPACE` with a comma-separated `value`.
+Keep the other environment variables. Grant the manager access to each namespace
+before deploying it.
+
+```yaml
+env:
+  - name: WATCH_NAMESPACE
+    value: "namespace1,namespace2,namespace3"
+```
+
+The `setupCacheNamespaces` helper handles both single and multiple namespaces.
 
 <aside class="note" role="note">
 <p class="note-title">Example</p>

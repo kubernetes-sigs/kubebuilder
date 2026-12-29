@@ -83,7 +83,7 @@ often leading to unintended results.
 // MutatingWebhookConfiguration allows for modification of objects.
 // However, direct modification of the status might result in unexpected behavior.
 type MutatingWebhookConfiguration struct {
-    ...
+    // ...
 }
 ```
 
@@ -95,12 +95,15 @@ identifies a new instance of its managed resource, primarily through a watch mec
 to assign an initial status to that resource.
 
 ```go
-// Custom controller's reconcile function might look something like this:
-func (r *ReconcileMyResource) Reconcile(request reconcile.Request) (reconcile.Result, error) {
+// Reconcile initializes the status of a new resource.
+func (r *MyResourceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    // Fetch the instance and check whether it needs an initial status.
     // ...
-    // Upon discovering a new instance, set the initial status
+    // Upon discovering a new instance, set the initial status.
     instance.Status = SomeInitialStatus
     // ...
+    // Persist the initial status through the status subresource.
+    return ctrl.Result{}, r.Status().Update(ctx, instance)
 }
 ```
 

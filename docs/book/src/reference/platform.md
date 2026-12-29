@@ -88,46 +88,54 @@ affinity:
           - ppc64le
           - s390x
         - key: kubernetes.io/os
-            operator: In
-            values:
-              - linux
+          operator: In
+          values:
+          - linux
 ```
 
 **Golang Example**
 
 ```go
-Template: corev1.PodTemplateSpec{
-    ...
-    Spec: corev1.PodSpec{
-        Affinity: &corev1.Affinity{
-            NodeAffinity: &corev1.NodeAffinity{
-                RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
-                    NodeSelectorTerms: []corev1.NodeSelectorTerm{
-                        {
-                            MatchExpressions: []corev1.NodeSelectorRequirement{
+dep := &appsv1.Deployment{
+    // ...
+    Spec: appsv1.DeploymentSpec{
+        // ...
+        Template: corev1.PodTemplateSpec{
+            // ...
+            Spec: corev1.PodSpec{
+                Affinity: &corev1.Affinity{
+                    NodeAffinity: &corev1.NodeAffinity{
+                        RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+                            NodeSelectorTerms: []corev1.NodeSelectorTerm{
                                 {
-                                    Key:      "kubernetes.io/arch",
-                                    Operator: "In",
-                                    Values:   []string{"amd64"},
-                                },
-                                {
-                                    Key:      "kubernetes.io/os",
-                                    Operator: "In",
-                                    Values:   []string{"linux"},
+                                    MatchExpressions: []corev1.NodeSelectorRequirement{
+                                        {
+                                            Key:      "kubernetes.io/arch",
+                                            Operator: "In",
+                                            Values:   []string{"amd64", "arm64", "ppc64le", "s390x"},
+                                        },
+                                        {
+                                            Key:      "kubernetes.io/os",
+                                            Operator: "In",
+                                            Values:   []string{"linux"},
+                                        },
+                                    },
                                 },
                             },
                         },
                     },
                 },
+                SecurityContext: &corev1.PodSecurityContext{
+                    // ...
+                },
+                Containers: []corev1.Container{{
+                    // ...
+                }},
             },
         },
-        SecurityContext: &corev1.PodSecurityContext{
-            ...
-        },
-        Containers: []corev1.Container{{
-            ...
-        }},
     },
+}
+// ...
 ```
 
 <aside class="note" role="note">

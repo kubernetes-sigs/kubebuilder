@@ -238,13 +238,41 @@ Manager scope and CRD scope are independent:
 
 ## Version conversion and webhooks
 
-For namespace-scoped CRDs with multiple versions, conversion webhooks must account for namespace scope:
+A conversion webhook for a namespaced CRD must handle objects in any namespace.
+For example, if you have already created the `v1` and `v1beta1` APIs for Memcached,
+use `v1` as the hub and `v1beta1` as the spoke.
 
-```go
-//+kubebuilder:webhook:path=/convert,mutating=false,failurePolicy=fail,groups=cache.example.com,resources=memcacheds,verbs=create;update,versions=v1;v1beta1,name=cmemcached.kb.io,sideEffects=None,admissionReviewVersions=v1
+```bash
+kubebuilder create webhook --group cache --version v1 --kind Memcached --conversion --spoke v1beta1
+make manifests
 ```
 
-The webhook must handle conversion for resources in any namespace. See the [multi-version tutorial](../multiversion-tutorial/tutorial.md) for details.
+Check that the generated CRD marks only `v1` as the storage version. In both conversion methods,
+keep the generated copy of `ObjectMeta` to preserve the name and namespace.
+
+```go
+// ConvertTo converts this Memcached (v1beta1) to the hub version (v1).
+func (spoke *Memcached) ConvertTo(dstRaw conversion.Hub) error {
+    dst := dstRaw.(*cachev1.Memcached)
+    // ... Convert the spec and status fields.
+
+    // Copy metadata from the spoke to the hub to preserve the name and namespace.
+    dst.ObjectMeta = spoke.ObjectMeta
+    return nil
+}
+
+// ConvertFrom converts the hub version (v1) to this Memcached (v1beta1).
+func (spoke *Memcached) ConvertFrom(srcRaw conversion.Hub) error {
+    src := srcRaw.(*cachev1.Memcached)
+    // ... Convert the spec and status fields.
+
+    // Copy metadata from the hub to the spoke.
+    spoke.ObjectMeta = src.ObjectMeta
+    return nil
+}
+```
+
+See the [multi-version tutorial](../multiversion-tutorial/conversion.md) for the complete methods.
 
 ## Testing
 
