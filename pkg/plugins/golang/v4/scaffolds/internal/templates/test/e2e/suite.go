@@ -41,7 +41,6 @@ func (f *SuiteTest) SetTemplateDefaults() error {
 }
 
 var suiteTestTemplate = `//go:build e2e
-// +build e2e
 
 {{ .Boilerplate }}
 
