@@ -16,7 +16,6 @@ limitations under the License.
 package controller
 
 import (
-	"context"
 	"fmt"
 	"reflect"
 	"time"
@@ -24,8 +23,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
-	v1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -42,9 +41,7 @@ var _ = Describe("CronJob controller", func() {
 			testContainerImage = "test-image"
 		)
 
-		ctx := context.Background()
-
-		namespace := &v1.Namespace{
+		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      NamespaceName,
 				Namespace: NamespaceName,
@@ -54,10 +51,10 @@ var _ = Describe("CronJob controller", func() {
 		SetDefaultEventuallyTimeout(2 * time.Minute)
 		SetDefaultEventuallyPollingInterval(time.Second)
 
-		BeforeEach(func() {
+		BeforeEach(func(ctx SpecContext) {
 			By("Creating the Namespace to perform the tests")
-			err := k8sClient.Get(ctx, types.NamespacedName{Name: NamespaceName}, &v1.Namespace{})
-			if err != nil && errors.IsNotFound(err) {
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: NamespaceName}, &corev1.Namespace{})
+			if err != nil && apierrors.IsNotFound(err) {
 				err = k8sClient.Create(ctx, namespace)
 				Expect(err).NotTo(HaveOccurred())
 			}
@@ -68,7 +65,7 @@ var _ = Describe("CronJob controller", func() {
 			// The namespace will be cleaned up when the test suite finishes.
 		})
 
-		It("should initialize status conditions on first reconciliation", func() {
+		It("should initialize status conditions on first reconciliation", func(ctx SpecContext) {
 			cronJobName := fmt.Sprintf("test-cronjob-%d", GinkgoRandomSeed())
 			typeNamespacedName := types.NamespacedName{
 				Name:      cronJobName,
@@ -84,15 +81,15 @@ var _ = Describe("CronJob controller", func() {
 					Schedule: testSchedule,
 					JobTemplate: batchv1.JobTemplateSpec{
 						Spec: batchv1.JobSpec{
-							Template: v1.PodTemplateSpec{
-								Spec: v1.PodSpec{
-									Containers: []v1.Container{
+							Template: corev1.PodTemplateSpec{
+								Spec: corev1.PodSpec{
+									Containers: []corev1.Container{
 										{
 											Name:  testContainerName,
 											Image: testContainerImage,
 										},
 									},
-									RestartPolicy: v1.RestartPolicyOnFailure,
+									RestartPolicy: corev1.RestartPolicyOnFailure,
 								},
 							},
 						},
@@ -112,7 +109,7 @@ var _ = Describe("CronJob controller", func() {
 			Expect(k8sClient.Delete(ctx, cronJob)).To(Succeed())
 		})
 
-		It("should set AllJobsCompleted condition when no active jobs exist", func() {
+		It("should set AllJobsCompleted condition when no active jobs exist", func(ctx SpecContext) {
 			cronJobName := fmt.Sprintf("test-cronjob-%d", GinkgoRandomSeed())
 			typeNamespacedName := types.NamespacedName{
 				Name:      cronJobName,
@@ -128,15 +125,15 @@ var _ = Describe("CronJob controller", func() {
 					Schedule: testSchedule,
 					JobTemplate: batchv1.JobTemplateSpec{
 						Spec: batchv1.JobSpec{
-							Template: v1.PodTemplateSpec{
-								Spec: v1.PodSpec{
-									Containers: []v1.Container{
+							Template: corev1.PodTemplateSpec{
+								Spec: corev1.PodSpec{
+									Containers: []corev1.Container{
 										{
 											Name:  testContainerName,
 											Image: testContainerImage,
 										},
 									},
-									RestartPolicy: v1.RestartPolicyOnFailure,
+									RestartPolicy: corev1.RestartPolicyOnFailure,
 								},
 							},
 						},
@@ -174,7 +171,7 @@ var _ = Describe("CronJob controller", func() {
 			Expect(k8sClient.Delete(ctx, cronJob)).To(Succeed())
 		})
 
-		It("should track active jobs and set JobsActive condition", func() {
+		It("should track active jobs and set JobsActive condition", func(ctx SpecContext) {
 			cronJobName := fmt.Sprintf("test-cronjob-%d", GinkgoRandomSeed())
 			typeNamespacedName := types.NamespacedName{
 				Name:      cronJobName,
@@ -190,15 +187,15 @@ var _ = Describe("CronJob controller", func() {
 					Schedule: testSchedule,
 					JobTemplate: batchv1.JobTemplateSpec{
 						Spec: batchv1.JobSpec{
-							Template: v1.PodTemplateSpec{
-								Spec: v1.PodSpec{
-									Containers: []v1.Container{
+							Template: corev1.PodTemplateSpec{
+								Spec: corev1.PodSpec{
+									Containers: []corev1.Container{
 										{
 											Name:  testContainerName,
 											Image: testContainerImage,
 										},
 									},
-									RestartPolicy: v1.RestartPolicyOnFailure,
+									RestartPolicy: corev1.RestartPolicyOnFailure,
 								},
 							},
 						},
@@ -215,15 +212,15 @@ var _ = Describe("CronJob controller", func() {
 					Namespace: NamespaceName,
 				},
 				Spec: batchv1.JobSpec{
-					Template: v1.PodTemplateSpec{
-						Spec: v1.PodSpec{
-							Containers: []v1.Container{
+					Template: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{
 								{
 									Name:  testContainerName,
 									Image: testContainerImage,
 								},
 							},
-							RestartPolicy: v1.RestartPolicyOnFailure,
+							RestartPolicy: corev1.RestartPolicyOnFailure,
 						},
 					},
 				},
@@ -270,7 +267,7 @@ var _ = Describe("CronJob controller", func() {
 			Expect(k8sClient.Delete(ctx, cronJob)).To(Succeed())
 		})
 
-		It("should set Degraded condition when jobs fail", func() {
+		It("should set Degraded condition when jobs fail", func(ctx SpecContext) {
 			cronJobName := fmt.Sprintf("test-cronjob-%d", GinkgoRandomSeed())
 			typeNamespacedName := types.NamespacedName{
 				Name:      cronJobName,
@@ -286,15 +283,15 @@ var _ = Describe("CronJob controller", func() {
 					Schedule: testSchedule,
 					JobTemplate: batchv1.JobTemplateSpec{
 						Spec: batchv1.JobSpec{
-							Template: v1.PodTemplateSpec{
-								Spec: v1.PodSpec{
-									Containers: []v1.Container{
+							Template: corev1.PodTemplateSpec{
+								Spec: corev1.PodSpec{
+									Containers: []corev1.Container{
 										{
 											Name:  testContainerName,
 											Image: testContainerImage,
 										},
 									},
-									RestartPolicy: v1.RestartPolicyOnFailure,
+									RestartPolicy: corev1.RestartPolicyOnFailure,
 								},
 							},
 						},
@@ -311,15 +308,15 @@ var _ = Describe("CronJob controller", func() {
 					Namespace: NamespaceName,
 				},
 				Spec: batchv1.JobSpec{
-					Template: v1.PodTemplateSpec{
-						Spec: v1.PodSpec{
-							Containers: []v1.Container{
+					Template: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{
 								{
 									Name:  testContainerName,
 									Image: testContainerImage,
 								},
 							},
-							RestartPolicy: v1.RestartPolicyOnFailure,
+							RestartPolicy: corev1.RestartPolicyOnFailure,
 						},
 					},
 				},
@@ -340,11 +337,11 @@ var _ = Describe("CronJob controller", func() {
 			failedJob.Status.Conditions = append(failedJob.Status.Conditions,
 				batchv1.JobCondition{
 					Type:   batchv1.JobFailureTarget,
-					Status: v1.ConditionTrue,
+					Status: corev1.ConditionTrue,
 				},
 				batchv1.JobCondition{
 					Type:   batchv1.JobFailed,
-					Status: v1.ConditionTrue,
+					Status: corev1.ConditionTrue,
 				})
 			Expect(k8sClient.Status().Update(ctx, failedJob)).To(Succeed())
 
@@ -375,7 +372,7 @@ var _ = Describe("CronJob controller", func() {
 			Expect(k8sClient.Delete(ctx, cronJob)).To(Succeed())
 		})
 
-		It("should prune old finished jobs by history limits", func() {
+		It("should prune old finished jobs by history limits", func(ctx SpecContext) {
 			cronJobName := fmt.Sprintf("test-cronjob-prune-%d", GinkgoRandomSeed())
 			typeNamespacedName := types.NamespacedName{
 				Name:      cronJobName,
@@ -395,15 +392,15 @@ var _ = Describe("CronJob controller", func() {
 					SuccessfulJobsHistoryLimit: &successfulJobsHistoryLimit,
 					JobTemplate: batchv1.JobTemplateSpec{
 						Spec: batchv1.JobSpec{
-							Template: v1.PodTemplateSpec{
-								Spec: v1.PodSpec{
-									Containers: []v1.Container{
+							Template: corev1.PodTemplateSpec{
+								Spec: corev1.PodSpec{
+									Containers: []corev1.Container{
 										{
 											Name:  testContainerName,
 											Image: testContainerImage,
 										},
 									},
-									RestartPolicy: v1.RestartPolicyOnFailure,
+									RestartPolicy: corev1.RestartPolicyOnFailure,
 								},
 							},
 						},
@@ -427,15 +424,15 @@ var _ = Describe("CronJob controller", func() {
 						Namespace: NamespaceName,
 					},
 					Spec: batchv1.JobSpec{
-						Template: v1.PodTemplateSpec{
-							Spec: v1.PodSpec{
-								Containers: []v1.Container{
+						Template: corev1.PodTemplateSpec{
+							Spec: corev1.PodSpec{
+								Containers: []corev1.Container{
 									{
 										Name:  testContainerName,
 										Image: testContainerImage,
 									},
 								},
-								RestartPolicy: v1.RestartPolicyOnFailure,
+								RestartPolicy: corev1.RestartPolicyOnFailure,
 							},
 						},
 					},
@@ -446,19 +443,19 @@ var _ = Describe("CronJob controller", func() {
 				finishedJob.Status.StartTime = startTime
 				finishedJob.Status.Conditions = []batchv1.JobCondition{{
 					Type:   conditionType,
-					Status: v1.ConditionTrue,
+					Status: corev1.ConditionTrue,
 				}}
 				if conditionType == batchv1.JobFailed {
 					finishedJob.Status.Conditions = append([]batchv1.JobCondition{{
 						Type:   batchv1.JobFailureTarget,
-						Status: v1.ConditionTrue,
+						Status: corev1.ConditionTrue,
 					}}, finishedJob.Status.Conditions...)
 				}
 				if conditionType == batchv1.JobComplete {
 					finishedJob.Status.CompletionTime = startTime
 					finishedJob.Status.Conditions = append([]batchv1.JobCondition{{
 						Type:   batchv1.JobSuccessCriteriaMet,
-						Status: v1.ConditionTrue,
+						Status: corev1.ConditionTrue,
 					}}, finishedJob.Status.Conditions...)
 				}
 				Expect(k8sClient.Status().Update(ctx, finishedJob)).To(Succeed())
@@ -480,7 +477,7 @@ var _ = Describe("CronJob controller", func() {
 			assertJobDeleted := func(g Gomega, job *batchv1.Job) {
 				found := &batchv1.Job{}
 				err := k8sClient.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, found)
-				g.Expect(errors.IsNotFound(err)).To(BeTrue())
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 			}
 			assertJobExists := func(g Gomega, job *batchv1.Job) {
 				found := &batchv1.Job{}
@@ -501,7 +498,7 @@ var _ = Describe("CronJob controller", func() {
 			Expect(k8sClient.Delete(ctx, cronJob)).To(Succeed())
 		})
 
-		It("should set Available=False when CronJob is suspended", func() {
+		It("should set Available=False when CronJob is suspended", func(ctx SpecContext) {
 			cronJobName := fmt.Sprintf("test-cronjob-%d", GinkgoRandomSeed())
 			typeNamespacedName := types.NamespacedName{
 				Name:      cronJobName,
@@ -517,15 +514,15 @@ var _ = Describe("CronJob controller", func() {
 					Schedule: testSchedule,
 					JobTemplate: batchv1.JobTemplateSpec{
 						Spec: batchv1.JobSpec{
-							Template: v1.PodTemplateSpec{
-								Spec: v1.PodSpec{
-									Containers: []v1.Container{
+							Template: corev1.PodTemplateSpec{
+								Spec: corev1.PodSpec{
+									Containers: []corev1.Container{
 										{
 											Name:  testContainerName,
 											Image: testContainerImage,
 										},
 									},
-									RestartPolicy: v1.RestartPolicyOnFailure,
+									RestartPolicy: corev1.RestartPolicyOnFailure,
 								},
 							},
 						},

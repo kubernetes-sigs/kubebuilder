@@ -190,16 +190,16 @@ const fragmentForDefaultFields = `
 
 const webhookTestCreateDefaultingFragment = `// TODO (user): Add logic for defaulting webhooks
 		// Example:
-		// It("Should apply defaults when a required field is empty", func() {
+		// It("Should apply defaults when a required field is empty", func(ctx SpecContext) {
 		//     By("simulating a scenario where defaults should be applied")
 		//     obj.SomeFieldWithDefault = ""
 		//     By("calling the Default method to apply defaults")
-		//     defaulter.Default(ctx, obj)
+		//     Expect(defaulter.Default(ctx, obj)).To(Succeed())
 		//     By("checking that the default values are set")
 		//     Expect(obj.SomeFieldWithDefault).To(Equal("default_value"))
 		// })`
 
-const webhookTestCreateDefaultingReplaceFragment = `It("Should apply defaults when a required field is empty", func() {
+const webhookTestCreateDefaultingReplaceFragment = `It("Should apply defaults when a required field is empty", func(ctx SpecContext) {
 			By("simulating a scenario where defaults should be applied")
 			obj.Spec.ConcurrencyPolicy = ""           // This should default to AllowConcurrent
 			obj.Spec.Suspend = nil                    // This should default to false
@@ -207,7 +207,7 @@ const webhookTestCreateDefaultingReplaceFragment = `It("Should apply defaults wh
 			obj.Spec.FailedJobsHistoryLimit = nil     // This should default to 1
 
 			By("calling the Default method to apply defaults")
-			_ = defaulter.Default(ctx, obj)
+			Expect(defaulter.Default(ctx, obj)).To(Succeed())
 
 			By("checking that the default values are set")
 			Expect(obj.Spec.ConcurrencyPolicy).To(Equal(batchv1.AllowConcurrent), "Expected ConcurrencyPolicy to default to AllowConcurrent")
@@ -216,7 +216,7 @@ const webhookTestCreateDefaultingReplaceFragment = `It("Should apply defaults wh
 			Expect(*obj.Spec.FailedJobsHistoryLimit).To(Equal(int32(1)), "Expected FailedJobsHistoryLimit to default to 1")
 		})
 
-		It("Should not overwrite fields that are already set", func() {
+		It("Should not overwrite fields that are already set", func(ctx SpecContext) {
 			By("setting fields that would normally get a default")
 			obj.Spec.ConcurrencyPolicy = batchv1.ForbidConcurrent
 			obj.Spec.Suspend = new(true)
@@ -224,7 +224,7 @@ const webhookTestCreateDefaultingReplaceFragment = `It("Should apply defaults wh
 			obj.Spec.FailedJobsHistoryLimit = new(int32(2))
 
 			By("calling the Default method to apply defaults")
-			_ = defaulter.Default(ctx, obj)
+			Expect(defaulter.Default(ctx, obj)).To(Succeed())
 			
 			By("checking that the fields were not overwritten")
 			Expect(obj.Spec.ConcurrencyPolicy).To(Equal(batchv1.ForbidConcurrent), "Expected ConcurrencyPolicy to retain its set value")
@@ -238,52 +238,52 @@ const webhookTestCreateDefaultingReplaceFragment = `It("Should apply defaults wh
 
 const webhookTestingValidatingTodoFragment = `// TODO (user): Add logic for validating webhooks
 		// Example:
-		// It("Should deny creation if a required field is missing", func() {
+		// It("Should deny creation if a required field is missing", func(ctx SpecContext) {
 		//     By("simulating an invalid creation scenario")
 		//     obj.SomeRequiredField = ""
 		//     Expect(validator.ValidateCreate(ctx, obj)).Error().To(HaveOccurred())
 		// })
 		//
-		// It("Should admit creation if all required fields are present", func() {
+		// It("Should admit creation if all required fields are present", func(ctx SpecContext) {
 		//     By("simulating an invalid creation scenario")
 		//     obj.SomeRequiredField = "valid_value"
 		//     Expect(validator.ValidateCreate(ctx, obj)).To(BeNil())
 		// })
 		//
-		// It("Should validate updates correctly", func() {
+		// It("Should validate updates correctly", func(ctx SpecContext) {
 		//     By("simulating a valid update scenario")
 		//     oldObj.SomeRequiredField = "updated_value"
 		//     obj.SomeRequiredField = "updated_value"
 		//     Expect(validator.ValidateUpdate(ctx, oldObj, obj)).To(BeNil())
 		// })`
 
-const webhookTestingValidatingExampleFragment = `It("Should deny creation if the name is too long", func() {
+const webhookTestingValidatingExampleFragment = `It("Should deny creation if the name is too long", func(ctx SpecContext) {
 			obj.Name = "this-name-is-way-too-long-and-should-fail-validation-because-it-is-way-too-long"
 			Expect(validator.ValidateCreate(ctx, obj)).Error().To(
 				MatchError(ContainSubstring("must be no more than 52 characters")),
 				"Expected name validation to fail for a too-long name")
 		})
 
-		It("Should admit creation if the name is valid", func() {
+		It("Should admit creation if the name is valid", func(ctx SpecContext) {
 			obj.Name = validCronJobName
 			Expect(validator.ValidateCreate(ctx, obj)).To(BeNil(),
 				"Expected name validation to pass for a valid name")
 		})
 
-		It("Should deny creation if the schedule is invalid", func() {
+		It("Should deny creation if the schedule is invalid", func(ctx SpecContext) {
 			obj.Spec.Schedule = "invalid-cron-schedule"
 			Expect(validator.ValidateCreate(ctx, obj)).Error().To(
 				MatchError(ContainSubstring("Expected exactly 5 fields, found 1: invalid-cron-schedule")),
 				"Expected spec validation to fail for an invalid schedule")
 		})
 
-		It("Should admit creation if the schedule is valid", func() {
+		It("Should admit creation if the schedule is valid", func(ctx SpecContext) {
 			obj.Spec.Schedule = schedule
 			Expect(validator.ValidateCreate(ctx, obj)).To(BeNil(),
 				"Expected spec validation to pass for a valid schedule")
 		})
 
-		It("Should deny update if both name and spec are invalid", func() {
+		It("Should deny update if both name and spec are invalid", func(ctx SpecContext) {
 			oldObj.Name = validCronJobName
 			oldObj.Spec.Schedule = schedule
 
@@ -296,7 +296,7 @@ const webhookTestingValidatingExampleFragment = `It("Should deny creation if the
 				"Expected validation to fail for both name and spec")
 		})
 
-		It("Should admit update if both name and spec are valid", func() {
+		It("Should admit update if both name and spec are valid", func(ctx SpecContext) {
 			oldObj.Name = validCronJobName
 			oldObj.Spec.Schedule = schedule
 

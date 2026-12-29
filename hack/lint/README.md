@@ -45,6 +45,11 @@ func TestPlugin(t *testing.T) {
 }
 ```
 
+This rule applies to Kubebuilder's main Go module. Scaffolded controller and
+webhook suites belong to separate modules. They derive their suite context
+from `t.Context()` before `RunSpecs` and cancel it in `AfterSuite` before
+stopping envtest.
+
 ## Tests that use the Kubebuilder binary
 
 These four checks apply to `*_test.go` files. Use the [test context](../../test/e2e/utils/test_context.go)

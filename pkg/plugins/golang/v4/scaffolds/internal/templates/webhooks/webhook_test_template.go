@@ -138,19 +138,19 @@ const validateWebhookTestTemplate = `
 Context("When creating or updating {{ .Resource.Kind }} under Validating Webhook", func() {
 	// TODO (user): Add logic for validating webhooks
 	// Example:
-	// It("Should deny creation if a required field is missing", func() {
+	// It("Should deny creation if a required field is missing", func(ctx SpecContext) {
 	//     By("simulating an invalid creation scenario")
 	//     obj.SomeRequiredField = ""
 	//     Expect(validator.ValidateCreate(ctx, obj)).Error().To(HaveOccurred())
 	// })
 	//
-	// It("Should admit creation if all required fields are present", func() {
+	// It("Should admit creation if all required fields are present", func(ctx SpecContext) {
 	//     By("simulating an invalid creation scenario")
 	//     obj.SomeRequiredField = "valid_value"
 	//     Expect(validator.ValidateCreate(ctx, obj)).To(BeNil())
 	// })
 	//
-	// It("Should validate updates correctly", func() {
+	// It("Should validate updates correctly", func(ctx SpecContext) {
 	//     By("simulating a valid update scenario")
 	//     oldObj.SomeRequiredField = "updated_value"
 	//     obj.SomeRequiredField = "updated_value"
@@ -163,11 +163,11 @@ const defaultWebhookTestTemplate = `
 Context("When creating {{ .Resource.Kind }} under Defaulting Webhook", func() {
 	// TODO (user): Add logic for defaulting webhooks
 	// Example:
-	// It("Should apply defaults when a required field is empty", func() {
+	// It("Should apply defaults when a required field is empty", func(ctx SpecContext) {
 	//     By("simulating a scenario where defaults should be applied")
 	//     obj.SomeFieldWithDefault = ""
 	//     By("calling the Default method to apply defaults")
-	//     defaulter.Default(ctx, obj)
+	//     Expect(defaulter.Default(ctx, obj)).To(Succeed())
 	//     By("checking that the default values are set")
 	//     Expect(obj.SomeFieldWithDefault).To(Equal("default_value"))
 	// })

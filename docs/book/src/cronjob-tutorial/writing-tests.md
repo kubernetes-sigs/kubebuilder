@@ -5,7 +5,8 @@ files generated for you by kubebuilder are fairly minimal.
 
 To walk you through integration testing patterns for Kubebuilder-generated controllers, this guide revisits the CronJob built in the first tutorial and writes a simple test for it.
 
-The basic approach is that, in your generated `suite_test.go` file, you uses envtest to create a local Kubernetes API server, instantiate and run your controllers, and then write additional `*_test.go` files to test it using [Ginkgo](http://onsi.github.io/ginkgo).
+The generated `suite_test.go` uses envtest to start a local Kubernetes API server.
+This tutorial starts the controller in the suite and tests it with [Ginkgo](https://onsi.github.io/ginkgo/).
 
 If you want to tinker with how your envtest cluster is configured, see section [Configuring envtest for integration tests](../reference/envtest.md) as well as the [`envtest docs`](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/envtest?tab=doc).
 
@@ -24,9 +25,16 @@ An example of this test can be found under the `testdata` directory in the Kubeb
 
 ## Test environment setup
 
+The manager needs to run across specs. Derive its context from `t.Context()` before
+`RunSpecs` and cancel it in `AfterSuite` before stopping envtest.
+
 {{#literatego ../cronjob-tutorial/testdata/project/internal/controller/suite_test.go}}
 
-## Testing your Controller's Behavior
+## Test controller behavior
+
+Use the `SpecContext` that Ginkgo passes to each callback. Pass that context to the
+client so a timeout can cancel the request. Use the context of `AfterEach` for cleanup
+because the spec context may already be canceled.
 
 {{#literatego ../cronjob-tutorial/testdata/project/internal/controller/cronjob_controller_test.go}}
 

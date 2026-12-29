@@ -50,13 +50,12 @@ var (
 func TestControllers(t *testing.T) {
 	RegisterFailHandler(Fail)
 
+	ctx, cancel = context.WithCancel(t.Context())
 	RunSpecs(t, "Controller Suite")
 }
 
 var _ = BeforeSuite(func() {
 	logf.SetLogger(zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true)))
-
-	ctx, cancel = context.WithCancel(context.TODO())
 
 	var err error
 	err = cachev1alpha1.AddToScheme(scheme.Scheme)
