@@ -75,7 +75,7 @@ var _ = Describe("CronJob Webhook", func() {
 	})
 
 	Context("When creating CronJob under Defaulting Webhook", func() {
-		It("Should apply defaults when a required field is empty", func() {
+		It("Should apply defaults when a required field is empty", func(ctx SpecContext) {
 			By("simulating a scenario where defaults should be applied")
 			obj.Spec.ConcurrencyPolicy = ""           // This should default to AllowConcurrent
 			obj.Spec.Suspend = nil                    // This should default to false
@@ -83,7 +83,7 @@ var _ = Describe("CronJob Webhook", func() {
 			obj.Spec.FailedJobsHistoryLimit = nil     // This should default to 1
 
 			By("calling the Default method to apply defaults")
-			_ = defaulter.Default(ctx, obj)
+			Expect(defaulter.Default(ctx, obj)).To(Succeed())
 
 			By("checking that the default values are set")
 			Expect(obj.Spec.ConcurrencyPolicy).To(Equal(batchv1.AllowConcurrent), "Expected ConcurrencyPolicy to default to AllowConcurrent")
@@ -92,7 +92,7 @@ var _ = Describe("CronJob Webhook", func() {
 			Expect(*obj.Spec.FailedJobsHistoryLimit).To(Equal(int32(1)), "Expected FailedJobsHistoryLimit to default to 1")
 		})
 
-		It("Should not overwrite fields that are already set", func() {
+		It("Should not overwrite fields that are already set", func(ctx SpecContext) {
 			By("setting fields that would normally get a default")
 			obj.Spec.ConcurrencyPolicy = batchv1.ForbidConcurrent
 			obj.Spec.Suspend = new(true)
@@ -100,7 +100,7 @@ var _ = Describe("CronJob Webhook", func() {
 			obj.Spec.FailedJobsHistoryLimit = new(int32(2))
 
 			By("calling the Default method to apply defaults")
-			_ = defaulter.Default(ctx, obj)
+			Expect(defaulter.Default(ctx, obj)).To(Succeed())
 
 			By("checking that the fields were not overwritten")
 			Expect(obj.Spec.ConcurrencyPolicy).To(Equal(batchv1.ForbidConcurrent), "Expected ConcurrencyPolicy to retain its set value")
@@ -114,33 +114,33 @@ var _ = Describe("CronJob Webhook", func() {
 	})
 
 	Context("When creating or updating CronJob under Validating Webhook", func() {
-		It("Should deny creation if the name is too long", func() {
+		It("Should deny creation if the name is too long", func(ctx SpecContext) {
 			obj.Name = "this-name-is-way-too-long-and-should-fail-validation-because-it-is-way-too-long"
 			Expect(validator.ValidateCreate(ctx, obj)).Error().To(
 				MatchError(ContainSubstring("must be no more than 52 characters")),
 				"Expected name validation to fail for a too-long name")
 		})
 
-		It("Should admit creation if the name is valid", func() {
+		It("Should admit creation if the name is valid", func(ctx SpecContext) {
 			obj.Name = validCronJobName
 			Expect(validator.ValidateCreate(ctx, obj)).To(BeNil(),
 				"Expected name validation to pass for a valid name")
 		})
 
-		It("Should deny creation if the schedule is invalid", func() {
+		It("Should deny creation if the schedule is invalid", func(ctx SpecContext) {
 			obj.Spec.Schedule = "invalid-cron-schedule"
 			Expect(validator.ValidateCreate(ctx, obj)).Error().To(
 				MatchError(ContainSubstring("Expected exactly 5 fields, found 1: invalid-cron-schedule")),
 				"Expected spec validation to fail for an invalid schedule")
 		})
 
-		It("Should admit creation if the schedule is valid", func() {
+		It("Should admit creation if the schedule is valid", func(ctx SpecContext) {
 			obj.Spec.Schedule = schedule
 			Expect(validator.ValidateCreate(ctx, obj)).To(BeNil(),
 				"Expected spec validation to pass for a valid schedule")
 		})
 
-		It("Should deny update if both name and spec are invalid", func() {
+		It("Should deny update if both name and spec are invalid", func(ctx SpecContext) {
 			oldObj.Name = validCronJobName
 			oldObj.Spec.Schedule = schedule
 
@@ -153,7 +153,7 @@ var _ = Describe("CronJob Webhook", func() {
 				"Expected validation to fail for both name and spec")
 		})
 
-		It("Should admit update if both name and spec are valid", func() {
+		It("Should admit update if both name and spec are valid", func(ctx SpecContext) {
 			oldObj.Name = validCronJobName
 			oldObj.Spec.Schedule = schedule
 

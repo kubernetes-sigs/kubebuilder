@@ -203,6 +203,8 @@ make run               # Run locally (uses current kubeconfig context)
 ` + "```" + `
 
 Tests use **Ginkgo + Gomega** (BDD style). Check ` + "`suite_test.go`" + ` for setup.
+Use ` + "`SpecContext`" + ` in Ginkgo specs and ` + "`t.Context()`" + ` in Go tests.
+Pass the context as the first argument to helpers so they honor cancellation.
 
 ## Deployment Workflow
 

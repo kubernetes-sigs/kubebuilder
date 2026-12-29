@@ -47,11 +47,11 @@ var _ = Describe("Destroyer Webhook", func() {
 	Context("When creating Destroyer under Defaulting Webhook", func() {
 		// TODO (user): Add logic for defaulting webhooks
 		// Example:
-		// It("Should apply defaults when a required field is empty", func() {
+		// It("Should apply defaults when a required field is empty", func(ctx SpecContext) {
 		//     By("simulating a scenario where defaults should be applied")
 		//     obj.SomeFieldWithDefault = ""
 		//     By("calling the Default method to apply defaults")
-		//     defaulter.Default(ctx, obj)
+		//     Expect(defaulter.Default(ctx, obj)).To(Succeed())
 		//     By("checking that the default values are set")
 		//     Expect(obj.SomeFieldWithDefault).To(Equal("default_value"))
 		// })

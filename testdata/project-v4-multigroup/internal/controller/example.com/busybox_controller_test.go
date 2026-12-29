@@ -47,8 +47,6 @@ var _ = Describe("Busybox controller", func() {
 	Context("when reconciling a Busybox", Ordered, func() {
 		const BusyboxName = "test-busybox"
 
-		ctx := context.Background()
-
 		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: BusyboxName,
@@ -67,7 +65,7 @@ var _ = Describe("Busybox controller", func() {
 
 		// reconcileBusybox runs one reconcile, as the manager does after each change. A reconcile is
 		// idempotent, so the specs can run it as many times as they need.
-		reconcileBusybox := func() {
+		reconcileBusybox := func(ctx context.Context) {
 			GinkgoHelper()
 			By("Reconciling the Busybox")
 			_, err := busyboxReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
@@ -75,7 +73,7 @@ var _ = Describe("Busybox controller", func() {
 		}
 
 		// getDeployment returns the Deployment of the Busybox
-		getDeployment := func() *appsv1.Deployment {
+		getDeployment := func(ctx context.Context) *appsv1.Deployment {
 			GinkgoHelper()
 			deployment := &appsv1.Deployment{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, deployment)).To(Succeed())
@@ -84,9 +82,9 @@ var _ = Describe("Busybox controller", func() {
 
 		// setDeploymentStatus sets the status that the Deployment controller reports in a cluster
 		// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status
-		setDeploymentStatus := func(available, progressing corev1.ConditionStatus, progressingReason string) {
+		setDeploymentStatus := func(ctx context.Context, available, progressing corev1.ConditionStatus, progressingReason string) {
 			GinkgoHelper()
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			deployment.Status.ObservedGeneration = deployment.Generation
 			// Every replica is updated, as when the last rollout is complete
 			deployment.Status.Replicas = *deployment.Spec.Replicas
@@ -100,10 +98,10 @@ var _ = Describe("Busybox controller", func() {
 
 		// setDeploymentReplicaFailure sets the status that the Deployment controller reports when it cannot create
 		// the Pods, with the given message
-		setDeploymentReplicaFailure := func(message string) {
+		setDeploymentReplicaFailure := func(ctx context.Context, message string) {
 			GinkgoHelper()
-			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
-			deployment := getDeployment()
+			setDeploymentStatus(ctx, corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
+			deployment := getDeployment(ctx)
 			deployment.Status.Conditions = append(deployment.Status.Conditions, appsv1.DeploymentCondition{
 				Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
 				Message: message,
@@ -113,7 +111,7 @@ var _ = Describe("Busybox controller", func() {
 
 		// expectCondition checks a condition of the Busybox, including that it was set from the latest
 		// generation of the Busybox
-		expectCondition := func(conditionType string, status metav1.ConditionStatus, reason string) {
+		expectCondition := func(ctx context.Context, conditionType string, status metav1.ConditionStatus, reason string) {
 			GinkgoHelper()
 			crBusybox := &examplecomv1alpha1.Busybox{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, crBusybox)).To(Succeed())
@@ -124,7 +122,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(condition.ObservedGeneration).To(Equal(crBusybox.Generation))
 		}
 
-		BeforeAll(func() {
+		BeforeAll(func(ctx SpecContext) {
 			By("Creating the Namespace")
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
@@ -154,7 +152,7 @@ var _ = Describe("Busybox controller", func() {
 			}
 		})
 
-		AfterAll(func() {
+		AfterAll(func(ctx SpecContext) {
 			// The last spec deletes the Busybox. Delete it here if a spec failed before.
 			By("Deleting the Busybox and its Deployment")
 			deleteBusyboxAndDeployment(ctx, typeNamespacedName)
@@ -166,12 +164,12 @@ var _ = Describe("Busybox controller", func() {
 			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
 		})
 
-		It("should create a Deployment that runs the Operand image", func() {
+		It("should create a Deployment that runs the Operand image", func(ctx SpecContext) {
 			// The first reconcile adds the finalizer, creates the Deployment and reports its status.
 			// The selector has no version label, because a selector cannot change.
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Replicas).To(HaveValue(Equal(int32(1))))
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:test"))
 			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "test"))
@@ -179,221 +177,221 @@ var _ = Describe("Busybox controller", func() {
 			Expect(deployment.Spec.Selector.MatchLabels).To(HaveKeyWithValue("app.kubernetes.io/instance", BusyboxName))
 
 			By("Checking that Available and Progressing are Unknown, as the new Deployment has no status yet")
-			expectCondition(typeAvailable, metav1.ConditionUnknown, reasonReconciling)
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			expectCondition(ctx, typeAvailable, metav1.ConditionUnknown, reasonReconciling)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should report Available as False while the Deployment is not available", func() {
+		It("should report Available as False while the Deployment is not available", func(ctx SpecContext) {
 			By("Setting the Deployment as not available, as when its Pods cannot pull the image")
-			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
-			reconcileBusybox()
+			setDeploymentStatus(ctx, corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
+			reconcileBusybox(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionFalse, reasonDeploymentUnavailable)
+			expectCondition(ctx, typeAvailable, metav1.ConditionFalse, reasonDeploymentUnavailable)
 		})
 
-		It("should report Available as True once the Deployment is available", func() {
+		It("should report Available as True once the Deployment is available", func(ctx SpecContext) {
 			By("Setting the Deployment as available, as when its Pods are running")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
-		It("should not report a complete rollout while the Pods of a new rollout are not updated", func() {
+		It("should not report a complete rollout while the Pods of a new rollout are not updated", func(ctx SpecContext) {
 			// After a rollback to an earlier image, the Deployment controller observes the new spec but keeps
 			// NewReplicaSetAvailable from the last rollout until it updates the Pods
 			By("Setting the Deployment as observed, with NewReplicaSetAvailable and no updated replica")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			deployment := getDeployment()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			deployment := getDeployment(ctx)
 			deployment.Status.UpdatedReplicas = 0
 			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonReconciling)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonReconciling)
 
 			By("Setting every replica as updated while an old replica still runs")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			deployment.Status.UpdatedReplicas = *deployment.Spec.Replicas
 			deployment.Status.Replicas = *deployment.Spec.Replicas + 1
 			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonReconciling)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonReconciling)
 
 			By("Setting every replica as updated, as when the rollout is complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
 
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
-		It("should not update the Deployment when nothing changed", func() {
+		It("should not update the Deployment when nothing changed", func(ctx SpecContext) {
 			// A reconcile without changes does not update the Deployment, and keeps the fields that the
 			// controller does not set, such as a node selector added by hand
 			By("Setting a field that the controller does not set")
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			deployment.Spec.Template.Spec.NodeSelector = map[string]string{"example.com/test": "kept"}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			resourceVersion := getDeployment().ResourceVersion
-			reconcileBusybox()
+			resourceVersion := getDeployment(ctx).ResourceVersion
+			reconcileBusybox(ctx)
 
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			Expect(deployment.ResourceVersion).To(Equal(resourceVersion))
 			Expect(deployment.Spec.Template.Spec.NodeSelector).To(HaveKeyWithValue("example.com/test", "kept"))
 		})
 
-		It("should report Degraded as True and keep the Deployment while the Operand image is empty", func() {
+		It("should report Degraded as True and keep the Deployment while the Operand image is empty", func(ctx SpecContext) {
 			// An empty value sets no image, so the Deployment cannot be updated. Its Pods keep running, and
 			// Degraded reports the failure until the environment variable is set again.
-			image := getDeployment().Spec.Template.Spec.Containers[0].Image
+			image := getDeployment(ctx).Spec.Template.Spec.Containers[0].Image
 			By("Setting the BUSYBOX_IMAGE environment variable to an empty value")
 			Expect(os.Setenv("BUSYBOX_IMAGE", "")).To(Succeed())
 			_, err := busyboxReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
 			Expect(err).To(HaveOccurred())
-			Expect(getDeployment().Spec.Template.Spec.Containers[0].Image).To(Equal(image))
-			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentUpdateFailed)
+			Expect(getDeployment(ctx).Spec.Template.Spec.Containers[0].Image).To(Equal(image))
+			expectCondition(ctx, typeDegraded, metav1.ConditionTrue, reasonDeploymentUpdateFailed)
 
 			By("Setting the BUSYBOX_IMAGE environment variable with the Operand image again")
 			Expect(os.Setenv("BUSYBOX_IMAGE", image)).To(Succeed())
-			reconcileBusybox()
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should roll out the new image when the Operand image changes", func() {
+		It("should roll out the new image when the Operand image changes", func(ctx SpecContext) {
 			// A new release of the Operator changes the Operand image, and the Deployment rolls out
 			// new Pods
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment
 			By("Changing the BUSYBOX_IMAGE environment variable, as a new release of the Operator does")
 			Expect(os.Setenv("BUSYBOX_IMAGE", "example.com/image:v2")).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:v2"))
 			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v2"))
 			Expect(deployment.Spec.Selector.MatchLabels).NotTo(HaveKey("app.kubernetes.io/version"))
 		})
 
-		It("should remove the version label when the tag of the new image is not a valid label value", func() {
+		It("should remove the version label when the tag of the new image is not a valid label value", func(ctx SpecContext) {
 			// A registry accepts tags that are not valid label values, such as _dev
 			// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
 			By("Changing the BUSYBOX_IMAGE environment variable to an image whose tag is not a valid label value")
 			Expect(os.Setenv("BUSYBOX_IMAGE", "example.com/image:_dev")).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:_dev"))
 			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
 		})
 
-		It("should remove the version label when the new image has no tag", func() {
+		It("should remove the version label when the new image has no tag", func(ctx SpecContext) {
 			// An image without a tag, such as example.com/image, has no version
 			By("Changing the BUSYBOX_IMAGE environment variable to an image with a tag")
 			Expect(os.Setenv("BUSYBOX_IMAGE", "example.com/image:v3")).To(Succeed())
-			reconcileBusybox()
-			Expect(getDeployment().Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v3"))
+			reconcileBusybox(ctx)
+			Expect(getDeployment(ctx).Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v3"))
 
 			By("Changing the BUSYBOX_IMAGE environment variable to an image without a tag")
 			Expect(os.Setenv("BUSYBOX_IMAGE", "example.com/image")).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image"))
 			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
 		})
 
-		It("should report Progressing as Unknown until the Deployment controller observes the new image", func() {
+		It("should report Progressing as Unknown until the Deployment controller observes the new image", func(ctx SpecContext) {
 			// Until the Deployment controller observes the new spec, Progressing is Unknown. The old Pods
 			// keep running, so the Busybox stays Available.
 			By("Setting the Deployment as available, as when the previous rollout is complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
 
 			By("Changing the BUSYBOX_IMAGE environment variable to a new image")
 			Expect(os.Setenv("BUSYBOX_IMAGE", "example.com/image:v4")).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
 		})
 
-		It("should report Progressing as False when the new image cannot roll out in time", func() {
+		It("should report Progressing as False when the new image cannot roll out in time", func(ctx SpecContext) {
 			// When the new Pods are not ready within progressDeadlineSeconds, the Deployment reports
 			// Progressing as False with the reason ProgressDeadlineExceeded
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
 			By("Setting the Deployment as still available but not progressing, as when the old Pods keep " +
 				"running and the new Pods cannot pull the image")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionFalse, "ProgressDeadlineExceeded")
-			reconcileBusybox()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionFalse, "ProgressDeadlineExceeded")
+			reconcileBusybox(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionFalse, "ProgressDeadlineExceeded")
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionFalse, "ProgressDeadlineExceeded")
 		})
 
-		It("should report Progressing as Unknown while the rollout of the Deployment is paused", func() {
+		It("should report Progressing as Unknown while the rollout of the Deployment is paused", func(ctx SpecContext) {
 			// kubectl rollout pause makes the Deployment report Progressing as Unknown with the reason
 			// DeploymentPaused, and the Busybox reports it the same way
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-deployment
 			By("Setting the Deployment as paused")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionUnknown, "DeploymentPaused")
-			reconcileBusybox()
-			expectCondition(typeProgressing, metav1.ConditionUnknown, "DeploymentPaused")
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionUnknown, "DeploymentPaused")
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, "DeploymentPaused")
 
 			By("Setting the Deployment as resumed, with its rollout complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
-		It("should report Degraded as True while the Deployment cannot create its Pods", func() {
+		It("should report Degraded as True while the Deployment cannot create its Pods", func(ctx SpecContext) {
 			// The Deployment reports ReplicaFailure when its Pods cannot be created, for example when a
 			// ResourceQuota refuses them
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
 			By("Setting the Deployment as unable to create its Pods")
-			setDeploymentReplicaFailure("pods \"example\" is forbidden: exceeded quota")
-			reconcileBusybox()
-			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
+			setDeploymentReplicaFailure(ctx, "pods \"example\" is forbidden: exceeded quota")
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
 
 			By("Setting the Deployment as available, once its Pods can be created")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should report the failure of the Deployment also when its message is longer than a condition holds", func() {
+		It("should report the failure of the Deployment also when its message is longer than a condition holds", func(ctx SpecContext) {
 			// A condition message holds at most 32768 bytes, and the API server refuses a status write with a longer
 			// one. The Deployment controller copies errors of the API server into its conditions with no limit, such
 			// as the refusal of an admission webhook.
 			longMessage := "admission webhook \"example.com\" denied the request: " + strings.Repeat("x", 32768)
 
 			By("Setting the Deployment as unable to create its Pods, with a long message")
-			setDeploymentReplicaFailure(longMessage)
-			reconcileBusybox()
-			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
+			setDeploymentReplicaFailure(ctx, longMessage)
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
 
 			By("Setting the Deployment as unable to create its new ReplicaSet, with a long message")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionFalse, "ReplicaSetCreateError")
-			deployment := getDeployment()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionFalse, "ReplicaSetCreateError")
+			deployment := getDeployment(ctx)
 			deployment.Status.Conditions[1].Message = longMessage
 			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
-			reconcileBusybox()
-			expectCondition(typeProgressing, metav1.ConditionFalse, "ReplicaSetCreateError")
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionFalse, "ReplicaSetCreateError")
 
 			By("Setting the Deployment as available, with its rollout complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should set back the fields it owns and keep the others", func() {
+		It("should set back the fields it owns and keep the others", func(ctx SpecContext) {
 			// The Busybox owns its container, its labels of the Pod and the security settings of the Pod
 			// that the controller sets, so a change made by hand to them, for example with kubectl edit, is
 			// set back. The environment variables of the container, the other security settings of the Pod,
 			// another container, and labels and annotations added by hand are kept.
 			By("Changing the Deployment directly")
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			owned := deployment.Spec.Template.Spec.Containers[0].DeepCopy()
 			container := &deployment.Spec.Template.Spec.Containers[0]
 			container.Image = "example.com/image:changed"
@@ -415,10 +413,10 @@ var _ = Describe("Busybox controller", func() {
 			deployment.Spec.Template.Spec.Containers = append(deployment.Spec.Template.Spec.Containers, sidecar)
 			deployment.Spec.Template.Annotations = map[string]string{"example.com/restartedAt": "now"}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
 			By("Checking that the container is set back and keeps only the new environment variable")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			owned.Env = append(owned.Env, envVar)
 			Expect(deployment.Spec.Template.Spec.Containers[0]).To(Equal(*owned))
 
@@ -437,7 +435,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(deployment.Spec.Template.Annotations).To(HaveKeyWithValue("example.com/restartedAt", "now"))
 		})
 
-		It("should find its container by name, also after another container is put first or its own is removed", func() {
+		It("should find its container by name, also after another container is put first or its own is removed", func(ctx SpecContext) {
 			// findContainer returns the container of the Deployment with the given name, or nil
 			findContainer := func(deployment *appsv1.Deployment, name string) *corev1.Container {
 				for i := range deployment.Spec.Template.Spec.Containers {
@@ -449,7 +447,7 @@ var _ = Describe("Busybox controller", func() {
 			}
 
 			// The previous spec added a sidecar after the container of the Busybox
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers).To(HaveLen(2))
 			owned := deployment.Spec.Template.Spec.Containers[0].DeepCopy()
 			sidecar := deployment.Spec.Template.Spec.Containers[1]
@@ -459,20 +457,20 @@ var _ = Describe("Busybox controller", func() {
 			changed.Image = "example.com/image:moved"
 			deployment.Spec.Template.Spec.Containers = []corev1.Container{sidecar, *changed}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
 			By("Checking that only the container of the Busybox is set back")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			Expect(findContainer(deployment, owned.Name)).To(HaveValue(Equal(*owned)))
 			Expect(findContainer(deployment, sidecar.Name)).To(HaveValue(Equal(sidecar)))
 
 			By("Removing the container of the Busybox by hand")
 			deployment.Spec.Template.Spec.Containers = []corev1.Container{sidecar}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
 			By("Checking that the container of the Busybox is added again and the sidecar is kept")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			restored := findContainer(deployment, owned.Name)
 			Expect(restored).NotTo(BeNil())
 			Expect(restored.Image).To(Equal(owned.Image))
@@ -481,38 +479,38 @@ var _ = Describe("Busybox controller", func() {
 			By("Putting the container of the Busybox first again, as the next specs read it there")
 			deployment.Spec.Template.Spec.Containers = []corev1.Container{*restored, sidecar}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 		})
 
-		It("should scale the Deployment and report the new generation when the size changes", func() {
+		It("should scale the Deployment and report the new generation when the size changes", func(ctx SpecContext) {
 			// A change of the spec raises the generation of the Busybox, and the conditions record it
 			By("Setting the Deployment as observed and available, as when the previous rollout is complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
 
 			By("Changing the size of the Busybox")
 			crBusybox := &examplecomv1alpha1.Busybox{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, crBusybox)).To(Succeed())
 			crBusybox.Spec.Size = new(int32(2))
 			Expect(k8sClient.Update(ctx, crBusybox)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
-			Expect(getDeployment().Spec.Replicas).To(HaveValue(Equal(int32(2))))
+			Expect(getDeployment(ctx).Spec.Replicas).To(HaveValue(Equal(int32(2))))
 
 			// The Deployment still reports the previous rollout, which must not be reported for the new size
 			By("Checking that Progressing is Unknown until the Deployment controller observes the new size")
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
 
 			By("Setting the Deployment as available with the new size")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcileBusybox()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcileBusybox(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
-		It("should keep apart the Pods of two Busyboxs whose long names differ after 63 characters", func() {
+		It("should keep apart the Pods of two Busyboxs whose long names differ after 63 characters", func(ctx SpecContext) {
 			// A label value has at most 63 characters, but the name of a Busybox can be longer
 			instances := map[string]string{}
 			for _, suffix := range []string{"primary", "replica"} {
@@ -528,7 +526,7 @@ var _ = Describe("Busybox controller", func() {
 					},
 				}
 				Expect(k8sClient.Create(ctx, crBusybox)).To(Succeed())
-				DeferCleanup(deleteBusyboxAndDeployment, ctx, longName)
+				DeferCleanup(deleteBusyboxAndDeployment, longName)
 
 				_, err := busyboxReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: longName})
 				Expect(err).NotTo(HaveOccurred())
@@ -542,7 +540,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(instances["primary"]).NotTo(Equal(instances["replica"]))
 		})
 
-		It("should not add the finalizer to a Busybox that is already being deleted", func() {
+		It("should not add the finalizer to a Busybox that is already being deleted", func(ctx SpecContext) {
 			// The API server rejects a new finalizer on an object that is being deleted. Another
 			// finalizer keeps this Busybox until the end of the spec.
 			By("Creating and deleting a Busybox that has another finalizer")
@@ -558,7 +556,7 @@ var _ = Describe("Busybox controller", func() {
 				},
 			}
 			Expect(k8sClient.Create(ctx, crBusybox)).To(Succeed())
-			DeferCleanup(deleteBusyboxAndDeployment, ctx, deletedName)
+			DeferCleanup(deleteBusyboxAndDeployment, deletedName)
 			Expect(k8sClient.Delete(ctx, crBusybox)).To(Succeed())
 
 			_, err := busyboxReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: deletedName})
@@ -568,7 +566,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(crBusybox.Finalizers).To(ConsistOf("example.com/hold"))
 		})
 
-		It("should not run the finalizer operations when the reconcile was canceled", func() {
+		It("should not run the finalizer operations when the reconcile was canceled", func(ctx SpecContext) {
 			// The manager cancels the context of a reconcile when it stops. The finalizer operations then
 			// return the error of the context, so that the finalizer stays and a later reconcile runs them.
 			canceledCtx, cancel := context.WithCancel(ctx)
@@ -583,7 +581,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(recorder.Events).NotTo(Receive())
 		})
 
-		It("should run the finalizer operations and let the Busybox be deleted", func() {
+		It("should run the finalizer operations and let the Busybox be deleted", func(ctx SpecContext) {
 			// Deleting the Busybox sets its deletionTimestamp. The API server keeps the Busybox until the
 			// controller runs the finalizer operations and removes the finalizer.
 			// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
@@ -596,7 +594,7 @@ var _ = Describe("Busybox controller", func() {
 
 			By("Deleting the Busybox")
 			Expect(k8sClient.Delete(ctx, crBusybox)).To(Succeed())
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
 			By("Checking the Event raised by the finalizer operations")
 			Expect(recorder.Events).To(Receive(ContainSubstring(reasonFinalizing)))
@@ -604,14 +602,14 @@ var _ = Describe("Busybox controller", func() {
 			By("Checking that the finalizer of the controller is removed and Degraded is False")
 			Expect(k8sClient.Get(ctx, typeNamespacedName, crBusybox)).To(Succeed())
 			Expect(crBusybox.Finalizers).To(ConsistOf("example.com/hold"))
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonFinalizing)
 
 			By("Reconciling again, to check that the finalizer operations do not run a second time")
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 			Expect(recorder.Events).NotTo(Receive())
 			Expect(k8sClient.Get(ctx, typeNamespacedName, crBusybox)).To(Succeed())
 			Expect(crBusybox.Finalizers).To(ConsistOf("example.com/hold"))
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonFinalizing)
 
 			By("Removing the other finalizer, so that the Busybox is deleted")
 			crBusybox.Finalizers = nil
@@ -620,13 +618,13 @@ var _ = Describe("Busybox controller", func() {
 			Expect(err).To(Satisfy(apierrors.IsNotFound))
 
 			// A reconcile for a Busybox that no longer exists does nothing
-			reconcileBusybox()
+			reconcileBusybox(ctx)
 
 			// The garbage collector deletes the Deployment, because the Busybox owns it. envtest has no
 			// garbage collector, so the spec checks the owner instead.
 			// More info: https://kubernetes.io/docs/concepts/architecture/garbage-collection/#cascading-deletion
 			By("Checking that the Busybox owns the Deployment, so that Kubernetes deletes it")
-			ownerReference := metav1.GetControllerOf(getDeployment())
+			ownerReference := metav1.GetControllerOf(getDeployment(ctx))
 			Expect(ownerReference).NotTo(BeNil())
 			Expect(ownerReference.Kind).To(Equal("Busybox"))
 			Expect(ownerReference.Name).To(Equal(BusyboxName))
@@ -636,8 +634,6 @@ var _ = Describe("Busybox controller", func() {
 	// This Context uses its own Namespace, because the Deployment must not exist yet
 	Context("when the Deployment cannot be created", Ordered, func() {
 		const BusyboxName = "test-busybox-not-created"
-
-		ctx := context.Background()
 
 		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
@@ -650,7 +646,7 @@ var _ = Describe("Busybox controller", func() {
 			Namespace: BusyboxName,
 		}
 
-		BeforeAll(func() {
+		BeforeAll(func(ctx SpecContext) {
 			By("Creating the Namespace")
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
@@ -670,7 +666,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(k8sClient.Create(ctx, crBusybox)).To(Succeed())
 		})
 
-		AfterAll(func() {
+		AfterAll(func(ctx SpecContext) {
 			By("Deleting the Busybox")
 			deleteBusyboxAndDeployment(ctx, typeNamespacedName)
 
@@ -681,7 +677,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
 		})
 
-		It("should report Available and Progressing as False when the BUSYBOX_IMAGE environment variable is not set", func() {
+		It("should report Available and Progressing as False when the BUSYBOX_IMAGE environment variable is not set", func(ctx SpecContext) {
 			// Without the Operand image, the Deployment cannot be defined. The returned error runs the
 			// reconcile again with a backoff.
 			By("Reconciling the Busybox")
@@ -713,7 +709,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(degraded.ObservedGeneration).To(Equal(crBusybox.Generation))
 		})
 
-		It("should report Available and Progressing as False when the BUSYBOX_IMAGE environment variable is empty", func() {
+		It("should report Available and Progressing as False when the BUSYBOX_IMAGE environment variable is empty", func(ctx SpecContext) {
 			// An empty value sets no image, the same as a variable that is not set
 			By("Setting the BUSYBOX_IMAGE environment variable to an empty value")
 			Expect(os.Setenv("BUSYBOX_IMAGE", "")).To(Succeed())
@@ -733,9 +729,7 @@ var _ = Describe("Busybox controller", func() {
 					Size: new(int32(1)),
 				},
 			})).To(Succeed())
-			DeferCleanup(func() {
-				deleteBusyboxAndDeployment(ctx, emptyImageName)
-			})
+			DeferCleanup(deleteBusyboxAndDeployment, emptyImageName)
 
 			By("Reconciling the Busybox")
 			busyboxReconciler := &BusyboxReconciler{
@@ -758,7 +752,7 @@ var _ = Describe("Busybox controller", func() {
 			}
 		})
 
-		It("should report Degraded as False again once the Deployment can be created", func() {
+		It("should report Degraded as False again once the Deployment can be created", func(ctx SpecContext) {
 			busyboxReconciler := &BusyboxReconciler{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),
@@ -805,7 +799,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(meta.FindStatusCondition(crBusybox.Status.Conditions, typeDegraded).Reason).To(Equal(reasonReconciled))
 		})
 
-		It("should let the Busybox be deleted when the BUSYBOX_IMAGE environment variable is no longer set", func() {
+		It("should let the Busybox be deleted when the BUSYBOX_IMAGE environment variable is no longer set", func(ctx SpecContext) {
 			// The cleanup does not need the Operand image, so a manager without it still lets a Busybox go
 			// setBusyboxImageEnv sets the variable back when the spec ends
 			By("Removing the BUSYBOX_IMAGE environment variable")
@@ -843,8 +837,6 @@ var _ = Describe("Busybox controller", func() {
 	Context("when a Deployment that the Busybox does not control has its name", Ordered, func() {
 		const BusyboxName = "test-busybox-not-controlled"
 
-		ctx := context.Background()
-
 		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: BusyboxName,
@@ -856,7 +848,7 @@ var _ = Describe("Busybox controller", func() {
 			Namespace: BusyboxName,
 		}
 
-		BeforeAll(func() {
+		BeforeAll(func(ctx SpecContext) {
 			By("Creating the Namespace")
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
@@ -905,7 +897,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(k8sClient.Create(ctx, crBusybox)).To(Succeed())
 		})
 
-		AfterAll(func() {
+		AfterAll(func(ctx SpecContext) {
 			By("Deleting the Busybox and the Deployment")
 			deleteBusyboxAndDeployment(ctx, typeNamespacedName)
 
@@ -916,7 +908,7 @@ var _ = Describe("Busybox controller", func() {
 			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
 		})
 
-		It("should not change the Deployment and report Available and Progressing as False", func() {
+		It("should not change the Deployment and report Available and Progressing as False", func(ctx SpecContext) {
 			By("Reconciling the Busybox")
 			busyboxReconciler := &BusyboxReconciler{
 				Client: k8sClient,

@@ -25,15 +25,14 @@ As usual, we start with the necessary imports.
 package controller
 
 import (
-	"context"
 	"reflect"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	batchv1 "k8s.io/api/batch/v1"
-	v1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -59,9 +58,7 @@ var _ = Describe("CronJob controller", func() {
 			testContainerImage = "test-image"
 		)
 
-		ctx := context.Background()
-
-		namespace := &v1.Namespace{
+		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      CronjobName,
 				Namespace: CronjobName,
@@ -77,10 +74,10 @@ var _ = Describe("CronJob controller", func() {
 		SetDefaultEventuallyTimeout(2 * time.Minute)
 		SetDefaultEventuallyPollingInterval(time.Second)
 
-		BeforeEach(func() {
+		BeforeEach(func(ctx SpecContext) {
 			By("Creating the Namespace to perform the tests")
-			err := k8sClient.Get(ctx, types.NamespacedName{Name: CronjobName}, &v1.Namespace{})
-			if err != nil && errors.IsNotFound(err) {
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: CronjobName}, &corev1.Namespace{})
+			if err != nil && apierrors.IsNotFound(err) {
 				err = k8sClient.Create(ctx, namespace)
 				Expect(err).NotTo(HaveOccurred())
 			}
@@ -88,7 +85,7 @@ var _ = Describe("CronJob controller", func() {
 			By("creating the custom resource for the Kind CronJob")
 			cronJob = &cronjobv1.CronJob{}
 			err = k8sClient.Get(ctx, typeNamespacedName, cronJob)
-			if err != nil && errors.IsNotFound(err) {
+			if err != nil && apierrors.IsNotFound(err) {
 				/*
 					Let's mock our custom resource the same way we would apply it from
 					the manifest under config/samples
@@ -102,15 +99,15 @@ var _ = Describe("CronJob controller", func() {
 						Schedule: "1 * * * *",
 						JobTemplate: batchv1.JobTemplateSpec{
 							Spec: batchv1.JobSpec{
-								Template: v1.PodTemplateSpec{
-									Spec: v1.PodSpec{
-										Containers: []v1.Container{
+								Template: corev1.PodTemplateSpec{
+									Spec: corev1.PodSpec{
+										Containers: []corev1.Container{
 											{
 												Name:  testContainerName,
 												Image: testContainerImage,
 											},
 										},
-										RestartPolicy: v1.RestartPolicyOnFailure,
+										RestartPolicy: corev1.RestartPolicyOnFailure,
 									},
 								},
 							},
@@ -127,11 +124,11 @@ var _ = Describe("CronJob controller", func() {
 			After each test, we clean up the resources created above.
 		*/
 
-		AfterEach(func() {
+		AfterEach(func(ctx SpecContext) {
 			By("removing the custom resource for the Kind CronJob")
 			found := &cronjobv1.CronJob{}
 			err := k8sClient.Get(ctx, typeNamespacedName, found)
-			Expect(err).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
+			Expect(err).To(Or(Succeed(), Satisfy(apierrors.IsNotFound)))
 			if err == nil {
 				Expect(k8sClient.Delete(ctx, found)).To(Succeed())
 			}
@@ -147,7 +144,7 @@ var _ = Describe("CronJob controller", func() {
 			Now we can start implementing the test that validates the controller’s reconciliation behavior.
 		*/
 
-		It("should successfully reconcile a custom resource for CronJob", func() {
+		It("should successfully reconcile a custom resource for CronJob", func(ctx SpecContext) {
 			By("Checking if the custom resource was successfully created")
 			Eventually(func(g Gomega) {
 				found := &cronjobv1.CronJob{}
@@ -191,15 +188,15 @@ var _ = Describe("CronJob controller", func() {
 					Namespace: namespace.Name,
 				},
 				Spec: batchv1.JobSpec{
-					Template: v1.PodTemplateSpec{
-						Spec: v1.PodSpec{
-							Containers: []v1.Container{
+					Template: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{
 								{
 									Name:  testContainerName,
 									Image: testContainerImage,
 								},
 							},
-							RestartPolicy: v1.RestartPolicyOnFailure,
+							RestartPolicy: corev1.RestartPolicyOnFailure,
 						},
 					},
 				},
@@ -268,15 +265,15 @@ var _ = Describe("CronJob controller", func() {
 						Namespace: namespace.Name,
 					},
 					Spec: batchv1.JobSpec{
-						Template: v1.PodTemplateSpec{
-							Spec: v1.PodSpec{
-								Containers: []v1.Container{
+						Template: corev1.PodTemplateSpec{
+							Spec: corev1.PodSpec{
+								Containers: []corev1.Container{
 									{
 										Name:  testContainerName,
 										Image: testContainerImage,
 									},
 								},
-								RestartPolicy: v1.RestartPolicyOnFailure,
+								RestartPolicy: corev1.RestartPolicyOnFailure,
 							},
 						},
 					},
@@ -287,19 +284,19 @@ var _ = Describe("CronJob controller", func() {
 				finishedJob.Status.StartTime = startTime
 				finishedJob.Status.Conditions = []batchv1.JobCondition{{
 					Type:   conditionType,
-					Status: v1.ConditionTrue,
+					Status: corev1.ConditionTrue,
 				}}
 				if conditionType == batchv1.JobFailed {
 					finishedJob.Status.Conditions = append([]batchv1.JobCondition{{
 						Type:   batchv1.JobFailureTarget,
-						Status: v1.ConditionTrue,
+						Status: corev1.ConditionTrue,
 					}}, finishedJob.Status.Conditions...)
 				}
 				if conditionType == batchv1.JobComplete {
 					finishedJob.Status.CompletionTime = startTime
 					finishedJob.Status.Conditions = append([]batchv1.JobCondition{{
 						Type:   batchv1.JobSuccessCriteriaMet,
-						Status: v1.ConditionTrue,
+						Status: corev1.ConditionTrue,
 					}}, finishedJob.Status.Conditions...)
 				}
 				Expect(k8sClient.Status().Update(ctx, finishedJob)).To(Succeed())
@@ -321,7 +318,7 @@ var _ = Describe("CronJob controller", func() {
 			assertJobDeleted := func(g Gomega, job *batchv1.Job) {
 				found := &batchv1.Job{}
 				err := k8sClient.Get(ctx, types.NamespacedName{Name: job.Name, Namespace: job.Namespace}, found)
-				g.Expect(errors.IsNotFound(err)).To(BeTrue())
+				g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 			}
 			assertJobExists := func(g Gomega, job *batchv1.Job) {
 				found := &batchv1.Job{}

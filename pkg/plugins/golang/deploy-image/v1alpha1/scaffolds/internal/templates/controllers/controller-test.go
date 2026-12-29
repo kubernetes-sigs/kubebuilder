@@ -89,8 +89,6 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 	Context("when reconciling a {{ .Resource.Kind }}", Ordered, func() {
 		const {{ .Resource.Kind }}Name = "{{ .TestName "reconcile" }}"
 
-		ctx := context.Background()
-
 		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: {{ .Resource.Kind }}Name,
@@ -109,7 +107,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 
 		// reconcile{{ .Resource.Kind }} runs one reconcile, as the manager does after each change. A reconcile is
 		// idempotent, so the specs can run it as many times as they need.
-		reconcile{{ .Resource.Kind }} := func() {
+		reconcile{{ .Resource.Kind }} := func(ctx context.Context) {
 			GinkgoHelper()
 			By("Reconciling the {{ .Resource.Kind }}")
 			_, err := {{ lower .Resource.Kind }}Reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
@@ -117,7 +115,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 		}
 
 		// getDeployment returns the Deployment of the {{ .Resource.Kind }}
-		getDeployment := func() *appsv1.Deployment {
+		getDeployment := func(ctx context.Context) *appsv1.Deployment {
 			GinkgoHelper()
 			deployment := &appsv1.Deployment{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, deployment)).To(Succeed())
@@ -131,9 +129,9 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 		{{ end -}}
 		// setDeploymentStatus sets the status that the Deployment controller reports in a cluster
 		// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status
-		setDeploymentStatus := func(available, progressing corev1.ConditionStatus, progressingReason string) {
+		setDeploymentStatus := func(ctx context.Context, available, progressing corev1.ConditionStatus, progressingReason string) {
 			GinkgoHelper()
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			deployment.Status.ObservedGeneration = deployment.Generation
 			// Every replica is updated, as when the last rollout is complete
 			deployment.Status.Replicas = *deployment.Spec.Replicas
@@ -147,10 +145,10 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 
 		// setDeploymentReplicaFailure sets the status that the Deployment controller reports when it cannot create
 		// the Pods, with the given message
-		setDeploymentReplicaFailure := func(message string) {
+		setDeploymentReplicaFailure := func(ctx context.Context, message string) {
 			GinkgoHelper()
-			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
-			deployment := getDeployment()
+			setDeploymentStatus(ctx, corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
+			deployment := getDeployment(ctx)
 			deployment.Status.Conditions = append(deployment.Status.Conditions, appsv1.DeploymentCondition{
 				Type: appsv1.DeploymentReplicaFailure, Status: corev1.ConditionTrue, Reason: "FailedCreate",
 				Message: message,
@@ -160,7 +158,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 
 		// expectCondition checks a condition of the {{ .Resource.Kind }}, including that it was set from the latest
 		// generation of the {{ .Resource.Kind }}
-		expectCondition := func(conditionType string, status metav1.ConditionStatus, reason string) {
+		expectCondition := func(ctx context.Context, conditionType string, status metav1.ConditionStatus, reason string) {
 			GinkgoHelper()
 			cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
@@ -171,7 +169,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(condition.ObservedGeneration).To(Equal(cr{{ .Resource.Kind }}.Generation))
 		}
 
-		BeforeAll(func() {
+		BeforeAll(func(ctx SpecContext) {
 			By("Creating the Namespace")
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
@@ -204,7 +202,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			}
 		})
 
-		AfterAll(func() {
+		AfterAll(func(ctx SpecContext) {
 			// The last spec deletes the {{ .Resource.Kind }}. Delete it here if a spec failed before.
 			By("Deleting the {{ .Resource.Kind }} and its Deployment")
 			delete{{ .ControllerIdentifier }}AndDeployment(ctx, typeNamespacedName)
@@ -216,12 +214,12 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
 		})
 
-		It("should create a Deployment that runs the Operand image", func() {
+		It("should create a Deployment that runs the Operand image", func(ctx SpecContext) {
 			// The first reconcile adds the finalizer, creates the Deployment and reports its status.
 			// The selector has no version label, because a selector cannot change.
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Replicas).To(HaveValue(Equal(int32(1))))
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:test"))
 			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "test"))
@@ -229,221 +227,221 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(deployment.Spec.Selector.MatchLabels).To(HaveKeyWithValue("app.kubernetes.io/instance", {{ .Resource.Kind }}Name))
 
 			By("Checking that Available and Progressing are Unknown, as the new Deployment has no status yet")
-			expectCondition(typeAvailable, metav1.ConditionUnknown, reasonReconciling)
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			expectCondition(ctx, typeAvailable, metav1.ConditionUnknown, reasonReconciling)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should report Available as False while the Deployment is not available", func() {
+		It("should report Available as False while the Deployment is not available", func(ctx SpecContext) {
 			By("Setting the Deployment as not available, as when its Pods cannot pull the image")
-			setDeploymentStatus(corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
-			reconcile{{ .Resource.Kind }}()
+			setDeploymentStatus(ctx, corev1.ConditionFalse, corev1.ConditionTrue, "ReplicaSetUpdated")
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionFalse, reasonDeploymentUnavailable)
+			expectCondition(ctx, typeAvailable, metav1.ConditionFalse, reasonDeploymentUnavailable)
 		})
 
-		It("should report Available as True once the Deployment is available", func() {
+		It("should report Available as True once the Deployment is available", func(ctx SpecContext) {
 			By("Setting the Deployment as available, as when its Pods are running")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
-		It("should not report a complete rollout while the Pods of a new rollout are not updated", func() {
+		It("should not report a complete rollout while the Pods of a new rollout are not updated", func(ctx SpecContext) {
 			// After a rollback to an earlier image, the Deployment controller observes the new spec but keeps
 			// NewReplicaSetAvailable from the last rollout until it updates the Pods
 			By("Setting the Deployment as observed, with NewReplicaSetAvailable and no updated replica")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			deployment := getDeployment()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			deployment := getDeployment(ctx)
 			deployment.Status.UpdatedReplicas = 0
 			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonReconciling)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonReconciling)
 
 			By("Setting every replica as updated while an old replica still runs")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			deployment.Status.UpdatedReplicas = *deployment.Spec.Replicas
 			deployment.Status.Replicas = *deployment.Spec.Replicas + 1
 			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonReconciling)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonReconciling)
 
 			By("Setting every replica as updated, as when the rollout is complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
-		It("should not update the Deployment when nothing changed", func() {
+		It("should not update the Deployment when nothing changed", func(ctx SpecContext) {
 			// A reconcile without changes does not update the Deployment, and keeps the fields that the
 			// controller does not set, such as a node selector added by hand
 			By("Setting a field that the controller does not set")
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			deployment.Spec.Template.Spec.NodeSelector = map[string]string{"example.com/test": "kept"}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			resourceVersion := getDeployment().ResourceVersion
-			reconcile{{ .Resource.Kind }}()
+			resourceVersion := getDeployment(ctx).ResourceVersion
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			Expect(deployment.ResourceVersion).To(Equal(resourceVersion))
 			Expect(deployment.Spec.Template.Spec.NodeSelector).To(HaveKeyWithValue("example.com/test", "kept"))
 		})
 
-		It("should report Degraded as True and keep the Deployment while the Operand image is empty", func() {
+		It("should report Degraded as True and keep the Deployment while the Operand image is empty", func(ctx SpecContext) {
 			// An empty value sets no image, so the Deployment cannot be updated. Its Pods keep running, and
 			// Degraded reports the failure until the environment variable is set again.
-			image := getDeployment().Spec.Template.Spec.Containers[0].Image
+			image := getDeployment(ctx).Spec.Template.Spec.Containers[0].Image
 			By("Setting the {{ upper .Resource.Kind }}_IMAGE environment variable to an empty value")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "")).To(Succeed())
 			_, err := {{ lower .Resource.Kind }}Reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
 			Expect(err).To(HaveOccurred())
-			Expect(getDeployment().Spec.Template.Spec.Containers[0].Image).To(Equal(image))
-			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentUpdateFailed)
+			Expect(getDeployment(ctx).Spec.Template.Spec.Containers[0].Image).To(Equal(image))
+			expectCondition(ctx, typeDegraded, metav1.ConditionTrue, reasonDeploymentUpdateFailed)
 
 			By("Setting the {{ upper .Resource.Kind }}_IMAGE environment variable with the Operand image again")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", image)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should roll out the new image when the Operand image changes", func() {
+		It("should roll out the new image when the Operand image changes", func(ctx SpecContext) {
 			// A new release of the Operator changes the Operand image, and the Deployment rolls out
 			// new Pods
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment
 			By("Changing the {{ upper .Resource.Kind }}_IMAGE environment variable, as a new release of the Operator does")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image:v2")).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:v2"))
 			Expect(deployment.Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v2"))
 			Expect(deployment.Spec.Selector.MatchLabels).NotTo(HaveKey("app.kubernetes.io/version"))
 		})
 
-		It("should remove the version label when the tag of the new image is not a valid label value", func() {
+		It("should remove the version label when the tag of the new image is not a valid label value", func(ctx SpecContext) {
 			// A registry accepts tags that are not valid label values, such as _dev
 			// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
 			By("Changing the {{ upper .Resource.Kind }}_IMAGE environment variable to an image whose tag is not a valid label value")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image:_dev")).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image:_dev"))
 			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
 		})
 
-		It("should remove the version label when the new image has no tag", func() {
+		It("should remove the version label when the new image has no tag", func(ctx SpecContext) {
 			// An image without a tag, such as example.com/image, has no version
 			By("Changing the {{ upper .Resource.Kind }}_IMAGE environment variable to an image with a tag")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image:v3")).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
-			Expect(getDeployment().Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v3"))
+			reconcile{{ .Resource.Kind }}(ctx)
+			Expect(getDeployment(ctx).Spec.Template.Labels).To(HaveKeyWithValue("app.kubernetes.io/version", "v3"))
 
 			By("Changing the {{ upper .Resource.Kind }}_IMAGE environment variable to an image without a tag")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image")).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers[0].Image).To(Equal("example.com/image"))
 			Expect(deployment.Spec.Template.Labels).NotTo(HaveKey("app.kubernetes.io/version"))
 		})
 
-		It("should report Progressing as Unknown until the Deployment controller observes the new image", func() {
+		It("should report Progressing as Unknown until the Deployment controller observes the new image", func(ctx SpecContext) {
 			// Until the Deployment controller observes the new spec, Progressing is Unknown. The old Pods
 			// keep running, so the {{ .Resource.Kind }} stays Available.
 			By("Setting the Deployment as available, as when the previous rollout is complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			By("Changing the {{ upper .Resource.Kind }}_IMAGE environment variable to a new image")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "example.com/image:v4")).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
 		})
 
-		It("should report Progressing as False when the new image cannot roll out in time", func() {
+		It("should report Progressing as False when the new image cannot roll out in time", func(ctx SpecContext) {
 			// When the new Pods are not ready within progressDeadlineSeconds, the Deployment reports
 			// Progressing as False with the reason ProgressDeadlineExceeded
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
 			By("Setting the Deployment as still available but not progressing, as when the old Pods keep " +
 				"running and the new Pods cannot pull the image")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionFalse, "ProgressDeadlineExceeded")
-			reconcile{{ .Resource.Kind }}()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionFalse, "ProgressDeadlineExceeded")
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionFalse, "ProgressDeadlineExceeded")
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionFalse, "ProgressDeadlineExceeded")
 		})
 
-		It("should report Progressing as Unknown while the rollout of the Deployment is paused", func() {
+		It("should report Progressing as Unknown while the rollout of the Deployment is paused", func(ctx SpecContext) {
 			// kubectl rollout pause makes the Deployment report Progressing as Unknown with the reason
 			// DeploymentPaused, and the {{ .Resource.Kind }} reports it the same way
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#pausing-and-resuming-a-deployment
 			By("Setting the Deployment as paused")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionUnknown, "DeploymentPaused")
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeProgressing, metav1.ConditionUnknown, "DeploymentPaused")
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionUnknown, "DeploymentPaused")
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, "DeploymentPaused")
 
 			By("Setting the Deployment as resumed, with its rollout complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
-		It("should report Degraded as True while the Deployment cannot create its Pods", func() {
+		It("should report Degraded as True while the Deployment cannot create its Pods", func(ctx SpecContext) {
 			// The Deployment reports ReplicaFailure when its Pods cannot be created, for example when a
 			// ResourceQuota refuses them
 			// More info: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment
 			By("Setting the Deployment as unable to create its Pods")
-			setDeploymentReplicaFailure("pods \"example\" is forbidden: exceeded quota")
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
+			setDeploymentReplicaFailure(ctx, "pods \"example\" is forbidden: exceeded quota")
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
 
 			By("Setting the Deployment as available, once its Pods can be created")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should report the failure of the Deployment also when its message is longer than a condition holds", func() {
+		It("should report the failure of the Deployment also when its message is longer than a condition holds", func(ctx SpecContext) {
 			// A condition message holds at most 32768 bytes, and the API server refuses a status write with a longer
 			// one. The Deployment controller copies errors of the API server into its conditions with no limit, such
 			// as the refusal of an admission webhook.
 			longMessage := "admission webhook \"example.com\" denied the request: " + strings.Repeat("x", 32768)
 
 			By("Setting the Deployment as unable to create its Pods, with a long message")
-			setDeploymentReplicaFailure(longMessage)
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
+			setDeploymentReplicaFailure(ctx, longMessage)
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeDegraded, metav1.ConditionTrue, reasonDeploymentReplicaFailure)
 
 			By("Setting the Deployment as unable to create its new ReplicaSet, with a long message")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionFalse, "ReplicaSetCreateError")
-			deployment := getDeployment()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionFalse, "ReplicaSetCreateError")
+			deployment := getDeployment(ctx)
 			deployment.Status.Conditions[1].Message = longMessage
 			Expect(k8sClient.Status().Update(ctx, deployment)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeProgressing, metav1.ConditionFalse, "ReplicaSetCreateError")
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionFalse, "ReplicaSetCreateError")
 
 			By("Setting the Deployment as available, with its rollout complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonReconciled)
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonReconciled)
 		})
 
-		It("should set back the fields it owns and keep the others", func() {
+		It("should set back the fields it owns and keep the others", func(ctx SpecContext) {
 			// The {{ .Resource.Kind }} owns its container, its labels of the Pod and the security settings of the Pod
 			// that the controller sets, so a change made by hand to them, for example with kubectl edit, is
 			// set back. The environment variables of the container, the other security settings of the Pod,
 			// another container, and labels and annotations added by hand are kept.
 			By("Changing the Deployment directly")
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			owned := deployment.Spec.Template.Spec.Containers[0].DeepCopy()
 			container := &deployment.Spec.Template.Spec.Containers[0]
 			container.Image = "example.com/image:changed"
@@ -468,10 +466,10 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			deployment.Spec.Template.Spec.Containers = append(deployment.Spec.Template.Spec.Containers, sidecar)
 			deployment.Spec.Template.Annotations = map[string]string{"example.com/restartedAt": "now"}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			By("Checking that the container is set back and keeps only the new environment variable")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			owned.Env = append(owned.Env, envVar)
 			Expect(deployment.Spec.Template.Spec.Containers[0]).To(Equal(*owned))
 
@@ -490,7 +488,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(deployment.Spec.Template.Annotations).To(HaveKeyWithValue("example.com/restartedAt", "now"))
 		})
 
-		It("should find its container by name, also after another container is put first or its own is removed", func() {
+		It("should find its container by name, also after another container is put first or its own is removed", func(ctx SpecContext) {
 			// findContainer returns the container of the Deployment with the given name, or nil
 			findContainer := func(deployment *appsv1.Deployment, name string) *corev1.Container {
 				for i := range deployment.Spec.Template.Spec.Containers {
@@ -502,7 +500,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			}
 
 			// The previous spec added a sidecar after the container of the {{ .Resource.Kind }}
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			Expect(deployment.Spec.Template.Spec.Containers).To(HaveLen(2))
 			owned := deployment.Spec.Template.Spec.Containers[0].DeepCopy()
 			sidecar := deployment.Spec.Template.Spec.Containers[1]
@@ -512,20 +510,20 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			changed.Image = "example.com/image:moved"
 			deployment.Spec.Template.Spec.Containers = []corev1.Container{sidecar, *changed}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			By("Checking that only the container of the {{ .Resource.Kind }} is set back")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			Expect(findContainer(deployment, owned.Name)).To(HaveValue(Equal(*owned)))
 			Expect(findContainer(deployment, sidecar.Name)).To(HaveValue(Equal(sidecar)))
 
 			By("Removing the container of the {{ .Resource.Kind }} by hand")
 			deployment.Spec.Template.Spec.Containers = []corev1.Container{sidecar}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			By("Checking that the container of the {{ .Resource.Kind }} is added again and the sidecar is kept")
-			deployment = getDeployment()
+			deployment = getDeployment(ctx)
 			restored := findContainer(deployment, owned.Name)
 			Expect(restored).NotTo(BeNil())
 			Expect(restored.Image).To(Equal(owned.Image))
@@ -534,41 +532,41 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			By("Putting the container of the {{ .Resource.Kind }} first again, as the next specs read it there")
 			deployment.Spec.Template.Spec.Containers = []corev1.Container{*restored, sidecar}
 			Expect(k8sClient.Update(ctx, deployment)).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 		})
 
-		It("should scale the Deployment and report the new generation when the size changes", func() {
+		It("should scale the Deployment and report the new generation when the size changes", func(ctx SpecContext) {
 			// A change of the spec raises the generation of the {{ .Resource.Kind }}, and the conditions record it
 			By("Setting the Deployment as observed and available, as when the previous rollout is complete")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			By("Changing the size of the {{ .Resource.Kind }}")
 			cr{{ .Resource.Kind }} := &{{ .Resource.ImportAlias }}.{{ .Resource.Kind }}{}
 			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
 			cr{{ .Resource.Kind }}.Spec.Size = new(int32(2))
 			Expect(k8sClient.Update(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			Expect(getDeployment().Spec.Replicas).To(HaveValue(Equal(int32(2))))
+			Expect(getDeployment(ctx).Spec.Replicas).To(HaveValue(Equal(int32(2))))
 
 			// The Deployment still reports the previous rollout, which must not be reported for the new size
 			By("Checking that Progressing is Unknown until the Deployment controller observes the new size")
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionUnknown, reasonDeploymentNotObserved)
 
 			By("Setting the Deployment as available with the new size")
-			setDeploymentStatus(corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
-			reconcile{{ .Resource.Kind }}()
+			setDeploymentStatus(ctx, corev1.ConditionTrue, corev1.ConditionTrue, "NewReplicaSetAvailable")
+			reconcile{{ .Resource.Kind }}(ctx)
 
-			expectCondition(typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
-			expectCondition(typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
+			expectCondition(ctx, typeAvailable, metav1.ConditionTrue, reasonDeploymentAvailable)
+			expectCondition(ctx, typeProgressing, metav1.ConditionTrue, "NewReplicaSetAvailable")
 		})
 
 		{{ if not (isEmptyStr .Port) -}}
-		It("should apply a new container port of the {{ .Resource.Kind }} over a port changed by hand", func() {
+		It("should apply a new container port of the {{ .Resource.Kind }} over a port changed by hand", func(ctx SpecContext) {
 			By("Changing the port of the container by hand and adding another port")
-			deployment := getDeployment()
+			deployment := getDeployment(ctx)
 			deployment.Spec.Template.Spec.Containers[0].Ports[0].ContainerPort = 1234
 			deployment.Spec.Template.Spec.Containers[0].Ports = append(deployment.Spec.Template.Spec.Containers[0].Ports,
 				portAddedByHand)
@@ -584,17 +582,17 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			}
 			cr{{ .Resource.Kind }}.Spec.ContainerPort = newPort
 			Expect(k8sClient.Update(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			// The ports of the container come from the {{ .Resource.Kind }}, so the port changed by hand and the
 			// port added by hand are gone
-			ports := getDeployment().Spec.Template.Spec.Containers[0].Ports
+			ports := getDeployment(ctx).Spec.Template.Spec.Containers[0].Ports
 			Expect(ports).To(HaveLen(1))
 			Expect(ports[0].ContainerPort).To(Equal(newPort))
 		})
 
 		{{ end -}}
-		It("should keep apart the Pods of two {{ .Resource.Kind }}s whose long names differ after 63 characters", func() {
+		It("should keep apart the Pods of two {{ .Resource.Kind }}s whose long names differ after 63 characters", func(ctx SpecContext) {
 			// A label value has at most 63 characters, but the name of a {{ .Resource.Kind }} can be longer
 			instances := map[string]string{}
 			for _, suffix := range []string{"primary", "replica"} {
@@ -613,7 +611,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 					},
 				}
 				Expect(k8sClient.Create(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-				DeferCleanup(delete{{ .ControllerIdentifier }}AndDeployment, ctx, longName)
+				DeferCleanup(delete{{ .ControllerIdentifier }}AndDeployment, longName)
 
 				_, err := {{ lower .Resource.Kind }}Reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: longName})
 				Expect(err).NotTo(HaveOccurred())
@@ -627,7 +625,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(instances["primary"]).NotTo(Equal(instances["replica"]))
 		})
 
-		It("should not add the finalizer to a {{ .Resource.Kind }} that is already being deleted", func() {
+		It("should not add the finalizer to a {{ .Resource.Kind }} that is already being deleted", func(ctx SpecContext) {
 			// The API server rejects a new finalizer on an object that is being deleted. Another
 			// finalizer keeps this {{ .Resource.Kind }} until the end of the spec.
 			By("Creating and deleting a {{ .Resource.Kind }} that has another finalizer")
@@ -646,7 +644,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 				},
 			}
 			Expect(k8sClient.Create(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-			DeferCleanup(delete{{ .ControllerIdentifier }}AndDeployment, ctx, deletedName)
+			DeferCleanup(delete{{ .ControllerIdentifier }}AndDeployment, deletedName)
 			Expect(k8sClient.Delete(ctx, cr{{ .Resource.Kind }})).To(Succeed())
 
 			_, err := {{ lower .Resource.Kind }}Reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: deletedName})
@@ -656,7 +654,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ConsistOf("example.com/hold"))
 		})
 
-		It("should not run the finalizer operations when the reconcile was canceled", func() {
+		It("should not run the finalizer operations when the reconcile was canceled", func(ctx SpecContext) {
 			// The manager cancels the context of a reconcile when it stops. The finalizer operations then
 			// return the error of the context, so that the finalizer stays and a later reconcile runs them.
 			canceledCtx, cancel := context.WithCancel(ctx)
@@ -671,7 +669,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(recorder.Events).NotTo(Receive())
 		})
 
-		It("should run the finalizer operations and let the {{ .Resource.Kind }} be deleted", func() {
+		It("should run the finalizer operations and let the {{ .Resource.Kind }} be deleted", func(ctx SpecContext) {
 			// Deleting the {{ .Resource.Kind }} sets its deletionTimestamp. The API server keeps the {{ .Resource.Kind }} until the
 			// controller runs the finalizer operations and removes the finalizer.
 			// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
@@ -684,7 +682,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 
 			By("Deleting the {{ .Resource.Kind }}")
 			Expect(k8sClient.Delete(ctx, cr{{ .Resource.Kind }})).To(Succeed())
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			By("Checking the Event raised by the finalizer operations")
 			Expect(recorder.Events).To(Receive(ContainSubstring(reasonFinalizing)))
@@ -692,14 +690,14 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			By("Checking that the finalizer of the controller is removed and Degraded is False")
 			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
 			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ConsistOf("example.com/hold"))
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonFinalizing)
 
 			By("Reconciling again, to check that the finalizer operations do not run a second time")
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 			Expect(recorder.Events).NotTo(Receive())
 			Expect(k8sClient.Get(ctx, typeNamespacedName, cr{{ .Resource.Kind }})).To(Succeed())
 			Expect(cr{{ .Resource.Kind }}.Finalizers).To(ConsistOf("example.com/hold"))
-			expectCondition(typeDegraded, metav1.ConditionFalse, reasonFinalizing)
+			expectCondition(ctx, typeDegraded, metav1.ConditionFalse, reasonFinalizing)
 
 			By("Removing the other finalizer, so that the {{ .Resource.Kind }} is deleted")
 			cr{{ .Resource.Kind }}.Finalizers = nil
@@ -708,13 +706,13 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(err).To(Satisfy(apierrors.IsNotFound))
 
 			// A reconcile for a {{ .Resource.Kind }} that no longer exists does nothing
-			reconcile{{ .Resource.Kind }}()
+			reconcile{{ .Resource.Kind }}(ctx)
 
 			// The garbage collector deletes the Deployment, because the {{ .Resource.Kind }} owns it. envtest has no
 			// garbage collector, so the spec checks the owner instead.
 			// More info: https://kubernetes.io/docs/concepts/architecture/garbage-collection/#cascading-deletion
 			By("Checking that the {{ .Resource.Kind }} owns the Deployment, so that Kubernetes deletes it")
-			ownerReference := metav1.GetControllerOf(getDeployment())
+			ownerReference := metav1.GetControllerOf(getDeployment(ctx))
 			Expect(ownerReference).NotTo(BeNil())
 			Expect(ownerReference.Kind).To(Equal("{{ .Resource.Kind }}"))
 			Expect(ownerReference.Name).To(Equal({{ .Resource.Kind }}Name))
@@ -724,8 +722,6 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 	// This Context uses its own Namespace, because the Deployment must not exist yet
 	Context("when the Deployment cannot be created", Ordered, func() {
 		const {{ .Resource.Kind }}Name = "{{ .TestName "not-created" }}"
-
-		ctx := context.Background()
 
 		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
@@ -738,7 +734,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Namespace: {{ .Resource.Kind }}Name,
 		}
 
-		BeforeAll(func() {
+		BeforeAll(func(ctx SpecContext) {
 			By("Creating the Namespace")
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
@@ -761,7 +757,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(k8sClient.Create(ctx, cr{{ .Resource.Kind }})).To(Succeed())
 		})
 
-		AfterAll(func() {
+		AfterAll(func(ctx SpecContext) {
 			By("Deleting the {{ .Resource.Kind }}")
 			delete{{ .ControllerIdentifier }}AndDeployment(ctx, typeNamespacedName)
 
@@ -772,7 +768,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
 		})
 
-		It("should report Available and Progressing as False when the {{ upper .Resource.Kind }}_IMAGE environment variable is not set", func() {
+		It("should report Available and Progressing as False when the {{ upper .Resource.Kind }}_IMAGE environment variable is not set", func(ctx SpecContext) {
 			// Without the Operand image, the Deployment cannot be defined. The returned error runs the
 			// reconcile again with a backoff.
 			By("Reconciling the {{ .Resource.Kind }}")
@@ -804,7 +800,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(degraded.ObservedGeneration).To(Equal(cr{{ .Resource.Kind }}.Generation))
 		})
 
-		It("should report Available and Progressing as False when the {{ upper .Resource.Kind }}_IMAGE environment variable is empty", func() {
+		It("should report Available and Progressing as False when the {{ upper .Resource.Kind }}_IMAGE environment variable is empty", func(ctx SpecContext) {
 			// An empty value sets no image, the same as a variable that is not set
 			By("Setting the {{ upper .Resource.Kind }}_IMAGE environment variable to an empty value")
 			Expect(os.Setenv("{{ upper .Resource.Kind }}_IMAGE", "")).To(Succeed())
@@ -827,9 +823,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 					{{- end }}
 				},
 			})).To(Succeed())
-			DeferCleanup(func() {
-				delete{{ .ControllerIdentifier }}AndDeployment(ctx, emptyImageName)
-			})
+			DeferCleanup(delete{{ .ControllerIdentifier }}AndDeployment, emptyImageName)
 
 			By("Reconciling the {{ .Resource.Kind }}")
 			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
@@ -852,7 +846,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			}
 		})
 
-		It("should report Degraded as False again once the Deployment can be created", func() {
+		It("should report Degraded as False again once the Deployment can be created", func(ctx SpecContext) {
 			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
 				Client: k8sClient,
 				Scheme: k8sClient.Scheme(),
@@ -899,7 +893,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(meta.FindStatusCondition(cr{{ .Resource.Kind }}.Status.Conditions, typeDegraded).Reason).To(Equal(reasonReconciled))
 		})
 
-		It("should let the {{ .Resource.Kind }} be deleted when the {{ upper .Resource.Kind }}_IMAGE environment variable is no longer set", func() {
+		It("should let the {{ .Resource.Kind }} be deleted when the {{ upper .Resource.Kind }}_IMAGE environment variable is no longer set", func(ctx SpecContext) {
 			// The cleanup does not need the Operand image, so a manager without it still lets a {{ .Resource.Kind }} go
 			// set{{ .ControllerIdentifier }}ImageEnv sets the variable back when the spec ends
 			By("Removing the {{ upper .Resource.Kind }}_IMAGE environment variable")
@@ -937,8 +931,6 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 	Context("when a Deployment that the {{ .Resource.Kind }} does not control has its name", Ordered, func() {
 		const {{ .Resource.Kind }}Name = "{{ .TestName "not-controlled" }}"
 
-		ctx := context.Background()
-
 		namespace := &corev1.Namespace{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: {{ .Resource.Kind }}Name,
@@ -950,7 +942,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Namespace: {{ .Resource.Kind }}Name,
 		}
 
-		BeforeAll(func() {
+		BeforeAll(func(ctx SpecContext) {
 			By("Creating the Namespace")
 			Expect(k8sClient.Create(ctx, namespace)).To(Succeed())
 
@@ -1002,7 +994,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(k8sClient.Create(ctx, cr{{ .Resource.Kind }})).To(Succeed())
 		})
 
-		AfterAll(func() {
+		AfterAll(func(ctx SpecContext) {
 			By("Deleting the {{ .Resource.Kind }} and the Deployment")
 			delete{{ .ControllerIdentifier }}AndDeployment(ctx, typeNamespacedName)
 
@@ -1013,7 +1005,7 @@ var _ = Describe("{{ .ControllerIdentifier }} controller", func() {
 			Expect(k8sClient.Delete(ctx, namespace)).To(Succeed())
 		})
 
-		It("should not change the Deployment and report Available and Progressing as False", func() {
+		It("should not change the Deployment and report Available and Progressing as False", func(ctx SpecContext) {
 			By("Reconciling the {{ .Resource.Kind }}")
 			{{ lower .Resource.Kind }}Reconciler := &{{ .ReconcilerName }}{
 				Client: k8sClient,

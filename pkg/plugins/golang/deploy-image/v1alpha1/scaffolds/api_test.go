@@ -79,6 +79,23 @@ var _ = Describe("Types template", func() {
 })
 
 var _ = Describe("Controller template", func() {
+	It("should let Ginkgo supply a fresh context when cleaning up resources", func() {
+		res := memcachedResource()
+		res.Path = "sigs.k8s.io/kubebuilder/test/api/v1alpha1"
+		fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
+		scaffold := machinery.NewScaffold(fs, machinery.WithConfig(cfgv3.New()), machinery.WithResource(&res))
+		test := &controllers.ControllerTest{}
+		Expect(scaffold.Execute(test)).To(Succeed())
+
+		content, err := afero.ReadFile(fs.FS, test.GetPath())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(content)).To(And(
+			ContainSubstring("AfterAll(func(ctx SpecContext)"),
+			ContainSubstring("DeferCleanup(deleteMemcachedAndDeployment, longName)"),
+			Not(ContainSubstring("DeferCleanup(deleteMemcachedAndDeployment, ctx,")),
+		))
+	})
+
 	// The controller reads the Memcached, updates its finalizer and writes its status, and Kubernetes
 	// deletes the Deployment through its ownerRef. So no marker grants create or delete on Memcacheds,
 	// delete on Deployments or any access to Pods. It writes with Update, so no marker grants patch on

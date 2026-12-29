@@ -357,10 +357,13 @@ log.Error(err, "Failed to create Pod", "name", name)
   Use `Describe` and `Context` to group behavior, `It` for individual cases, and
   `DescribeTable` with `Entry` for cases that share the same assertions.
   Use `By` to explain the steps in a longer spec.
-- Reuse the package's suite. The only `func TestXxx(t *testing.T)` allowed is a suite
-  entry point that calls `RegisterFailHandler(Fail)` followed by `RunSpecs(t, "Suite name")`.
+- In Kubebuilder's main Go module, reuse the package's suite. Its `func TestXxx(t *testing.T)`
+  must contain only `RegisterFailHandler(Fail)` followed by `RunSpecs(t, "Suite name")`.
   Keep setup in Ginkgo hooks. Do not add standalone Go tests or `t.Run` subtests.
   See the [project lint rule](hack/lint/README.md#testmustuseginkgo) for examples.
+- In scaffolded controller and webhook suites, initialize `ctx, cancel = context.WithCancel(t.Context())`
+  between `RegisterFailHandler(Fail)` and `RunSpecs` so the context lasts across specs.
+  Keep envtest setup in `BeforeSuite` and call `cancel()` in `AfterSuite` before stopping envtest.
 - Keep specs independent of run order. Use `BeforeEach` for per-spec setup and
   `DeferCleanup` to restore shared state. Mark assertion helpers with `GinkgoHelper()`.
 - Tests depending on the Kubebuilder binary should use: `utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")`
