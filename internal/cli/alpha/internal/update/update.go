@@ -398,7 +398,7 @@ func (opts *Update) prepareAncestorBranch() error {
 		return fmt.Errorf("failed to cleanup the %s : %w", opts.AncestorBranch, err)
 	}
 	opts.restoreBoilerplate()
-	if err := regenerateProjectWithVersion(opts.FromVersion); err != nil {
+	if err := opts.regenerateAncestor(); err != nil {
 		return fmt.Errorf("failed to regenerate project with fromVersion %s: %w", opts.FromVersion, err)
 	}
 	gitCmd := helpers.GitCmd(opts.GitConfig, "add", "--all")

@@ -42,10 +42,11 @@ type Resource struct {
 	// TODO: remove when Kubebuilder 5.x is released. This should no longer be part of 5.x
 	// and is kept only for backwards compatibility.
 
-	// Controller specifies if a controller has been scaffolded.
-	// Retained to read legacy PROJECT files and preserve compatibility with plugins.
+	// Controller records a default controller in the legacy PROJECT format.
+	// It can be false after saving and reloading PROJECT even when a controller exists.
 	//
-	// Deprecated: use Controllers.
+	// Deprecated: use [Resource.HasController] and [Resource.GetControllerNames] to
+	// read either format. Add new controllers to Controllers.
 	Controller bool `json:"controller,omitempty"`
 
 	// Controllers holds named controllers for this resource.
@@ -157,10 +158,16 @@ var migrations = []func(*Resource) error{
 	(*Resource).migrateControllers,
 }
 
-// Migrate replaces deprecated fields with the current resource format and validates its controllers.
-// PROJECT files are migrated when saved; legacy fields remain supported on read.
-// If any step fails, the resource is left unchanged.
+// Migrate validates controller names and converts the legacy Controller flag.
+// If Controller is true, Migrate adds the lowercase kind to Controllers once
+// and clears the flag. On error, the resource is unchanged.
+//
+// Deprecated: Kubebuilder handles migration when saving PROJECT. Use
+// [Resource.HasController] or [Resource.GetControllerNames] to read either format
+// and [Resource.Controllers] to record new controllers.
 func (r *Resource) Migrate() error {
+	// TODO: remove when Kubebuilder 5.x is released if no other migrations are needed.
+	// Keep controller validation when saving PROJECT and merging resources.
 	if r == nil {
 		return nil
 	}
@@ -179,14 +186,16 @@ func (r *Resource) Migrate() error {
 	return nil
 }
 
-// Normalize migrates deprecated resource fields.
-// A resource that cannot be migrated is left unchanged.
+// Normalize clears the legacy Controller flag only when Controllers is nonempty.
 //
-// Deprecated: use Migrate, which reports failures.
+// Deprecated: use [Resource.HasController] or [Resource.GetControllerNames]
+// to read either format. Kubebuilder handles migration when saving PROJECT.
 func (r *Resource) Normalize() {
 	// TODO: remove when Kubebuilder 5.x is released. This should no longer be part of 5.x
 	// and is kept only for backwards compatibility.
-	_ = r.Migrate()
+	if r != nil && r.Controller && !r.Controllers.IsEmpty() {
+		r.Controller = false
+	}
 }
 
 // migrateControllers records the deprecated Controller field as a controller named after the kind.
@@ -331,6 +340,8 @@ func (r Resource) Copy() Resource {
 }
 
 // Update combines fields of two resources that have matching GVK favoring the receiver's values.
+// If neither resource lists named controllers, Update preserves the legacy Controller flag.
+// Use [Resource.HasController] to check the result in either format.
 func (r *Resource) Update(other Resource) error {
 	// If self is nil, return an error
 	if r == nil {
@@ -382,7 +393,7 @@ func (r *Resource) Update(other Resource) error {
 	return nil
 }
 
-// updateControllers migrates and merges controllers, then validates the result.
+// updateControllers keeps the legacy flag until a named controller needs to be merged.
 func (r *Resource) updateControllers(other Resource) error {
 	// Validate the merged copy before changing the original resource.
 	merged := r.Copy()
@@ -393,6 +404,16 @@ func (r *Resource) updateControllers(other Resource) error {
 	if err := incoming.Migrate(); err != nil {
 		return err
 	}
+
+	// Validate both inputs above, but preserve the v4.16 flag for callers that
+	// only use Controller. Saving PROJECT handles the format conversion.
+	// TODO: remove when Kubebuilder 5.x is released. This should no longer be part of 5.x
+	// and is kept only for backwards compatibility.
+	if r.Controllers.IsEmpty() && other.Controllers.IsEmpty() {
+		r.Controller = r.Controller || other.Controller
+		return nil
+	}
+
 	if !incoming.Controllers.IsEmpty() {
 		if merged.Controllers == nil {
 			merged.Controllers = &Controllers{}

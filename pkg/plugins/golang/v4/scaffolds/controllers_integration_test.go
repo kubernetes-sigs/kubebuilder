@@ -72,8 +72,10 @@ var _ = Describe("controller scaffolding", func() {
 			projectPath := filepath.Join(kbc.Dir, yaml.DefaultPath)
 
 			By("saving the PROJECT file through an unrelated command")
+			controllerFiles := projectFiles(controllerDir)
 			Expect(kbc.CreateWebhook("--group", kbc.Group, "--version", kbc.Version, "--kind", kbc.Kind,
 				"--defaulting", "--make=false")).To(Succeed())
+			Expect(projectFiles(controllerDir)).To(Equal(controllerFiles), "migration must preserve controller files")
 			Expect(os.ReadFile(projectPath)).NotTo(MatchRegexp(`(?m)^[ -]*controller:`),
 				"the legacy field must not be written")
 			store := yaml.New(machinery.Filesystem{FS: afero.NewOsFs()})

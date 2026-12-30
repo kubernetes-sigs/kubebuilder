@@ -79,7 +79,7 @@ The following table describes the fields in the [version 3 example](#example).
 | `resources.api.ssa`                 | **(Optional, Alpha)** When set to `true`, the API was scaffolded with Server-Side Apply support via `create api --ssa`. The scaffold adds the `+genclient` marker and generates apply configurations for the type. Alpha feature: it may change in future releases. Default is `false` (omitted from the PROJECT file). |
 | `resources.controllers` | Controllers scaffolded for this API. Each entry requires a `name`. If `--controller-name` is omitted, the name is the lowercase kind. See [controller naming][controller-names]. |
 | `resources.controllers.name` | A DNS-1035 controller name. Names must generate distinct reconciler structs within the same controller package. |
-| `resources.controller` | **(Deprecated)** Legacy controller flag. Kubebuilder still reads it for existing projects. Saving the PROJECT file converts `controller: true` to a named entry in `resources.controllers`. |
+| `resources.controller` | **(Deprecated)** The CLI still reads `controller: true` and automatically saves it in the new `controllers` format when it updates `PROJECT`. |
 | `resources.domain`                  | The domain of the resource that you provided by the `--domain` flag when you initialized the project or via the flag `--external-api-domain` when you used it to scaffold controllers for an [External Type][external-type].                                                   |
 | `resources.group` | API group supplied with `--group`. |
 | `resources.version` | API version supplied with `--version`. |
