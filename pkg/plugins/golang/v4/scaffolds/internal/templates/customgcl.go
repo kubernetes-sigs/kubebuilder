@@ -31,6 +31,8 @@ type CustomGcl struct {
 	GolangciLintVersion string
 	// LogtoolsVersion is the version of the logcheck linter plugin to use
 	LogtoolsVersion string
+	// KubeAPILinterVersion is the version of the kube-api-linter plugin to use
+	KubeAPILinterVersion string
 }
 
 // SetTemplateDefaults implements machinery.Template
@@ -52,9 +54,15 @@ const customGclTemplate = `# This file configures golangci-lint with module plug
 #
 # See: https://golangci-lint.run/plugins/module-plugins/
 version: {{ .GolangciLintVersion }}
+name: golangci-lint-custom
+destination: ./bin
+
 plugins:
   # logcheck validates structured logging calls and parameters (e.g., balanced key-value pairs)
   - module: "sigs.k8s.io/logtools"
     import: "sigs.k8s.io/logtools/logcheck/gclplugin"
     version: {{ .LogtoolsVersion }}
+  # kube-api-linter checks that the API types follow the Kubernetes API conventions
+  - module: "sigs.k8s.io/kube-api-linter"
+    version: {{ .KubeAPILinterVersion }}
 `
