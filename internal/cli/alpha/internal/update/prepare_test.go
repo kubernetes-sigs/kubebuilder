@@ -36,6 +36,10 @@ import (
 const (
 	testFromVersion = "v4.5.0"
 	testToVersion   = "v4.6.0"
+	helmV1Project   = `version: "3"
+plugins:
+  helm.kubebuilder.io/v1-alpha: {}
+`
 )
 
 var _ = Describe("Prepare for internal update", func() {
@@ -101,6 +105,54 @@ exit 0`
 		err = os.RemoveAll(tmpDir)
 		Expect(err).ToNot(HaveOccurred())
 		defer gock.Off()
+	})
+
+	DescribeTable("repairs only ancestors that lose the Helm v1 templates or PROJECT entry",
+		func(from, to, project string, expected bool) {
+			Expect(os.WriteFile(projectFile, []byte(project), 0o600)).To(Succeed())
+			opts := Update{FromVersion: from, ToVersion: to}
+			original, err := opts.helmV1Ancestor(from)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(original != nil).To(Equal(expected))
+			Expect(opts.helmV1Ancestor(to)).To(BeNil())
+		},
+		Entry("before the supported range", "v4.4.0", "v4.17.0", helmV1Project, false),
+		Entry("v4.5 generates v1 before manifests", "v4.5.0", "v4.17.0", helmV1Project, true),
+		Entry("v4.9 generates v1 before manifests", "v4.9.0", "v4.17.0", helmV1Project, true),
+		Entry("v4.9 with v2 already present", "v4.9.0", "v4.17.0", helmV1Project+"  helm.kubebuilder.io/v2-alpha: {}\n", false),
+		Entry("v4.9 without a migration to v2", "v4.9.0", "v4.16.0", helmV1Project, false),
+		Entry("v4.10 skips v1", "v4.10.0", "v4.17.0", helmV1Project, true),
+		Entry("v4.15 to v4.17 with only Helm v1 under plugins", "v4.15.0", "v4.17.0", helmV1Project, true),
+		Entry("v4.16 to a release candidate", "v4.16.0", "v4.17.0-rc.1", helmV1Project, true),
+		Entry("v4.16 to a later release", "v4.16.0", "v4.18.0", helmV1Project, true),
+		Entry("the target still uses v1", "v4.15.0", "v4.16.0", helmV1Project, false),
+		Entry("v4.17 release candidates migrate v1", "v4.17.0-rc.1", "v4.17.0", helmV1Project, false),
+		Entry("v4.17 migrates v1", "v4.17.0", "v4.18.0", helmV1Project, false),
+		Entry("v1 alongside v2", "v4.16.0", "v4.17.0", helmV1Project+"  helm.kubebuilder.io/v2-alpha: {}\n", true),
+		Entry("v2 only", "v4.16.0", "v4.17.0", `version: "3"
+plugins:
+  helm.kubebuilder.io/v2-alpha: {}
+`, false),
+		// A layout entry is handled separately from the configuration saved by edit.
+		Entry("layout only", "v4.16.0", "v4.17.0", `version: "3"
+layout:
+- go.kubebuilder.io/v4
+- helm.kubebuilder.io/v1-alpha
+`, false),
+		Entry("without Helm", "v4.16.0", "v4.17.0", `version: "3"`, false),
+	)
+
+	// Custom configurations may store plugins differently from the built-in v3 format.
+	It("skips Helm v1 preservation for a custom PROJECT implementation", func() {
+		type customConfig struct{ config.Config }
+		config.Register(v3.Version, func() config.Config { return customConfig{v3.New()} })
+		DeferCleanup(config.Register, v3.Version, v3.New)
+		Expect(os.WriteFile(projectFile, []byte(helmV1Project), 0o600)).To(Succeed())
+
+		opts := Update{FromVersion: "v4.16.0", ToVersion: "v4.17.0"}
+		original, err := opts.helmV1Ancestor(opts.FromVersion)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(original).To(BeNil())
 	})
 
 	Context("Prepare", func() {

@@ -5,6 +5,9 @@ default the `dist/install.yaml` file that `make build-installer` writes. The cha
 customizations, such as environment variables, labels, annotations, security contexts, and
 patches. You can distribute your operator as a manifest bundle, a Helm chart, or both.
 
+Use Kubebuilder v4.17.0 or later. Always review the files the plugin creates or updates.
+For upgrades, see the [Helm migration guide][helm-migration].
+
 ## When to use it
 
 By default, Kubebuilder builds a bundle of manifests:
@@ -71,6 +74,13 @@ To regenerate all the files listed above, back up your edits and use `--force`.
 kubebuilder edit --plugins=helm/v2-alpha --force
 ```
 
+For existing charts, `--force` updates `.github/workflows/test-chart.yml` to run `make helm`
+and leaves your `Makefile` unchanged. If your `Makefile` lacks the `helm` target added in
+Kubebuilder v4.17.0, update the `##@ Helm Deployment` section from the [sample Makefile][makefile].
+Keep your own `HELM_NAMESPACE`, `HELM_RELEASE`, and `HELM_CHART_DIR` values and any custom
+`HELM_EXTRA_ARGS`. Using the sample release name and namespace can cause `make helm-deploy`
+to install a second release.
+
 ### Use other paths
 
 Read the manifests from another file, and write the chart to another directory:
@@ -80,15 +90,6 @@ kubebuilder edit --plugins=helm/v2-alpha \
   --manifests=manifests/install.yaml \
   --output-dir=helm-charts
 ```
-
-<aside class="note" role="note">
-<p class="note-title">Migrating from helm/v1-alpha</p>
-
-Use [`kubebuilder alpha generate`][alpha-generate] to migrate from `helm/v1-alpha` to
-`helm/v2-alpha`. For supported projects, [`kubebuilder alpha update`][alpha-update] does the
-upgrade with a 3-way merge that keeps your custom code.
-
-</aside>
 
 ## Chart structure
 
@@ -824,6 +825,6 @@ See the example project in [testdata/project-v4-with-plugins](https://github.com
 
 </aside>
 
-[alpha-generate]: ../../reference/commands/alpha_generate.md
-[alpha-update]: ../../reference/commands/alpha_update.md
+[helm-migration]: ../../migration/helm.md
+[makefile]: https://github.com/kubernetes-sigs/kubebuilder/blob/master/testdata/project-v4-with-plugins/Makefile
 [webhook-port-release]: https://github.com/kubernetes-sigs/controller-runtime/releases/tag/v0.25.0

@@ -74,7 +74,7 @@ func (opts *Update) Prepare() error {
 func (opts *Update) regenerateAncestor() error {
 	const namedControllersVersion = "v4.14.0"
 	if semver.Compare(opts.FromVersion, namedControllersVersion) >= 0 {
-		return regenerateProjectWithVersion(opts.FromVersion)
+		return opts.regenerateProjectWithVersion(opts.FromVersion)
 	}
 
 	original, err := helpers.GitCmd(opts.GitConfig, "show", "HEAD:./PROJECT").Output()
@@ -86,7 +86,7 @@ func (opts *Update) regenerateAncestor() error {
 		return err
 	}
 	if legacy == nil {
-		return regenerateProjectWithVersion(opts.FromVersion)
+		return opts.regenerateProjectWithVersion(opts.FromVersion)
 	}
 	info, err := os.Stat("PROJECT")
 	if err != nil {
@@ -96,7 +96,10 @@ func (opts *Update) regenerateAncestor() error {
 		return fmt.Errorf("failed to write PROJECT for %s: %w", opts.FromVersion, err)
 	}
 
-	err = regenerateProjectWithVersion(opts.FromVersion)
+	err = opts.regenerateProjectWithVersion(opts.FromVersion)
+	if err == nil && semver.Compare(semver.MajorMinor(opts.ToVersion), helmMigrationVersion) >= 0 {
+		original, err = keepHelmAncestorPlugins(original)
+	}
 	if err != nil || semver.Compare(opts.ToVersion, namedControllersVersion) >= 0 {
 		if restoreErr := replaceProject(original, info.Mode().Perm()); restoreErr != nil {
 			return fmt.Errorf("failed to restore PROJECT: %w", restoreErr)

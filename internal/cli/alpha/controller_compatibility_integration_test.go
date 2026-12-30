@@ -30,6 +30,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"sigs.k8s.io/kubebuilder/v4/internal/cli/alpha/internal/common"
 	"sigs.k8s.io/kubebuilder/v4/internal/cli/alpha/internal/update"
 	"sigs.k8s.io/kubebuilder/v4/internal/cli/alpha/internal/update/helpers"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugin/util"
@@ -86,6 +87,9 @@ resources:
 
 	var projectDir string
 	BeforeEach(func() {
+		manifest, err := filepath.Abs("../../../testdata/project-v4-with-plugins/dist/install.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv("INSTALL_MANIFEST", manifest)
 		projectDir = GinkgoT().TempDir()
 		GinkgoT().Chdir(projectDir)
 		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -161,6 +165,467 @@ resources:
 - kind: Task
   version: v1
 `),
+	)
+
+	// Use the installed generator and a checked-in manifest, without downloading build tools.
+	useHelmGenerator := func() *utils.TestContext {
+		GinkgoHelper()
+		cli, err := utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
+		Expect(err).NotTo(HaveOccurred())
+		bin := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(bin, "go"), []byte("#!/bin/sh\nexit 0\n"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(bin, "make"), []byte(`#!/bin/sh
+set -eu
+# build-installer depends on manifests, which requires a storage version for each multiversion CRD.
+if [ "$1" = manifests ] || [ "$1" = build-installer ]; then
+  if [ -f api/v1/backup_types.go ] && [ -f api/v2/backup_types.go ]; then
+    grep -q '^// +kubebuilder:storageversion$' api/v2/backup_types.go
+    grep -q '^// +kubebuilder:storageversion$' api/v1beta1/restore_types.go
+  fi
+fi
+if [ "$1" = manifests ] && [ -n "${V1_CRD_BASES:-}" ] && grep -q 'helm.kubebuilder.io/v1-alpha:' PROJECT; then
+  mkdir -p config/crd/bases
+  cp "$V1_CRD_BASES"/*.yaml config/crd/bases/
+fi
+if [ "$1" = build-installer ]; then mkdir -p dist; cp "$INSTALL_MANIFEST" dist/install.yaml; fi
+`), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		GinkgoT().Setenv("TARGET_PATH", os.Getenv("PATH"))
+		GinkgoT().Setenv("TARGET_CLI", cli.BinaryName)
+		GinkgoT().Setenv("TARGET_PROJECT", filepath.Join(bin, "PROJECT"))
+		GinkgoT().Setenv("TARGET_CHART_WORKFLOW", filepath.Join(bin, "test-chart.yml"))
+		GinkgoT().Setenv("KUBEBUILDER_TEST_VERSION", "v"+mockLatest)
+		gock.New(helpers.BuildReleaseURL("v" + mockLatest)).Reply(200).BodyString(`#!/bin/sh
+set -eu
+if [ "$1" = alpha ]; then cp PROJECT "$TARGET_PROJECT"; fi
+export PATH="$TARGET_PATH"
+"$TARGET_CLI" "$@"
+if [ -f .github/workflows/test-chart.yml ]; then
+  cp .github/workflows/test-chart.yml "$TARGET_CHART_WORKFLOW"
+fi
+`)
+		return cli
+	}
+
+	// With cliVersion 4.15.0 and only helm/v1-alpha under plugins, alpha generate
+	// reads the original PROJECT and migrates the chart directly. Alpha update
+	// first runs v4.15.0, which drops the plugin. Unless we restore PROJECT, the
+	// update can finish successfully with the user's v1 chart still in place.
+	It("generates the same v2 chart with alpha generate and alpha update from v4.15.0", func() {
+		cli := useHelmGenerator()
+		cli.Dir = projectDir
+		const source = `cliVersion: 4.15.0
+domain: example.com
+layout:
+- go.kubebuilder.io/v4
+plugins:
+  helm.kubebuilder.io/v1-alpha: {}
+projectName: example
+repo: example.com/project
+version: "3"
+`
+		Expect(os.WriteFile("PROJECT", []byte(source), 0o600)).To(Succeed())
+		Expect(os.MkdirAll("dist/chart", 0o755)).To(Succeed())
+		const chart = "dist/chart/Chart.yaml"
+		Expect(os.WriteFile(chart, []byte("name: old-chart\n"), 0o600)).To(Succeed())
+		commitProject()
+
+		By("generating v2 directly from the original PROJECT")
+		output := GinkgoT().TempDir()
+		Expect(cli.Regenerate("--output-dir", output)).To(Succeed())
+		generated, err := os.ReadFile(filepath.Join(output, "PROJECT"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(generated).To(And(ContainSubstring("helm.kubebuilder.io/v2-alpha:"),
+			Not(ContainSubstring("helm.kubebuilder.io/v1-alpha:"))))
+
+		By("simulating the v4.15.0 generator dropping the only plugin from the merge base")
+		opts := update.Update{FromBranch: "main", ToVersion: "v" + mockLatest}
+		Expect(opts.Prepare()).To(Succeed())
+		Expect(opts.FromVersion).To(Equal("v4.15.0"))
+		gock.New(helpers.BuildReleaseURL(opts.FromVersion)).Reply(200).BodyString(`#!/bin/sh
+set -eu
+test "$*" = "alpha generate"
+sed '/^plugins:/d; /helm.kubebuilder.io\/v1-alpha:/d' PROJECT > PROJECT.new
+mv PROJECT.new PROJECT
+`)
+		err = opts.Update()
+		Expect(os.ReadFile(os.Getenv("TARGET_PROJECT"))).To(MatchYAML(source),
+			"the target CLI needs the original Helm v1 entry to generate the v2 chart")
+		Expect(err).To(MatchError(ContainSubstring("merge stopped due to conflicts")))
+		Expect(gock.IsDone()).To(BeTrue())
+
+		By("checking the upgrade side of the merge against the direct generation")
+		Expect(helpers.GitCmd(nil, "show", "HEAD:PROJECT").Output()).To(MatchYAML(generated))
+		for _, path := range []string{chart, "dist/chart/values.yaml", ".github/workflows/test-chart.yml"} {
+			want, readErr := os.ReadFile(filepath.Join(output, path))
+			Expect(readErr).NotTo(HaveOccurred())
+			Expect(helpers.GitCmd(nil, "show", "HEAD:"+path).Output()).To(Equal(want), path)
+		}
+		Expect(helpers.GitCmd(nil, "show", ":3:"+chart).Output()).To(Equal([]byte("name: old-chart\n")))
+	})
+
+	DescribeTable("keeps unrelated plugin settings when the old generator drops Helm v1 and unknown plugins",
+		func(version, pluginsKey, resources string) {
+			useHelmGenerator()
+			source := "cliVersion: " + version + `
+domain: example.com
+layout:
+- go.kubebuilder.io/v4
+` + pluginsKey + `:
+  helm.kubebuilder.io/v1-alpha: {}
+  other.example.org/v1:
+    settings:
+      tags: [custom, retained]
+projectName: example
+repo: example.com/project
+version: "3"
+` + resources
+			Expect(os.WriteFile("PROJECT", []byte(source), 0o600)).To(Succeed())
+			commitProject()
+			opts := update.Update{FromBranch: "main", ToVersion: "v" + mockLatest}
+			Expect(opts.Prepare()).To(Succeed())
+			gock.New(helpers.BuildReleaseURL(opts.FromVersion)).Reply(200).BodyString(`#!/bin/sh
+set -eu
+sed '/^[Pp]lugins:/,/^projectName:/{ /^projectName:/!d; }' PROJECT > PROJECT.new
+mv PROJECT.new PROJECT
+`)
+			err := opts.Update()
+			Expect(gock.IsDone()).To(BeTrue())
+			target := os.Getenv("TARGET_PROJECT")
+			Expect(os.ReadFile(target)).To(And(
+				ContainSubstring("helm.kubebuilder.io/v1-alpha:"), Not(ContainSubstring("other.example.org/v1:"))))
+			if resources != "" {
+				Expect(os.ReadFile(target)).To(ContainSubstring("name: nightly-backup"))
+			}
+			// Adjacent plugin entries can conflict. The user's configuration must
+			// remain available for review instead of being silently deleted.
+			if err != nil {
+				Expect(err).To(MatchError(ContainSubstring("merge stopped due to conflicts")))
+				Expect(helpers.GitCmd(nil, "show", ":3:PROJECT").Output()).To(MatchYAML(source))
+			}
+			Expect(os.ReadFile("PROJECT")).To(And(ContainSubstring("helm.kubebuilder.io/v2-alpha:"),
+				ContainSubstring("other.example.org/v1:"), ContainSubstring("tags: [custom, retained]")))
+			Expect(helpers.GitCmd(nil, "show", "main:PROJECT").Output()).To(Equal([]byte(source)))
+		},
+		Entry("from v4.16", "4.16.0", "plugins", ""),
+		Entry("with a capitalized Plugins field from v4.16", "4.16.0", "Plugins", ""),
+		Entry("with named controllers saved after v4.13", "4.13.1", "Plugins", `resources:
+- controllers:
+  - name: nightly-backup
+  domain: example.com
+  group: batch
+  kind: Backup
+  version: v1
+`),
+	)
+
+	It("removes a stale Helm v1 entry during alpha update without losing v2 settings", func() {
+		useHelmGenerator()
+		const source = `cliVersion: 4.16.0
+domain: example.com
+layout: [go.kubebuilder.io/v4]
+plugins:
+  helm.kubebuilder.io/v1-alpha: {}
+  helm.kubebuilder.io/v2-alpha:
+    manifests: dist/install.yaml
+    output: charts
+  other.example.org/v1: {enabled: true}
+projectName: example
+repo: example.com/project
+version: "3"
+`
+		Expect(os.WriteFile("PROJECT", []byte(source), 0o600)).To(Succeed())
+		commitProject()
+		opts := update.Update{FromBranch: "main", ToVersion: "v" + mockLatest}
+		Expect(opts.Prepare()).To(Succeed())
+		// v4.16 regenerates v2 and drops v1. Git must not merge the deleted key back in.
+		gock.New(helpers.BuildReleaseURL(opts.FromVersion)).Reply(200).BodyString(`#!/bin/sh
+set -eu
+git show main:PROJECT | grep -v -e 'helm.kubebuilder.io/v1-alpha:' -e 'other.example.org/v1:' > PROJECT
+`)
+		Expect(opts.Update()).To(Succeed())
+		Expect(gock.IsDone()).To(BeTrue())
+		Expect(os.ReadFile(os.Getenv("TARGET_PROJECT"))).NotTo(ContainSubstring("other.example.org/v1:"))
+		Expect(os.ReadFile("PROJECT")).To(And(
+			Not(ContainSubstring("helm.kubebuilder.io/v1-alpha")),
+			ContainSubstring("other.example.org/v1: {enabled: true}"),
+			ContainSubstring("helm.kubebuilder.io/v2-alpha:"), ContainSubstring("output: charts")))
+		Expect("charts/chart/values.yaml").To(BeAnExistingFile())
+	})
+
+	DescribeTable("builds the Helm chart from the deploy-image API during alpha update",
+		func(helmPlugin string) {
+			By("recording a deploy-image API and Helm in a v4.16 project")
+			cli, err := utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
+			Expect(err).NotTo(HaveOccurred())
+			cli.Dir = GinkgoT().TempDir()
+			Expect(cli.Init("--domain=example.com", "--repo=example.com/project", "--project-name=example",
+				"--fetch-deps=false")).To(Succeed())
+			Expect(cli.CreateAPI("--group=cache", "--version=v1", "--kind=Memcached",
+				"--plugins=deploy-image/v1-alpha", "--image=memcached:1.6", "--image-container-port=11211",
+				"--make=false", "--manifests=false")).To(Succeed())
+			projectConfig, err := common.LoadProjectConfig(cli.Dir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(projectConfig.Config().SetCliVersion("4.16.0")).To(Succeed())
+			// The ancestor and the user's project have the same CLI version.
+			// The old generator omits only the v1 entry.
+			Expect(projectConfig.SaveTo(filepath.Join(cli.Dir, "PROJECT"))).To(Succeed())
+			Expect(projectConfig.Config().EncodePluginConfig(helmPlugin, map[string]any{})).To(Succeed())
+			Expect(projectConfig.SaveTo("PROJECT")).To(Succeed())
+			commitProject()
+
+			By("simulating the v4.16 generator dropping only Helm v1 and running the real target generator")
+			opts := update.Update{FromBranch: "main", ToVersion: "v" + mockLatest}
+			Expect(opts.Prepare()).To(Succeed())
+			GinkgoT().Setenv("DEPLOY_IMAGE_PROJECT", filepath.Join(cli.Dir, "PROJECT"))
+			GinkgoT().Setenv("TARGET_PATH", os.Getenv("PATH"))
+			GinkgoT().Setenv("KUBEBUILDER_TEST_VERSION", "v"+mockLatest)
+			gock.New(helpers.BuildReleaseURL(opts.FromVersion)).Reply(200).BodyString(`#!/bin/sh
+set -eu
+if grep -q 'helm.kubebuilder.io/v1-alpha:' PROJECT; then cp "$DEPLOY_IMAGE_PROJECT" PROJECT; fi
+`)
+			gock.New(helpers.BuildReleaseURL(opts.ToVersion)).Reply(200).BodyString(`#!/bin/sh
+export PATH="$TARGET_PATH"
+exec kubebuilder "$@"
+`)
+			Expect(opts.Update()).To(Succeed())
+			Expect(gock.IsDone()).To(BeTrue())
+
+			By("checking the chart generated from the real manifests")
+			Expect(os.ReadFile("PROJECT")).To(And(ContainSubstring("helm.kubebuilder.io/v2-alpha:"),
+				Not(ContainSubstring("helm.kubebuilder.io/v1-alpha"))))
+			Expect(os.ReadFile("dist/chart/templates/crd/memcacheds.cache.example.com.yaml")).To(And(
+				ContainSubstring("size:"), ContainSubstring("containerPort:"), Not(ContainSubstring("foo:"))))
+			Expect(os.ReadFile("dist/chart/templates/rbac/manager-role.yaml")).To(ContainSubstring("- deployments"))
+			Expect(os.ReadFile("dist/chart/values.yaml")).To(ContainSubstring(`MEMCACHED_IMAGE: "memcached:1.6"`))
+		},
+		Entry("migrating Helm v1", "helm.kubebuilder.io/v1-alpha"),
+		Entry("regenerating Helm v2", "helm.kubebuilder.io/v2-alpha"),
+	)
+
+	// v4.5 through v4.9 retain Helm v1 in the ancestor. v4.10 through v4.16 omit both the
+	// chart and its workflow, so Git can report conflicts even for generated
+	// files. Both sides must remain available to resolve those conflicts.
+	DescribeTable("migrates the Helm v1 chart, Makefile and workflows to v2 with the controllers",
+		func(version string, preserveAutoUpdate bool) {
+			By("committing a project with an old chart, workflows and a custom template")
+			useHelmGenerator()
+			const autoUpdate = ".github/workflows/auto_update.yml"
+			const testChart = ".github/workflows/test-chart.yml"
+			const plugins = `plugins:
+  autoupdate.kubebuilder.io/v1-alpha: {}
+`
+			resources := fmt.Sprintf(project, legacy, legacy)
+			if version == "4.13.1" {
+				// A save with the current CLI records names that the original CLI cannot read.
+				resources = fmt.Sprintf(project, cronJob, backup)
+			}
+			source := "cliVersion: " + version + "\n" + resources + plugins + "  helm.kubebuilder.io/v1-alpha: {}\n"
+			Expect(os.WriteFile("PROJECT", []byte(source), 0o600)).To(Succeed())
+			for _, path := range []string{
+				"Makefile", "dist/chart/Chart.yaml",
+				autoUpdate, ".github/workflows/test-e2e.yml",
+			} {
+				Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(Succeed())
+				Expect(os.WriteFile(path, []byte("# old scaffold\n"), 0o600)).To(Succeed())
+			}
+			// Use the CRD names in INSTALL_MANIFEST. Only the Memcached template has a user edit.
+			const crds = "dist/chart/templates/crd/"
+			const stockCRD = crds + "example.com.testproject.org_busyboxes.yaml"
+			const customCRD = crds + "example.com.testproject.org_memcacheds.yaml"
+			const manifest = "---\napiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n"
+			const busybox = manifest + "  name: busyboxes.example.com.testproject.org\n"
+			const memcached = manifest + "  name: memcacheds.example.com.testproject.org\n"
+			const wrapper = "{{- if .Values.crd.enable }}\n%s{{- end -}}\n"
+			edited := []byte(fmt.Sprintf(wrapper, memcached+"  annotations:\n    example.com/custom: keep\n"))
+			Expect(os.MkdirAll(crds, 0o755)).To(Succeed())
+			Expect(os.WriteFile(stockCRD, []byte(fmt.Sprintf(wrapper, busybox)), 0o600)).To(Succeed())
+			generatesV1 := version == "4.5.2" || version == "4.9.0"
+			if generatesV1 {
+				Expect(os.WriteFile(customCRD, edited, 0o600)).To(Succeed())
+				bases := GinkgoT().TempDir()
+				GinkgoT().Setenv("V1_CRD_BASES", bases)
+				Expect(os.WriteFile(filepath.Join(bases, filepath.Base(stockCRD)), []byte(busybox), 0o600)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(bases, filepath.Base(customCRD)), []byte(memcached), 0o600)).To(Succeed())
+			}
+			const customWorkflow = ".github/workflows/release-chart.yml"
+			const trigger = "  workflow_dispatch:\n"
+			workflow := "name: Test Chart\n\non:\n  push:\n  pull_request:\n\npermissions: {}\n\njobs:\n" +
+				"  test-e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make install-helm\n"
+			opts := update.Update{FromBranch: "main", ToVersion: "v" + mockLatest, ShowCommits: !preserveAutoUpdate}
+			if preserveAutoUpdate {
+				opts.RestorePath = []string{autoUpdate}
+				workflow = strings.Replace(workflow, "on:\n", "on:\n"+trigger, 1)
+				Expect(os.WriteFile(customWorkflow, []byte("# user workflow\n"), 0o600)).To(Succeed())
+			}
+			Expect(os.WriteFile(testChart, []byte(workflow), 0o600)).To(Succeed())
+			const customTemplate = "dist/chart/templates/custom.yaml"
+			const customContent = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: custom\n"
+			Expect(os.WriteFile(customTemplate, []byte(customContent), 0o600)).To(Succeed())
+			commitProject()
+
+			By("reproducing how the original CLI handles Helm during alpha generate")
+			Expect(opts.Prepare()).To(Succeed())
+			gock.New(helpers.BuildReleaseURL("v" + version)).Reply(200).BodyString(`#!/bin/sh
+set -eu
+if [ "$*" = "edit --plugins=helm/v1-alpha" ]; then
+  # The old generator can copy the CRDs only after make manifests has produced the bases.
+  mkdir -p dist/chart/templates/crd
+  for base in config/crd/bases/*.yaml; do
+    {
+      echo '{{- if .Values.crd.enable }}'
+      cat "$base"
+      echo '{{- end -}}'
+    } > "dist/chart/templates/crd/${base##*/}"
+  done
+  exit 0
+fi
+test "$*" = "alpha generate"
+git checkout main -- Makefile .github/workflows/auto_update.yml .github/workflows/test-e2e.yml
+if [ -n "${V1_CRD_BASES:-}" ]; then
+  git checkout main -- dist/chart/Chart.yaml .github/workflows/test-chart.yml
+else
+  if grep -q '^cliVersion: 4.13.1' PROJECT; then
+    test "$(grep -c 'controller: true' PROJECT)" = 2
+  fi
+  sed '/helm.kubebuilder.io\/v1-alpha:/d' PROJECT > PROJECT.new
+  mv PROJECT.new PROJECT
+fi
+`)
+			err := opts.Update()
+			if generatesV1 {
+				Expect(err).NotTo(HaveOccurred())
+				By("dropping only the unchanged v1 CRD and keeping the user's template byte for byte")
+				Expect(os.ReadFile(customCRD)).To(Equal(edited))
+				Expect(helpers.GitCmd(nil, "show", "main:"+stockCRD).Output()).To(Equal([]byte(fmt.Sprintf(wrapper, busybox))))
+			} else {
+				By("keeping both versions of files the old generator omitted from the merge base")
+				Expect(err).To(MatchError(ContainSubstring("merge stopped due to conflicts")))
+				Expect(helpers.GitCmd(nil, "show", ":3:"+testChart).Output()).To(Equal([]byte(workflow)))
+				Expect(helpers.GitCmd(nil, "show", ":2:"+testChart).Output()).To(ContainSubstring("make helm\n"))
+				Expect(helpers.GitCmd(nil, "show", ":3:dist/chart/Chart.yaml").Output()).To(Equal([]byte("# old scaffold\n")))
+				Expect(helpers.GitCmd(nil, "show", ":2:dist/chart/Chart.yaml").Output()).To(ContainSubstring("name: example"))
+			}
+			Expect(gock.IsDone()).To(BeTrue())
+			Expect(os.ReadFile(os.Getenv("TARGET_PROJECT"))).To(Equal([]byte(source)))
+			Expect(os.ReadFile(customTemplate)).To(Equal([]byte(customContent)))
+			if preserveAutoUpdate {
+				Expect(os.ReadFile(customWorkflow)).To(Equal([]byte("# user workflow\n")))
+			}
+
+			By("checking the v2 configuration and the generated Helm targets")
+			want := "cliVersion: " + mockLatest + "\n" + fmt.Sprintf(project, cronJob, backup) +
+				plugins + "  helm.kubebuilder.io/v2-alpha:\n    manifests: dist/install.yaml\n    output: dist\n"
+			Expect(os.ReadFile("PROJECT")).To(MatchYAML(want))
+			Expect(os.ReadFile("Makefile")).To(ContainSubstring("\nhelm:"))
+			Expect(filepath.Glob(".github/workflows/*.yml")).To(ContainElements(
+				".github/workflows/lint.yml", ".github/workflows/test.yml",
+				".github/workflows/test-e2e.yml", ".github/workflows/test-chart.yml"))
+			if !generatesV1 {
+				By("resolving the chart conflicts with the v2 files and reapplying the user template")
+				Expect(helpers.GitCmd(nil, "restore", "--source=HEAD", "--staged", "--worktree", "--",
+					"dist/chart", testChart).Run()).To(Succeed())
+				Expect(helpers.GitCmd(nil, "restore", "--source=main", "--", customTemplate).Run()).To(Succeed())
+				Expect(helpers.GitCmd(nil, "diff", "--name-only", "--diff-filter=U").Output()).To(BeEmpty())
+			}
+			Expect(stockCRD).NotTo(BeAnExistingFile())
+			for _, name := range []string{"busyboxes", "memcacheds"} {
+				Expect(os.ReadFile(crds + name + ".example.com.testproject.org.yaml")).To(ContainSubstring(".Values.crd.enabled"))
+			}
+			chartWorkflow, err := os.ReadFile(os.Getenv("TARGET_CHART_WORKFLOW"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.ReadFile(testChart)).To(Equal(chartWorkflow))
+			Expect(os.ReadFile("dist/chart/Chart.yaml")).To(ContainSubstring("name: example"))
+			Expect(os.ReadFile(customTemplate)).To(Equal([]byte(customContent)))
+			Expect(helpers.GitCmd(nil, "show", "main:PROJECT").Output()).To(Equal([]byte(source)))
+		},
+		// Early versions ran Helm before make manifests, so the ancestor can lack the CRD template.
+		Entry("from v4.5.2 before Helm had the generated manifests", "4.5.2", false),
+		Entry("from v4.9 before Helm had the generated manifests", "4.9.0", false),
+		// v4.10 is the first affected release series.
+		Entry("from v4.10.1 when alpha generate started skipping Helm v1", "4.10.1", false),
+		// The pre-v4.14 controller conversion must also preserve the Helm entry.
+		Entry("from v4.13.1 after saving controller names with the current CLI", "4.13.1", false),
+		// v4.16 is the last affected release. Test both the default merge and
+		// preserving only auto_update.yml while updating the chart workflow.
+		Entry("from v4.16", "4.16.0", false),
+		Entry("from v4.16 with a customized chart workflow", "4.16.0", true),
+	)
+
+	// PROJECT does not record manual storage markers. A single-version API can
+	// recover them in the merge. With multiple versions the target can fail
+	// before the merge, so the original branch must retain the user's choices.
+	DescribeTable("treats manual storage markers as user customizations", func(multiversion bool) {
+		cli := useHelmGenerator()
+		cli.Dir = projectDir
+		const marker = "// +kubebuilder:storageversion"
+		const types = "api/v2/backup_types.go"
+		const restoreTypes = "api/v1beta1/restore_types.go"
+		source := `version: "3"
+cliVersion: 4.16.0
+domain: example.com
+repo: example.com/project
+projectName: example
+layout: [go.kubebuilder.io/v4]
+resources:
+- {group: batch, version: v2, kind: Backup, api: {crdVersion: v1, namespaced: true}}
+- {group: batch, version: v1beta1, kind: Restore, api: {crdVersion: v1, namespaced: true}}
+`
+		if multiversion {
+			source += `- {group: batch, version: v1, kind: Backup, api: {crdVersion: v1, namespaced: true}}
+- {group: batch, version: v1, kind: Restore, api: {crdVersion: v1, namespaced: true}}
+`
+		}
+		original := source + "plugins:\n  helm.kubebuilder.io/v1-alpha: {}\n"
+
+		By("committing the user's storage markers only in the original project")
+		Expect(os.WriteFile("PROJECT", []byte(source), 0o600)).To(Succeed())
+		ancestor := GinkgoT().TempDir()
+		GinkgoT().Setenv("OLD_SCAFFOLD", ancestor)
+		Expect(cli.Regenerate("--output-dir", ancestor)).To(Succeed())
+		Expect(os.CopyFS("api", os.DirFS(filepath.Join(ancestor, "api")))).To(Succeed())
+		Expect(os.WriteFile("PROJECT", []byte(original), 0o600)).To(Succeed())
+		Expect(util.InsertCode(types, "// +kubebuilder:object:root=true", "\n"+marker)).To(Succeed())
+		Expect(util.InsertCode(restoreTypes, "// +kubebuilder:object:root=true", "\n"+marker)).To(Succeed())
+		Expect(util.AppendCodeAtTheEnd(types, "\nconst CustomRetentionDays = 30\n")).To(Succeed())
+		originalTypes, err := os.ReadFile(types)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cli.Make("manifests")).To(Succeed())
+		commitProject()
+
+		By("regenerating from PROJECT without the user's changes")
+		opts := update.Update{FromBranch: "main", FromVersion: "v4.16.0", ToVersion: "v" + mockLatest}
+		gock.New(helpers.BuildReleaseURL(opts.FromVersion)).Reply(200).BodyString(`#!/bin/sh
+set -eu
+test "$*" = "alpha generate"
+cp -R "$OLD_SCAFFOLD/api" .
+sed '/helm.kubebuilder.io\/v1-alpha:/d' PROJECT > PROJECT.new
+mv PROJECT.new PROJECT
+`)
+		err = opts.Update()
+		Expect(helpers.GitCmd(nil, "show", "main:PROJECT").Output()).To(Equal([]byte(original)))
+		Expect(helpers.GitCmd(nil, "show", "main:"+types).Output()).To(Equal(originalTypes))
+		Expect(helpers.GitCmd(nil, "show", "main:"+restoreTypes).Output()).To(ContainSubstring(marker))
+		if multiversion {
+			By("letting the target generator report its own build failure without guessing a storage version")
+			Expect(os.ReadFile(os.Getenv("TARGET_PROJECT"))).To(Equal([]byte(original)))
+			Expect(err).To(MatchError(ContainSubstring("failed to run alpha generate for version " + opts.ToVersion)))
+			Expect(os.ReadFile(types)).NotTo(ContainSubstring(marker))
+			Expect(os.ReadFile(restoreTypes)).NotTo(ContainSubstring(marker))
+			return
+		}
+
+		By("keeping the user's markers and custom code through the three-way merge")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gock.IsDone()).To(BeTrue())
+		Expect(os.ReadFile(types)).To(Equal(originalTypes))
+		Expect(os.ReadFile(restoreTypes)).To(ContainSubstring(marker))
+		Expect(os.ReadFile("PROJECT")).To(And(ContainSubstring("helm.kubebuilder.io/v2-alpha:"),
+			Not(ContainSubstring("helm.kubebuilder.io/v1-alpha:"))))
+		Expect(os.ReadFile(".github/workflows/test-chart.yml")).To(ContainSubstring("make helm"))
+	},
+		Entry("when the generated APIs each have a single version", false),
+		Entry("when the generated APIs have multiple versions and no conversion webhook", true),
 	)
 
 	const withConversion = project + `- api:

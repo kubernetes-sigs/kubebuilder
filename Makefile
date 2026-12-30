@@ -239,7 +239,7 @@ test-coverage: install helm ## Run unit and integration tests with coverage repo
 		-coverpkg="\
 ./pkg/cli/...,\
 ./pkg/config/...,\
-./pkg/internal/...,\
+./internal/...,\
 ./pkg/machinery/...,\
 ./pkg/model/...,\
 ./pkg/plugin/...,\

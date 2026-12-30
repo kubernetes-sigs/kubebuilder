@@ -632,7 +632,21 @@ make all
 make build-installer
 ```
 
-### 4.6 Port additional customizations
+### 4.6 Migrate the chart only if you used the Kubebuilder Helm plugin
+
+Check your old `PROJECT` or build scripts for the v1 or v2 plugin. Keep the old
+chart and any `test-chart.yml` in the backup. Generate the chart in the new project
+using your custom `--manifests` and `--output-dir` paths if applicable.
+
+```sh
+$ kubebuilder edit --plugins=helm/v2-alpha
+```
+
+Keep the new Helm targets and chart workflow. Reapply your changes to `Chart.yaml`,
+values, templates, targets and workflow steps from `../migration-backup/`.
+Then [verify the migration][verify-helm].
+
+### 4.7 Port additional customizations
 
 Port any additional packages, dependencies, and customizations from your backup:
 
@@ -680,21 +694,6 @@ make test && make lint-fix
 
 Deploy to a test cluster (e.g. [kind][kind-doc]) and verify the changes (i.e. validate expected behavior, run regression checks, confirm the full CI pipeline still passes, and execute the e2e tests).
 
-<aside class="note" role="note">
-
-<p class="note-title">If You Have a Helm Chart</p>
-
-If you had a Helm chart to distribute your project, you may want to regenerate it with the [helm/v2-alpha plugin](../plugins/available/helm-v2-alpha.md), then apply your customizations.
-
-```bash
-kubebuilder edit --plugins=helm/v2-alpha
-```
-
-Compare your backup's `chart/values.yaml` and custom templates with the newly generated chart, and apply your customizations and ensure that all is still working
-as before.
-
-</aside>
-
 ## Additional resources
 
 - [Migration Overview](../migrations.md) - Overview of all migration options
@@ -731,3 +730,4 @@ as before.
 [kind-doc]: ../reference/kind.md
 [autoupdate-plugin]: ../plugins/available/autoupdate-v1-alpha.md
 [alpha-update]: ../reference/commands/alpha_update.md
+[verify-helm]: ./helm.md#verify-the-migration

@@ -108,127 +108,42 @@ version: "3"
 		})
 	})
 
-	Context("removing the helm/v1-alpha entry from the PROJECT file", func() {
-		It("should remove v1-alpha plugin entry if it exists", func() {
-			// Add v1-alpha plugin entry to config
-			err := cfg.EncodePluginConfig(v1AlphaPluginKey, map[string]any{})
-			Expect(err).NotTo(HaveOccurred())
+	DescribeTable("validates the Helm plugin before scaffolding", func(v1 bool, v2Key string) {
+		if v1 {
+			Expect(cfg.EncodePluginConfig(v1AlphaPluginKey, map[string]any{})).To(Succeed())
+		}
+		if v2Key != "" {
+			Expect(cfg.SetPluginChain([]string{"go.kubebuilder.io/v4", v2Key})).To(Succeed())
+			Expect(cfg.EncodePluginConfig(v2Key, map[string]any{"output": "charts"})).To(Succeed())
+		}
 
-			// Verify it exists
-			var v1AlphaCfg map[string]any
-			err = cfg.DecodePluginConfig(v1AlphaPluginKey, &v1AlphaCfg)
-			Expect(err).NotTo(HaveOccurred())
+		err := editCmd.PreScaffold(fs)
+		var settings map[string]any
+		if v1 && v2Key == "" {
+			Expect(err).To(MatchError(ContainSubstring("helm/v1-alpha is no longer supported")))
+			Expect(cfg.DecodePluginConfig(v1AlphaPluginKey, &settings)).To(Succeed())
+			return
+		}
 
-			// Remove it
-			editCmd.removeV1AlphaPluginEntry()
-
-			// Verify it was removed from in-memory config
-			err = cfg.DecodePluginConfig(v1AlphaPluginKey, &v1AlphaCfg)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("plugin key"))
-		})
-
-		It("should not error when v1-alpha entry does not exist", func() {
-			// Should not panic or error
-			editCmd.removeV1AlphaPluginEntry()
-		})
-
-		It("should not error when plugins map is nil", func() {
-			// Create a fresh config without any plugins
-			memFs := afero.NewMemMapFs()
-			freshFs := machinery.Filesystem{FS: memFs}
-			store := yaml.New(freshFs)
-
-			projectContent := `domain: example.com
-layout:
-- go.kubebuilder.io/v4
-projectName: test-project
-repo: example.com/test-project
-version: "3"
-`
-			err := afero.WriteFile(memFs, "PROJECT", []byte(projectContent), 0o644)
-			Expect(err).NotTo(HaveOccurred())
-
-			err = store.LoadFrom("PROJECT")
-			Expect(err).NotTo(HaveOccurred())
-
-			freshCfg := store.Config()
-			freshEditCmd := &editSubcommand{config: freshCfg}
-
-			// Should not panic or error
-			freshEditCmd.removeV1AlphaPluginEntry()
-		})
-
-		It("should persist v1-alpha removal when config is saved", func() {
-			// Create a store to test actual persistence
-			memFs := afero.NewMemMapFs()
-			testFs := machinery.Filesystem{FS: memFs}
-			store := yaml.New(testFs)
-
-			// Create PROJECT file with v1-alpha plugin entry
-			projectContent := `domain: example.com
-layout:
-- go.kubebuilder.io/v4
-plugins:
-  helm.kubebuilder.io/v1-alpha: {}
-projectName: test-project
-repo: example.com/test-project
-version: "3"
-`
-			err := afero.WriteFile(memFs, "PROJECT", []byte(projectContent), 0o644)
-			Expect(err).NotTo(HaveOccurred())
-
-			err = store.LoadFrom("PROJECT")
-			Expect(err).NotTo(HaveOccurred())
-
-			testCfg := store.Config()
-			testEditCmd := &editSubcommand{config: testCfg}
-
-			// Verify v1-alpha entry exists before removal
-			var v1AlphaCfg map[string]any
-			err = testCfg.DecodePluginConfig(v1AlphaPluginKey, &v1AlphaCfg)
-			Expect(err).NotTo(HaveOccurred())
-
-			// Remove v1-alpha entry
-			testEditCmd.removeV1AlphaPluginEntry()
-
-			// Save config to disk
-			err = store.Save()
-			Expect(err).NotTo(HaveOccurred())
-
-			// Reload config from disk
-			err = store.LoadFrom("PROJECT")
-			Expect(err).NotTo(HaveOccurred())
-
-			reloadedCfg := store.Config()
-
-			// Verify v1-alpha entry is gone after reload
-			err = reloadedCfg.DecodePluginConfig(v1AlphaPluginKey, &v1AlphaCfg)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("plugin key"))
-		})
-	})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.DecodePluginConfig(v1AlphaPluginKey, &settings)).To(
+			MatchError(config.PluginKeyNotFoundError{Key: v1AlphaPluginKey}))
+		if v2Key != "" {
+			Expect(cfg.DecodePluginConfig(v2Key, &settings)).To(Succeed())
+			Expect(settings).To(HaveKeyWithValue("output", "charts"))
+		}
+	},
+		Entry("allows a first install", false, ""),
+		Entry("rejects a v1 project without removing its configuration", true, ""),
+		Entry("allows an existing v2 project", false, plugin.KeyFor(Plugin{})),
+		Entry("removes a stale v1 entry from a v2 project", true, plugin.KeyFor(Plugin{})),
+		Entry("recognizes a bundled v2 plugin", true, "helm.example.org/v2-alpha"),
+	)
 
 	Context("adding the Helm targets to the Makefile", func() {
-		var tmpDir string
-
 		BeforeEach(func() {
-			var err error
-			tmpDir, err = os.MkdirTemp("", "helm-makefile-test-*")
-			Expect(err).NotTo(HaveOccurred())
-
-			// Change to temp directory
-			err = os.Chdir(tmpDir)
-			Expect(err).NotTo(HaveOccurred())
-
+			GinkgoT().Chdir(GinkgoT().TempDir())
 			editCmd.outputDir = common.DefaultOutputDir
-		})
-
-		AfterEach(func() {
-			// Clean up temp directory
-			if tmpDir != "" {
-				_ = os.RemoveAll(tmpDir)
-			}
 		})
 
 		It("should add Helm targets to Makefile when it exists", func() {
@@ -407,20 +322,7 @@ helm-rollback: helm ## Rollback to previous Helm release.
 		var tmpDir string
 
 		BeforeEach(func() {
-			var err error
-			tmpDir, err = os.MkdirTemp("", "helm-edit-test-*")
-			Expect(err).NotTo(HaveOccurred())
-
-			err = os.Chdir(tmpDir)
-			Expect(err).NotTo(HaveOccurred())
-
-			editCmd.config = cfg
-		})
-
-		AfterEach(func() {
-			if tmpDir != "" {
-				_ = os.RemoveAll(tmpDir)
-			}
+			tmpDir = GinkgoT().TempDir()
 		})
 
 		It("should return default namespace when manifests file does not exist", func() {

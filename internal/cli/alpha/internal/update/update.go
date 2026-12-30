@@ -372,7 +372,11 @@ func (opts *Update) squashToOutputBranch(hasConflicts bool) error {
 
 // regenerateProjectWithVersion downloads the release binary for the specified version,
 // and runs the `alpha generate` command to re-scaffold the project
-func regenerateProjectWithVersion(version string) error {
+func (opts *Update) regenerateProjectWithVersion(version string) error {
+	original, err := opts.helmV1Ancestor(version)
+	if err != nil {
+		return err
+	}
 	tempDir, err := helpers.DownloadReleaseVersionWith(version)
 	if err != nil {
 		return fmt.Errorf("failed to download release %s binary: %w", version, err)
@@ -384,6 +388,9 @@ func regenerateProjectWithVersion(version string) error {
 	}()
 	if err := runAlphaGenerate(tempDir, version); err != nil {
 		return fmt.Errorf("failed to run alpha generate for version %s: %w", version, err)
+	}
+	if original != nil {
+		return opts.completeHelmV1Ancestor(tempDir+"/kubebuilder", original)
 	}
 	return nil
 }
@@ -618,7 +625,7 @@ func (opts *Update) prepareUpgradeBranch() error {
 		return fmt.Errorf("failed to cleanup the %s branch: %w", opts.UpgradeBranch, err)
 	}
 	opts.restoreBoilerplate()
-	if err := regenerateProjectWithVersion(opts.ToVersion); err != nil {
+	if err := opts.regenerateProjectWithVersion(opts.ToVersion); err != nil {
 		return fmt.Errorf("failed to regenerate project with version %s: %w", opts.ToVersion, err)
 	}
 	gitCmd = helpers.GitCmd(opts.GitConfig, "add", "--all")

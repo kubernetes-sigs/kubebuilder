@@ -212,9 +212,13 @@ PORT CUSTOM CODE (in this order):
 
    After: make build-installer
 
+   If the project uses Kubebuilder's Helm plugin, regenerate the chart with
+   Kubebuilder v4.17.0 or later using the project's configured paths.
+   Review all generated files and reapply customizations from the backup.
+
 7. Port config samples and customizations:
    - Sample CRs: Copy ../migration-backup/config/samples/*.yaml to config/samples/
-   - Makefile: Copy custom targets from backup (preserve scaffolded targets)
+   - Makefile: Merge custom targets and commands into the generated Makefile.
    - Dockerfile: Apply custom build steps from backup
 
 8. Port ALL tests:
@@ -225,9 +229,10 @@ PORT CUSTOM CODE (in this order):
 
 9. Port additional files:
    - README: Port custom sections (do not replace entire file)
-   - Additional dirs: Copy docs/, scripts/, examples/, charts/, testdata/ if exist
+   - Additional dirs: Copy docs/, scripts/, examples/, charts/, testdata/ if present.
+     Do not overwrite a regenerated chart.
    - Root files: Copy .env, VERSION, CHANGELOG.md, CONTRIBUTING.md if exist
-   - .github workflows: Copy custom workflows
+   - .github/workflows/: Merge custom workflows and preserve generated steps.
 
    DO NOT port: dist/, bin/, vendor/
 
@@ -244,6 +249,7 @@ PORT CUSTOM CODE (in this order):
    - Run: make build
    - Run: make build-installer
    - Run: make test
+   - If you regenerated a Helm chart, lint it and review the rendered manifests.
 
    Success: no errors, tests pass, functionally identical to backup
 
@@ -285,7 +291,8 @@ After AI ports the code:
 2. **Check RBAC markers** - Ensure all permissions are preserved
 3. **Test custom logic** - Run `make test` and verify your business logic works
 4. **Compare critical files** - Diff API types, controller logic, webhook validation
-5. **Test in a cluster** - Deploy and verify actual behavior
+5. **If you migrated a Kubebuilder Helm plugin chart**, [verify the migration][verify-helm].
+6. **Test in a cluster** - Deploy and verify actual behavior
 
 AI can make mistakes. You are responsible for ensuring correctness.
 
@@ -390,11 +397,4 @@ After AI ports your code:
 1. Check if nothing is missed, broken or wrongly ported
 2. Deploy to test cluster - Verify behavior
 
-<aside class="note" role="note">
-
-<p class="note-title">If You Have a Helm Chart</p>
-
-If you had a Helm chart to distribute your project, you may want to consider regenerate with the [helm/v2-alpha plugin](../plugins/available/helm-v2-alpha.md)
-and then applying your customizations on top.
-
-</aside>
+[verify-helm]: ./helm.md#verify-the-migration

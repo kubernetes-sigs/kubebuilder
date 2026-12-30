@@ -212,7 +212,7 @@ exit 0`, logFile, out)
 
 	Context("RegenerateProjectWithVersion", func() {
 		It("succeeds downloading binary and running `alpha generate`", func() {
-			err = regenerateProjectWithVersion(opts.FromVersion)
+			err = opts.regenerateProjectWithVersion(opts.FromVersion)
 			Expect(err).ToNot(HaveOccurred())
 		})
 
@@ -220,7 +220,7 @@ exit 0`, logFile, out)
 			tmpBase := GinkgoT().TempDir()
 			GinkgoT().Setenv("TMPDIR", tmpBase)
 
-			err = regenerateProjectWithVersion(opts.FromVersion)
+			err = opts.regenerateProjectWithVersion(opts.FromVersion)
 			Expect(err).ToNot(HaveOccurred())
 
 			entries, err := filepath.Glob(filepath.Join(tmpBase, "kubebuilder*"))
@@ -240,7 +240,7 @@ exit 1`
 			tmpBase := GinkgoT().TempDir()
 			GinkgoT().Setenv("TMPDIR", tmpBase)
 
-			err = regenerateProjectWithVersion(opts.FromVersion)
+			err = opts.regenerateProjectWithVersion(opts.FromVersion)
 			Expect(err).To(HaveOccurred())
 
 			entries, err := filepath.Glob(filepath.Join(tmpBase, "kubebuilder*"))
@@ -254,7 +254,7 @@ exit 1`
 				Get("/kubernetes-sigs/kubebuilder/releases/download").
 				Times(2).Reply(401).Body(strings.NewReader(""))
 
-			err = regenerateProjectWithVersion(opts.FromVersion)
+			err = opts.regenerateProjectWithVersion(opts.FromVersion)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(
 				fmt.Sprintf("failed to download release %s binary", opts.FromVersion),
@@ -270,7 +270,7 @@ exit 1`
 				Get("/kubernetes-sigs/kubebuilder/releases/download").
 				Times(2).Reply(200).Body(strings.NewReader(fail))
 
-			err = regenerateProjectWithVersion(opts.FromVersion)
+			err = opts.regenerateProjectWithVersion(opts.FromVersion)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(
 				fmt.Sprintf("failed to run alpha generate for version %s", opts.FromVersion),
@@ -381,6 +381,65 @@ exit 1`
 			err = cleanupBranch()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("failed to clean up files"))
+		})
+	})
+
+	// v4.16 drops Helm v1 when rebuilding the ancestor. Restoring the entry
+	// lets v4.17 migrate the chart without running the old Helm plugin again.
+	Context("Helm v1 migration", func() {
+		BeforeEach(func() {
+			GinkgoT().Chdir(GinkgoT().TempDir())
+			opts.FromVersion, opts.ToVersion = "v4.16.0", "v4.17.0"
+			Expect(os.WriteFile("PROJECT", []byte(helmV1Project), 0o600)).To(Succeed())
+		})
+
+		// A failed make target on the clean scaffold should still be a warning.
+		It("keeps make failures nonfatal and runs only alpha generate with each CLI", func() {
+			Expect(mockBinResponse("#!/bin/sh\nexit 1\n", mockMake)).To(Succeed())
+			Expect(opts.prepareAncestorBranch()).To(Succeed())
+			Expect(opts.prepareUpgradeBranch()).To(Succeed())
+			logs, err := os.ReadFile(logFile)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.Count(string(logs), "alpha generate")).To(Equal(2))
+			Expect(logs).NotTo(ContainSubstring("checkout HEAD -- PROJECT"))
+			Expect(logs).NotTo(ContainSubstring("edit --plugins=helm/v1-alpha"))
+		})
+
+		// We must identify the v1 entry before the old CLI can discard it.
+		It("reports an unreadable PROJECT before generation", func() {
+			Expect(os.Remove("PROJECT")).To(Succeed())
+			Expect(opts.prepareAncestorBranch()).To(MatchError(ContainSubstring("failed to load PROJECT")))
+			Expect(os.ReadFile(logFile)).NotTo(ContainSubstring("alpha generate"))
+		})
+
+		DescribeTable("restores Helm v1 for the plugin field spellings accepted by the PROJECT loader",
+			func(source, generated, expected string) {
+				const version = "version: \"3\"\n"
+				Expect(os.WriteFile("PROJECT", []byte(version+source), 0o600)).To(Succeed())
+				original, err := opts.helmV1Ancestor(opts.FromVersion)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(original).NotTo(BeNil())
+				Expect(os.WriteFile("PROJECT", []byte(version+generated), 0o600)).To(Succeed())
+				Expect(opts.completeHelmV1Ancestor("", original)).To(Succeed())
+				Expect(os.ReadFile("PROJECT")).To(MatchYAML(version + expected))
+			},
+			Entry("a bare key and an empty plugins field",
+				"plugins:\n  helm.kubebuilder.io/v1-alpha:\n", "plugins:\n",
+				"plugins:\n  helm.kubebuilder.io/v1-alpha: {}\n"),
+			Entry("a capitalized source field and no regenerated plugins",
+				"Plugins:\n  helm.kubebuilder.io/v1-alpha: {}\n", "",
+				"Plugins:\n  helm.kubebuilder.io/v1-alpha: {}\n"),
+			Entry("mixed case with existing settings in the regenerated project",
+				"pLuGiNs:\n  helm.kubebuilder.io/v1-alpha: {custom: true}\n",
+				"Plugins:\n  example.org/v1: {enabled: true}\n",
+				"pLuGiNs:\n  helm.kubebuilder.io/v1-alpha: {custom: true}\n  example.org/v1: {enabled: true}\n"),
+		)
+
+		It("reports a missing regenerated PROJECT", func() {
+			original, err := opts.helmV1Ancestor(opts.FromVersion)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.Remove("PROJECT")).To(Succeed())
+			Expect(opts.completeHelmV1Ancestor("", original)).To(MatchError(ContainSubstring("failed to load the regenerated PROJECT")))
 		})
 	})
 

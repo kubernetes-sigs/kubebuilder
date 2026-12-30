@@ -64,6 +64,8 @@ kubebuilder edit --plugins="autoupdate/v1-alpha"
 - Requires GitHub repository (GitHub Actions workflow)
 - Requires branch protection rules for safety (recommended)
 - Needs the same requirements as `alpha update` (see below)
+- If you use `helm/v1-alpha`, [migrate the chart and its workflow locally][helm-migration].
+  AutoUpdate keeps existing workflows by default.
 
 </aside>
 
@@ -87,6 +89,7 @@ resolve any conflicts if needed, and then push a Pull Request from your local en
 - Requires projects created with Kubebuilder **`v4.5.0`** or later
 - For projects created before `v4.6.0`: the CLI version is not tracked in the `PROJECT` file, so you may need to use `alpha generate` first to establish a baseline
 - For projects created with `v4.6.0`+: includes `cliVersion` in the `PROJECT` file for automatic version detection
+- If `layout` lists `helm.kubebuilder.io/v1-alpha`, [regenerate the project][helm-regenerate].
 
 </aside>
 
@@ -148,3 +151,5 @@ See the [Manual Migration Process Guide](./migration/manual-process.md) for a co
 [project-config]: ./reference/project-config.md
 [basic-project-doc]: ./cronjob-tutorial/basic-project.md
 [autoupdate-v1-alpha]: ./plugins/available/autoupdate-v1-alpha.md
+[helm-migration]: ./migration/helm.md
+[helm-regenerate]: ./migration/helm.md#regenerate-the-project-with-alpha-generate
