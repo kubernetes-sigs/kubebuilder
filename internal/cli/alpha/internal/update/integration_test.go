@@ -1,4 +1,4 @@
-//go:build integration
+//go:build integration && !skip_tests_requiring_downloads
 
 /*
 Copyright 2025 The Kubernetes Authors.
@@ -89,15 +89,15 @@ Size int32 ` + "`json:\"size,omitempty\"`" + `
 `
 )
 
-var _ = Describe("kubebuilder", func() {
+var _ = Describe("kubebuilder", Label("requires-downloads"), func() {
 	var kbc *utils.TestContext
 
 	BeforeEach(func() {
 		var err error
 		kbc, err = utils.NewTestContext(util.KubebuilderBinName, "GO111MODULE=on")
 		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(kbc.Destroy)
-		Expect(kbc.Prepare()).To(Succeed())
+		// These tests only need an empty project. Leave tools on the host's PATH alone.
+		kbc.Dir = GinkgoT().TempDir()
 	})
 
 	Context("alpha update", func() {
@@ -221,6 +221,9 @@ var _ = Describe("kubebuilder", func() {
 		})
 
 		It("should stop when updating the project from v4.5.2 to v4.7.0 without the flag force", func() {
+			By("creating the same Makefile conflict as the --force case")
+			modifyMakefileControllerTools(kbc.Dir, "v0.17.3")
+
 			By("running alpha update without --force flag")
 			out, err := kbc.RunKubebuilder("alpha", "update",
 				"--from-version", fromVersion,
@@ -444,13 +447,21 @@ var _ = Describe("kubebuilder", func() {
 			projectDir := kbc.Dir
 
 			By("checking that no unexpected conflict markers remain in key plugin outputs")
-			// Allow conflicts only in Makefile or go.mod if versions changed; plugin scaffolds should be clean
-			expectNoConflictMarkersInPath(projectDir, "dist/chart")
-			expectNoConflictMarkersInPath(projectDir, "grafana")
-			expectNoConflictMarkersInPath(projectDir, "api/v1alpha1")
-			expectNoConflictMarkersInPath(projectDir, "internal/controller")
-			expectNoConflictMarkersInPath(projectDir, "config/samples")
-			expectNoConflictMarkersInPath(projectDir, "config/rbac")
+			// v4.11.1 regenerated the chart before the Deploy Image resources. Git sees
+			// their CRDs, RBAC and environment variables as user edits. The registry
+			// and affinity edits can also overlap with newer templates.
+			checkPluginConflicts(projectDir, "dist/chart",
+				"templates/crd/busyboxes.example.com.testproject.org.yaml",
+				"templates/crd/memcacheds.example.com.testproject.org.yaml",
+				"templates/manager/manager.yaml", "templates/rbac/manager-role.yaml", "values.yaml")
+			checkPluginConflicts(projectDir, "grafana")
+			checkPluginConflicts(projectDir, "api/v1alpha1")
+			checkPluginConflicts(projectDir, "internal/controller", "memcached_controller.go")
+			checkPluginConflicts(projectDir, "config/samples")
+			checkPluginConflicts(projectDir, "config/rbac")
+			if hasConflictMarkers(projectDir) {
+				Expect(string(out)).To(ContainSubstring("Merge completed with conflicts"))
+			}
 
 			By("asserting Helm chart was properly regenerated (deploy-image resources included)")
 			expectFileExists(projectDir, "dist/chart/Chart.yaml")
@@ -482,10 +493,11 @@ var _ = Describe("kubebuilder", func() {
 			expectFileExists(projectDir, "config/rbac/busybox_admin_role.yaml")
 
 			By("asserting custom Memcached controller implementation (uncommented Affinity) was preserved")
-			memcachedControllerContent, err := os.ReadFile(filepath.Join(projectDir, "internal/controller/memcached_controller.go"))
+			controller := filepath.Join(projectDir, "internal/controller/memcached_controller.go")
+			memcachedControllerContent, err := os.ReadFile(controller)
 			Expect(err).NotTo(HaveOccurred(), "failed to read memcached_controller.go")
 			memcachedControllerStr := string(memcachedControllerContent)
-			Expect(memcachedControllerStr).To(ContainSubstring("Affinity: &corev1.Affinity{"),
+			Expect(memcachedControllerStr).To(ContainSubstring(memcachedAffinityUncommented),
 				"uncommented Affinity in memcached controller must be preserved by alpha update")
 			Expect(memcachedControllerStr).To(ContainSubstring("NodeAffinity: &corev1.NodeAffinity{"))
 			Expect(memcachedControllerStr).To(ContainSubstring(`Key: "kubernetes.io/arch"`),
@@ -683,23 +695,24 @@ func expectFileExists(projectDir, relPath string) {
 	Expect(err).NotTo(HaveOccurred(), "expected file or dir to exist: %s", p)
 }
 
-// expectNoConflictMarkersInPath asserts that no file under dir (relative to projectDir) contains Git conflict markers.
-// Skips if dir does not exist (e.g. optional plugin not scaffolded).
-func expectNoConflictMarkersInPath(projectDir, dir string) {
+// A forced update must keep both sides of any known conflict and leave other files clean.
+func checkPluginConflicts(projectDir, dir string, allowed ...string) {
+	GinkgoHelper()
 	root := filepath.Join(projectDir, dir)
-	if _, err := os.Stat(root); os.IsNotExist(err) {
-		return
-	}
-	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+	Expect(filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		Expect(err).NotTo(HaveOccurred())
+		if info.IsDir() {
 			return nil
 		}
 		content, readErr := os.ReadFile(path)
-		if readErr != nil || bytes.Contains(content, []byte{0}) {
+		Expect(readErr).NotTo(HaveOccurred())
+		if !bytes.Contains(content, []byte("<<<<<<<")) {
 			return nil
 		}
-		Expect(string(content)).NotTo(ContainSubstring("<<<<<<<"),
-			"expected no conflict markers in plugin output: %s", path)
+		rel, err := filepath.Rel(root, path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(allowed).To(ContainElement(filepath.ToSlash(rel)), "unexpected conflict in %s", path)
+		Expect(string(content)).To(MatchRegexp("(?s)<<<<<<< HEAD\n.+\n=======\n.+\n>>>>>>> tmp-original-"), path)
 		return nil
-	})
+	})).To(Succeed())
 }
