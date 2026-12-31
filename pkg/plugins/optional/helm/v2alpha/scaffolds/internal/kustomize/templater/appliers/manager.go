@@ -676,9 +676,20 @@ func findManagerArguments(lines []string, managerStartLine, managerEndLine int) 
 		argumentLine := strings.TrimRight(lines[lineNumber], "\r")
 		argument := managerArgumentValue(argumentLine)
 		switch {
-		case strings.Contains(argument, "--metrics-bind-address"):
+		case argument == "--metrics-bind-address", strings.HasPrefix(argument, "--metrics-bind-address="):
+			value := strings.TrimPrefix(argument, "--metrics-bind-address=")
+			if argument == "--metrics-bind-address" && lineNumber < managerEndLine &&
+				strings.HasPrefix(lines[lineNumber+1], argumentIndent+"- ") {
+				lineNumber++
+				value = managerArgumentValue(lines[lineNumber])
+				argumentLine = argumentIndent + "- '--metrics-bind-address=" + strings.ReplaceAll(value, "'", "''") + "'"
+			}
+			if value == "0" {
+				// The disabled branch supplies 0. Enabling metrics needs a usable address.
+				argumentLine = ""
+			}
 			arguments.metricsBindAddressLine = argumentLine
-			arguments.metricsBindAddressIndent, _ = LeadingWhitespace(argumentLine)
+			arguments.metricsBindAddressIndent = argumentIndent
 		case strings.Contains(argument, "--health-probe-bind-address"):
 			// The chart renders this arg from .Values.manager.healthProbeBindAddress.
 			arguments.healthProbeBindIndent, _ = LeadingWhitespace(argumentLine)

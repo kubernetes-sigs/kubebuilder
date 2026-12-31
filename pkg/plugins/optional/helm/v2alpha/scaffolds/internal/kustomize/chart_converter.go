@@ -19,7 +19,6 @@ package kustomize
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -33,10 +32,11 @@ import (
 // ChartConverter converts kustomize output to Helm chart templates.
 // It categorizes resources, applies templating, and generates machinery.Builders.
 type ChartConverter struct {
-	resources      *ParsedResources
-	detectedPrefix string
-	chartName      string
-	outputDir      string
+	resources       *ParsedResources
+	webhookServices []extractor.WebhookService
+	detectedPrefix  string
+	chartName       string
+	outputDir       string
 
 	categorizer *ResourceCategorizer
 	templater   *templater.Templater
@@ -50,6 +50,7 @@ func NewChartConverter(
 ) *ChartConverter {
 	categorizer := NewResourceCategorizer(resources)
 	t := templater.NewTemplater(detectedPrefix, chartName, managerNamespace, roleNamespaces)
+	var webhooks []extractor.WebhookService
 	if resources != nil {
 		t.SetPodSelectors(slices.Concat(
 			resources.Services, resources.ExtraDeployments, resources.NetworkPolicies, resources.Other))
@@ -64,17 +65,26 @@ func NewChartConverter(
 		if resources.ServiceAccount != nil || len(resources.ExtraServiceAccounts) > 0 {
 			t.SetManagerServiceAccount(managerAccount)
 		}
+		// One lookup says which Services are webhook Services, for the directory, the condition, the
+		// port and the names.
+		webhooks = extractor.FindWebhookServices(resources.Services, resources.WebhookConfigurations,
+			resources.CustomResourceDefinitions, resources.Deployment, detectedPrefix, managerNamespace)
+		for _, found := range webhooks {
+			categorizer.AddWebhookService(found.Service)
+			t.AddWebhookService(found)
+		}
 	}
 	chartGenerator := NewChartGenerator(t, detectedPrefix)
 
 	return &ChartConverter{
-		resources:      resources,
-		detectedPrefix: detectedPrefix,
-		chartName:      chartName,
-		outputDir:      outputDir,
-		categorizer:    categorizer,
-		templater:      t,
-		generator:      chartGenerator,
+		resources:       resources,
+		webhookServices: webhooks,
+		detectedPrefix:  detectedPrefix,
+		chartName:       chartName,
+		outputDir:       outputDir,
+		categorizer:     categorizer,
+		templater:       t,
+		generator:       chartGenerator,
 	}
 }
 
@@ -140,7 +150,7 @@ func (c *ChartConverter) MetricsService(defaultName string) (string, []string, b
 	if c.resources == nil {
 		return defaultName, nil, false
 	}
-	service := findMetricsService(c.resources.Services)
+	service, _ := extractor.FindMetricsService(c.resources.Services, c.webhookServices)
 	if service == nil {
 		return defaultName, nil, false
 	}
@@ -276,14 +286,4 @@ func convertValuesConfigToMap(vc extractor.ValuesConfig) map[string]any {
 	}
 
 	return config
-}
-
-// findMetricsService returns the first Service whose name ends in -metrics-service, or nil.
-func findMetricsService(services []*unstructured.Unstructured) *unstructured.Unstructured {
-	for _, service := range services {
-		if strings.HasSuffix(service.GetName(), "-metrics-service") {
-			return service
-		}
-	}
-	return nil
 }

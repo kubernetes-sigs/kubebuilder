@@ -259,7 +259,8 @@ func isNameField(field, name string) bool {
 	return yaml.Unmarshal([]byte(value), &decoded) == nil && decoded == name
 }
 
-// applyToManagerContainer skips substitutions when there are no containers.
+// applyToManagerContainer runs transform on the lines of the manager container only. The content
+// stays as it is when it has no containers.
 func applyToManagerContainer(yamlContent, name string, transform func(string) string) string {
 	start, end := FindManagerContainerRange(yamlContent, name)
 	if start < 0 {
