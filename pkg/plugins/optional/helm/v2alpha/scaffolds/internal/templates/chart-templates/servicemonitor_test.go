@@ -104,6 +104,34 @@ var _ = Describe("ServiceMonitor", func() {
 			Entry("by the scaffolded labels when it is given none", nil,
 				withControlPlane(map[string]string{nameLabelKey: testChartName})),
 		)
+
+		DescribeTable("verifies the metrics certificate only when the manager serves the one from cert-manager",
+			func(hasMetricsCertificate, certManagerEnabled, wantVerified bool) {
+				rendered := renderChart(map[string]any{
+					valuesKeyMetrics:    map[string]any{valuesKeyEnabled: true, valuesKeySecure: true},
+					valuesKeyPrometheus: map[string]any{valuesKeyEnabled: true},
+					"certManager":       map[string]any{valuesKeyEnabled: certManagerEnabled},
+				}, &ServiceMonitor{
+					OutputDir:             helmChartOutputDir,
+					ServiceName:           testMetricsService,
+					HasMetricsCertificate: hasMetricsCertificate,
+				})
+				monitor := rendered["templates/prometheus/controller-manager-metrics-monitor.yaml"]
+
+				decodeRendered(monitor)
+				if wantVerified {
+					Expect(monitor).To(ContainSubstring("name: metrics-server-cert"))
+					Expect(monitor).NotTo(ContainSubstring("insecureSkipVerify"))
+				} else {
+					Expect(monitor).To(ContainSubstring("insecureSkipVerify: true"))
+					Expect(monitor).NotTo(ContainSubstring("metrics-server-cert"))
+				}
+			},
+			Entry("mounted, with cert-manager", true, true, true),
+			Entry("mounted, without cert-manager", true, false, false),
+			Entry("not mounted, with cert-manager", false, true, false),
+			Entry("not mounted, without cert-manager", false, false, false),
+		)
 	})
 })
 

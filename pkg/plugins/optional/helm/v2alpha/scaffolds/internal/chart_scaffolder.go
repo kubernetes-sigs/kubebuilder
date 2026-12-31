@@ -157,10 +157,11 @@ func (s *ChartScaffolder) PrepareTemplates(_ machinery.Filesystem) ([]machinery.
 		}
 
 		builders = append(builders, &charttemplates.ServiceMonitor{
-			OutputDir:   s.config.OutputDir,
-			ServiceName: metricsServiceName,
-			Selector:    serviceSelector,
-			Force:       s.config.Force,
+			OutputDir:             s.config.OutputDir,
+			ServiceName:           metricsServiceName,
+			Selector:              serviceSelector,
+			HasMetricsCertificate: extraction.Features.HasMetricsCertificate,
+			Force:                 s.config.Force,
 		})
 	}
 

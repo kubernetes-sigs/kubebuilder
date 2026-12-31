@@ -3032,6 +3032,46 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				false, httpProject, []string{"--set", "metrics.secure=true"}, true),
 		)
 
+		// Webhooks turn cert-manager on, but the manager mounts the metrics certificate only with the
+		// [METRICS-WITH-CERTS] patch of config/default.
+		DescribeTable("matches the default ServiceMonitor to the certificate the manager serves, with cert-manager on",
+			func(mountsCertificate bool) {
+				kustomize := createKustomizeWithMetrics("test-project", mountsCertificate, httpsProject...)
+				// Without a ServiceMonitor in config/, the chart adds the default one.
+				kustomize, _, found := strings.Cut(kustomize, "---\napiVersion: monitoring.coreos.com/v1\n")
+				Expect(found).To(BeTrue())
+				if !mountsCertificate {
+					kustomize += `---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: test-project-selfsigned-issuer
+  namespace: test-project-system
+spec:
+  selfSigned: {}
+`
+				}
+
+				out, err := helmTemplate(kustomize, "--set", "prometheus.enabled=true")
+				Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+
+				Expect(renderedResourceExists(out, "Issuer", "my-release-test-project-selfsigned-issuer")).To(BeTrue(),
+					"cert-manager must be on")
+				Expect(renderedDeploymentMountsSecret(out, "metrics-certs", "metrics-server-cert")).
+					To(Equal(mountsCertificate))
+				monitor := serviceMonitorDoc(out)
+				if mountsCertificate {
+					Expect(monitor).To(ContainSubstring("name: metrics-server-cert"))
+					Expect(monitor).NotTo(ContainSubstring("insecureSkipVerify"))
+				} else {
+					Expect(monitor).To(ContainSubstring("insecureSkipVerify: true"))
+					Expect(monitor).NotTo(ContainSubstring("metrics-server-cert"))
+				}
+			},
+			Entry("verifies the certificate that the manager mounts", true),
+			Entry("skips verification when the manager mounts no metrics certificate", false),
+		)
+
 		It("passes no --metrics-secure to a manager that serves no metrics", func() {
 			out, err := helmTemplate(createKustomizeWithMetrics("test-project", false, httpProject...),
 				"--set", "metrics.enabled=false")
