@@ -133,9 +133,6 @@ func withBlockScalarsHidden(yamlContent string, transform func(string) string) s
 	})
 }
 
-// hiddenLineRegex matches a placeholder of withBlockScalarsHidden, with its indent.
-
-
 // IsManagerDeployment reports whether resource is the controller-manager Deployment.
 // Annotation is not checked — any extra Deployment may carry it, causing false positives.
 func IsManagerDeployment(resource *unstructured.Unstructured) bool {
