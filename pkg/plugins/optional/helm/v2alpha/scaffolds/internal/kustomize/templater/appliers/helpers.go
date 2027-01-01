@@ -116,20 +116,20 @@ func blockScalarLines(lines []string) []bool {
 func withBlockScalarsHidden(yamlContent string, transform func(string) string) string {
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)
-	var hidden []string
+	prefix, hidden := hiddenLinePrefix(yamlContent), []string(nil)
 	for i, line := range lines {
 		if inBlockScalar[i] && strings.TrimSpace(line) != "" {
 			indent, _ := LeadingWhitespace(line)
-			lines[i] = indent + "__kubebuilder_hidden_line_" + strconv.Itoa(len(hidden)) + "__"
+			lines[i] = indent + prefix + strconv.Itoa(len(hidden)) + "__"
 			hidden = append(hidden, line)
 		}
 	}
 	if len(hidden) == 0 {
 		return transform(yamlContent)
 	}
-	return hiddenLineRegex.ReplaceAllStringFunc(transform(strings.Join(lines, "\n")), func(placeholder string) string {
-		index, _ := strconv.Atoi(hiddenLineRegex.FindStringSubmatch(placeholder)[1])
-		return hidden[index]
+	return hiddenLineRegexFor(prefix).ReplaceAllStringFunc(transform(strings.Join(lines, "\n")), func(placeholder string) string {
+		index, _ := strconv.Atoi(hiddenLineRegexFor(prefix).FindStringSubmatch(placeholder)[1])
+		return hiddenLineAt(hidden, index, placeholder)
 	})
 }
 
@@ -308,4 +308,23 @@ func ExtractContainerNames(resource *unstructured.Unstructured) map[string]bool 
 		}
 	}
 	return names
+}
+
+func hiddenLinePrefix(content string) string {
+	prefix := "__kubebuilder_hidden_line_"
+	for strings.Contains(content, prefix) {
+		prefix = "_" + prefix
+	}
+	return prefix
+}
+
+func hiddenLineRegexFor(prefix string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(prefix) + `(\d+)__$`)
+}
+
+func hiddenLineAt(hidden []string, index int, placeholder string) string {
+	if index < 0 || index >= len(hidden) {
+		return placeholder
+	}
+	return hidden[index]
 }
