@@ -199,37 +199,42 @@ go-version: ## Print the Go toolchain version used for builds and scans
 .PHONY: test
 test: test-unit test-integration test-testdata test-book verify-license test-gomod ## Run the unit and integration tests (used in the CI)
 
+TEST_PKGS := ./pkg/... ./internal/... ./test/e2e/utils/... ./hack/lint/...
+# The release tests run separately in test-alpha-update.
+INTEGRATION_TAGS ?= integration,skip_tests_requiring_downloads
+
 .PHONY: test-unit
-TEST_PKGS := ./pkg/... $(shell go list ./internal/... | grep -v 'internal/update$$') ./test/e2e/utils/... ./hack/lint/...
 test-unit: ## Run the unit tests
 	go test -race $(TEST_PKGS)
 
 .PHONY: test-integration
 test-integration: install helm ## Run the integration tests (requires kubebuilder binary in PATH)
-	PATH="$(LOCALBIN):$$PATH" go test -race -tags=integration -timeout 30m $(TEST_PKGS)
+	PATH="$(LOCALBIN):$$PATH" go test -race -tags=$(INTEGRATION_TAGS) -timeout 30m $(TEST_PKGS)
+
+.PHONY: test-alpha-update
+test-alpha-update: ## Test alpha update with released Kubebuilder binaries
+	go build -trimpath -tags=integration -o "$(LOCALBIN)/alpha-update/kubebuilder" .
+	PATH="$(LOCALBIN)/alpha-update:$$PATH" KUBEBUILDER_TEST_RELEASES="$(LOCALBIN)/alpha-update/releases" \
+		go test -race -count=1 -tags=integration -timeout 45m -v ./internal/cli/alpha/internal/update \
+		-ginkgo.label-filter=requires-downloads -ginkgo.fail-on-empty
 
 # Running every spec in random order ensures each spec sets up what it uses
 # and puts back what it changes. It catches a spec that passes only because
 # another one ran before it, and a spec that leaves something changed, such as
 # an empty HOME, that breaks the specs after it. Neither shows while the order
-# stays the same. TEST_PKGS leaves out the alpha update suite, as in the other
-# test targets, because it is heavy: it downloads old Kubebuilder release
-# binaries on every run. Like the other integration targets, it installs Helm
-# first and puts it first on PATH, because the Helm plugin's integration specs
-# render the chart with `helm template` and skip themselves when `helm` is not
-# on PATH.
+# stays the same. Put Helm first on PATH so the chart rendering specs run.
 # A failure prints the seed; rerun it with
 # make test-random GINKGO_RANDOM_FLAGS="-ginkgo.randomize-all -ginkgo.seed=<seed>".
 GINKGO_RANDOM_FLAGS ?= -ginkgo.randomize-all
 .PHONY: test-random
 test-random: install helm ## Run the unit and integration tests with every Ginkgo spec in random order
 	PATH="$(LOCALBIN):$$PATH" go test -race $(TEST_PKGS) $(GINKGO_RANDOM_FLAGS)
-	PATH="$(LOCALBIN):$$PATH" go test -race -tags=integration -timeout 30m $(TEST_PKGS) $(GINKGO_RANDOM_FLAGS)
+	PATH="$(LOCALBIN):$$PATH" go test -race -tags=$(INTEGRATION_TAGS) -timeout 30m $(TEST_PKGS) $(GINKGO_RANDOM_FLAGS)
 
 .PHONY: test-coverage
 test-coverage: install helm ## Run unit and integration tests with coverage report
 	- rm -rf *.out  # Remove all coverage files if exists
-	PATH="$(LOCALBIN):$$PATH" go test -race -failfast -tags=integration -timeout 30m \
+	PATH="$(LOCALBIN):$$PATH" go test -race -failfast -tags=$(INTEGRATION_TAGS) -timeout 30m \
 		-coverprofile=coverage-all.out \
 		-coverpkg="\
 ./pkg/cli/...,\

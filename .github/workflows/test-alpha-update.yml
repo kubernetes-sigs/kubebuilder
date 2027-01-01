@@ -1,0 +1,62 @@
+name: Alpha Update
+
+on:
+  pull_request:
+    paths: &update-paths
+      - '.github/workflows/test-alpha-update.yml'
+      - 'Makefile'
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/cli/**'
+      - 'pkg/**'
+      - 'test/e2e/utils/**'
+  push:
+    branches: [master]
+    paths: *update-paths
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-tests:
+    name: Upgrade projects with released Kubebuilder versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Generated projects use older Go modules than the main test suite.
+          cache-dependency-path: |
+            go.sum
+            internal/cli/alpha/internal/update/integration_test.go
+
+      # Two specs upgrade to the latest release. Reuse older binaries when a new release appears.
+      - name: Get the latest Kubebuilder release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/kubernetes-sigs/kubebuilder/releases/latest --jq .tag_name)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Cache released Kubebuilder binaries
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: bin/alpha-update/releases
+          key: kubebuilder-releases-${{ runner.os }}-${{ runner.arch }}-${{ steps.latest.outputs.tag }}-${{ hashFiles('internal/cli/alpha/internal/update/integration_test.go') }}
+          restore-keys: |
+            kubebuilder-releases-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run alpha update release tests
+        env:
+          KUBEBUILDER_TEST_LATEST: ${{ steps.latest.outputs.tag }}
+        run: make test-alpha-update
