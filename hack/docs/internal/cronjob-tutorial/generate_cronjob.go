@@ -61,7 +61,7 @@ func (sp *Sample) GenerateSampleProject() {
 		"--domain", "tutorial.kubebuilder.io",
 		"--repo", "tutorial.kubebuilder.io/project",
 		"--license", "apache2",
-		"--owner", "The Kubernetes authors",
+		"--owner", "The Kubernetes Authors",
 	)
 	hackutils.CheckError("Initializing the cronjob project", err)
 

@@ -44,6 +44,32 @@ var _ = Describe("Edit Scaffolding Integration Test", func() {
 		kbc.Destroy()
 	})
 
+	It("should honor YEAR when adding and restoring a custom license header", func() {
+		Expect(kbc.Init("--domain", kbc.Domain, "--fetch-deps=false")).To(Succeed())
+		Expect(kbc.CreateAPI("--group", kbc.Group, "--version", kbc.Version, "--kind", kbc.Kind,
+			"--resource", "--controller=false", "--make=false")).To(Succeed())
+		deepCopy := filepath.Join(kbc.Dir, "api", kbc.Version, "zz_generated.deepcopy.go")
+
+		By("keeping the default header yearless even when YEAR is set")
+		Expect(kbc.Make("generate", "YEAR=2001")).To(Succeed())
+		Expect(os.ReadFile(deepCopy)).To(ContainSubstring("/*\nCopyright.\n\nLicensed under the Apache License"))
+
+		By("adding a custom header to the existing project")
+		header := filepath.Join(kbc.Dir, "license.txt")
+		Expect(os.WriteFile(header, []byte("/*\nCopyright YEAR Example Co.\n*/"), 0o644)).To(Succeed())
+		Expect(kbc.Edit("--license-file", header)).To(Succeed())
+		Expect(kbc.Make("generate", "YEAR=2001")).To(Succeed())
+		Expect(os.ReadFile(deepCopy)).To(ContainSubstring("Copyright 2001 Example Co."))
+
+		By("removing the license and restoring it with a different year")
+		Expect(kbc.Edit("--license", "none")).To(Succeed())
+		Expect(kbc.Make("generate")).To(Succeed())
+		Expect(os.ReadFile(deepCopy)).NotTo(ContainSubstring("Copyright"))
+		Expect(kbc.Edit("--license-file", header)).To(Succeed())
+		Expect(kbc.Make("generate", "YEAR=2002")).To(Succeed())
+		Expect(os.ReadFile(deepCopy)).To(ContainSubstring("Copyright 2002 Example Co."))
+	})
+
 	It("should handle scope transitions comprehensively", func() {
 		roleFile := filepath.Join(kbc.Dir, "config", "rbac", "role.yaml")
 		roleBindingFile := filepath.Join(kbc.Dir, "config", "rbac", "role_binding.yaml")

@@ -130,8 +130,10 @@ func (sp *Sample) updateSample() {
 }
 
 func (sp *Sample) updateConditions() {
+	header, err := os.ReadFile(filepath.Join(sp.ctx.Dir, "hack", "boilerplate.go.txt"))
+	hackutils.CheckError("read the sample license header", err)
 	path := filepath.Join(sp.ctx.Dir, "internal/controller/conditions.go")
-	err := os.WriteFile(path, []byte(controllerConditionsFile), 0o644)
+	err = os.WriteFile(path, append(header, controllerConditionsFile...), 0o644)
 	hackutils.CheckError("write conditions.go", err)
 }
 
@@ -215,7 +217,7 @@ func (sp *Sample) GenerateSampleProject() {
 		"--domain", "example.com",
 		"--repo", "example.com/memcached",
 		"--license", "apache2",
-		"--owner", "The Kubernetes authors",
+		"--owner", "The Kubernetes Authors",
 	)
 	hackutils.CheckError("Initializing the getting started project", err)
 
@@ -291,21 +293,7 @@ const (
 const memcachedContainerName = "memcached"
 `
 
-const controllerConditionsFile = `/*
-Copyright 2026 The Kubernetes authors.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-*/
+const controllerConditionsFile = `
 
 package controller
 

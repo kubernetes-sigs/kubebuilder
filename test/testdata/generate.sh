@@ -34,7 +34,7 @@ function scaffold_test_project {
   header_text "Generating project ${project} with flags: ${init_flags}"
   go mod init sigs.k8s.io/kubebuilder/testdata/$project  # our repo autodetection will traverse up to the kb module if we don't do this
   header_text "Initializing project ..."
-  $kb init $init_flags --domain testproject.org --license apache2 --owner "The Kubernetes authors"
+  $kb init $init_flags --domain testproject.org --license apache2 --owner "The Kubernetes Authors"
 
   if [ $project == "project-v4" ] ; then
     header_text 'Creating APIs ...'

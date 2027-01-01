@@ -106,9 +106,9 @@ func (f *Boilerplate) SetTemplateDefaults() error {
 
 const boilerplateTemplate = `/*
 {{ if .Owner -}}
-Copyright YEAR {{ .Owner }}.
+Copyright {{ .Owner }}.
 {{- else -}}
-Copyright YEAR.
+Copyright.
 {{- end }}
 {{ index .Licenses .License }}*/`
 

@@ -9,7 +9,8 @@ The boilerplate file is used by:
 - `controller-gen` when generating code (DeepCopy methods, etc.)
 - `make generate` and `make manifests` commands
 
-By default, Kubebuilder uses the Apache 2.0 license.
+By default, Kubebuilder uses the Apache 2.0 license and [omits the year][copyright-year].
+The default notice is `Copyright.` Use `--owner "Example Co"` to generate `Copyright Example Co.` instead.
 
 <aside class="warning" role="note">
 <p class="note-title">Boilerplate is a Template</p>
@@ -61,7 +62,9 @@ kubebuilder edit --license-file ./my-header.txt
 <aside class="note" role="note">
 <p class="note-title">License File Override</p>
 
-The `--license-file` flag overrides the `--license` flag. If you provide `--license-file`, a boilerplate will always be created, even if you also specify `--license none`.
+During initialization, `--license-file` takes precedence over `--license`.
+When editing a project, use `--license none` to remove the header and
+`--license-file` in a separate command to restore it.
 
 </aside>
 
@@ -86,41 +89,12 @@ Your custom license file must include Go comment delimiters (`/*` and `*/`).
 
 ```go
 /*
-Copyright YEAR Your Company Name.
+Copyright Your Company Name.
 
 Licensed under the MIT License.
 See LICENSE file in the project root for full license text.
 */
 ```
-
-<aside class="warning" role="note">
-<p class="note-title">Automatic Year Updates</p>
-
-Use `YEAR` in your boilerplate and it is automatically replaced with the current year:
-
-```go
-/*
-Copyright YEAR Your Company.
-*/
-```
-
-**How it works:**
-- **Kubebuilder** replaces `YEAR` when creating files (`create api`, `create webhook`, etc.)
-- **Controller-gen** replaces `YEAR` when generating code (`make generate`)
-
-The Makefile passes the year to controller-gen:
-
-```makefile
-YEAR ?= $(shell date +%Y)
-
-.PHONY: generate
-generate:
-	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt",year=$(YEAR) paths="./..."
-```
-
-Both automatically use the current year, so your boilerplate stays up-to-date.
-
-</aside>
 
 ## Applying license changes to existing files
 
@@ -159,12 +133,12 @@ For hand-written files, manually update headers using `hack/boilerplate.go.txt` 
 
 - `kubebuilder create api` and `create webhook` - new files
 - `make generate` - DeepCopy methods, etc.
-- `make manifests` - CRDs, RBAC, webhooks
+- `make manifests` - Go apply configurations for APIs that use Server-Side Apply
 - `kubebuilder alpha generate` - entire project
 
-All tools automatically reference `hack/boilerplate.go.txt`. The Makefile is already configured - no changes needed.
-`kubebuilder edit --license` keeps the Makefile in sync: with `--license none` it removes the `headerFile` arguments
-from the controller-gen commands, and with another license or `--license-file` it adds them back.
+`kubebuilder edit --license none` removes the header file and the `headerFile`
+arguments from the scaffolded Makefile. Choosing a built-in license or using
+`kubebuilder edit --license-file` restores them.
 
 ## Examples
 
@@ -180,7 +154,7 @@ This generates:
 
 ```go
 /*
-Copyright YEAR Your Company.
+Copyright Your Company.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -208,7 +182,7 @@ This generates:
 
 ```go
 /*
-Copyright YEAR Your Company.
+Copyright Your Company.
 */
 ```
 
@@ -218,7 +192,7 @@ For licenses not built-in, create a custom file `mit-header.txt`:
 
 ```go
 /*
-Copyright YEAR Your Name.
+Copyright Your Name.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -251,8 +225,52 @@ kubebuilder init --domain example.com --license-file ./mit-header.txt
 2. Creates `hack/boilerplate.go.txt` with that content
 3. `hack/boilerplate.go.txt` becomes the source of truth for all generated files
 
+## FAQ
+
+### Why does Kubebuilder omit the year?
+
+Kubebuilder omits `YEAR` from the built-in headers so that regenerating
+unchanged code in January does not change copyright notices or break CI checks.
+[Kubernetes also removed the year from generated files][kubernetes-year].
+
+The scaffolded Makefile still passes `YEAR` to the DeepCopy generator for
+compatibility with existing projects. The value has no effect on the default
+header. `kubebuilder alpha generate` reuses your project's `hack/boilerplate.go.txt`.
+Commit this file before running `kubebuilder alpha update` so the updater
+can read it from the source branch.
+
+### How do I include a copyright year?
+
+In `hack/boilerplate.go.txt` or the file you pass to `--license-file`, put
+a space before `YEAR` so the DeepCopy generator recognizes it. Keep any
+existing license text.
+
+```go
+/*
+Copyright YEAR Your Company.
+*/
+```
+
+Kubebuilder replaces `YEAR` with the current year when it creates files.
+[`controller-gen` handles years differently across generators][controller-gen-year].
+If the `generate` target passes `year=$(YEAR)` to `controller-gen`, run
+`make generate` to use the default year or `make generate YEAR=2025` to
+set the year for DeepCopy files only. The Server-Side Apply generator uses
+the current year regardless of this setting.
+
+### How do I stop annual changes in an existing project?
+
+Remove `YEAR` from `hack/boilerplate.go.txt` or replace it with a fixed year.
+For example, change `Copyright YEAR.` to `Copyright.` if no owner is specified.
+Run `make generate` and `make manifests` to refresh generated files.
+You can leave the Makefile unchanged.
+
 ## Related
 
 - [Good Practices](./good-practices.md) - Best practices for project structure
-- [Generating CRDs](./generating-crd.md) - How CRDs are generated with headers
+- [Generating CRDs](./generating-crd.md) - How to generate CRDs
 - [controller-gen CLI](./controller-gen.md) - Details on code generation
+
+[copyright-year]: #why-does-kubebuilder-omit-the-year
+[kubernetes-year]: https://github.com/kubernetes/kubernetes/pull/59172
+[controller-gen-year]: https://github.com/kubernetes-sigs/controller-tools/issues/1371
