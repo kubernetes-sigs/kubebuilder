@@ -775,3 +775,15 @@ spec:
 		}
 	})
 })
+
+var _ = Describe("withBlockScalarsHidden placeholder collisions", func() {
+	It("preserves an out-of-range placeholder-like line", func() {
+		input := "__kubebuilder_hidden_line_999__\nkey: value\n"
+		Expect(withBlockScalarsHidden(input, func(s string) string { return s })).To(Equal(input))
+	})
+
+	It("preserves an in-range placeholder-like line", func() {
+		input := "data: |\n  hello\n__kubebuilder_hidden_line_0__\n"
+		Expect(withBlockScalarsHidden(input, func(s string) string { return s })).To(Equal(input))
+	})
+})
