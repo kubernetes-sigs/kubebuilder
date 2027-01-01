@@ -149,6 +149,30 @@ var _ = Describe("alpha generate", func() {
 		}
 	})
 
+	It("should preserve YEAR substitution in DeepCopy headers when regenerating an older project", func() {
+		Expect(kbc.Init("--domain", kbc.Domain, "--fetch-deps=false")).To(Succeed())
+		Expect(kbc.CreateAPI("--group", kbc.Group, "--version", kbc.Version, "--kind", kbc.Kind,
+			"--resource", "--controller=false", "--make=false")).To(Succeed())
+		makefile, err := os.ReadFile(filepath.Join(kbc.Dir, "Makefile"))
+		Expect(err).NotTo(HaveOccurred())
+
+		By("using the copyright placeholder from the previous default header")
+		const header = "/*\nCopyright YEAR Example Co.\n*/"
+		boilerplate := filepath.Join("hack", "boilerplate.go.txt")
+		Expect(os.WriteFile(filepath.Join(kbc.Dir, boilerplate), []byte(header), 0o644)).To(Succeed())
+
+		By("regenerating with the same Makefile for both headers")
+		Expect(kbc.Regenerate("--output-dir", snapshotDir)).To(Succeed())
+		Expect(os.ReadFile(filepath.Join(snapshotDir, boilerplate))).To(Equal([]byte(header)))
+		Expect(os.ReadFile(filepath.Join(snapshotDir, "Makefile"))).To(Equal(makefile))
+
+		By("checking the regenerated Makefile passes the requested year to controller-gen")
+		Expect(kbc.Make("-C", snapshotDir, "generate", "YEAR=2001")).To(Succeed())
+		deepCopy, err := os.ReadFile(filepath.Join(snapshotDir, "api", kbc.Version, "zz_generated.deepcopy.go"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(deepCopy)).To(ContainSubstring("Copyright 2001 Example Co."))
+	})
+
 	It("should keep the deploy-image implementation on the named controller", func() {
 		Expect(kbc.Init("--domain", kbc.Domain)).To(Succeed())
 		Expect(kbc.CreateAPI("--group", kbc.Group, "--version", kbc.Version, "--kind", "Captain",

@@ -21,7 +21,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/types"
+	"github.com/spf13/afero"
 
+	"sigs.k8s.io/kubebuilder/v4/pkg/machinery"
 	"sigs.k8s.io/kubebuilder/v4/pkg/plugins/golang/v4/scaffolds/internal/templates/hack"
 )
 
@@ -31,13 +34,29 @@ func TestBoilerplate(t *testing.T) {
 }
 
 var _ = Describe("Boilerplate", func() {
-	It("should keep the literal YEAR placeholder instead of a hardcoded year", func() {
-		bp := &hack.Boilerplate{
-			Owner:   "The Kubernetes Authors",
-			License: "apache2",
-		}
-		Expect(bp.SetTemplateDefaults()).To(Succeed())
-		Expect(bp.GetBody()).To(ContainSubstring("YEAR"))
-		Expect(bp.GetBody()).NotTo(MatchRegexp(`Copyright \d{4}`))
+	DescribeTable("should omit the year and use only the supplied owner in built-in headers",
+		func(license, owner string, expected types.GomegaMatcher) {
+			fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
+			bp := &hack.Boilerplate{License: license, Owner: owner}
+			Expect(machinery.NewScaffold(fs).Execute(bp)).To(Succeed())
+			header, err := afero.ReadFile(fs.FS, hack.DefaultBoilerplatePath)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(header)).To(expected)
+		},
+		Entry("default license", "", "", HavePrefix("/*\nCopyright.\n\nLicensed under the Apache License")),
+		Entry("Apache 2.0 with an owner", "apache2", "Example Co",
+			HavePrefix("/*\nCopyright Example Co.\n\nLicensed under the Apache License")),
+		Entry("copyright only", "copyright", "", Equal("/*\nCopyright.\n*/")),
+		Entry("copyright only with an owner", "copyright", "Example Co", Equal("/*\nCopyright Example Co.\n*/")),
+	)
+
+	It("should keep the literal YEAR placeholder in a custom header", func() {
+		const custom = "/*\nCopyright YEAR Example Co.\n*/"
+		fs := machinery.Filesystem{FS: afero.NewMemMapFs()}
+		bp := &hack.Boilerplate{HasCustomBoilerplate: true, CustomBoilerplateContent: custom}
+		Expect(machinery.NewScaffold(fs).Execute(bp)).To(Succeed())
+		header, err := afero.ReadFile(fs.FS, hack.DefaultBoilerplatePath)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(header)).To(Equal(custom))
 	})
 })

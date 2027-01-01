@@ -89,10 +89,9 @@ var _ = Describe("Server-Side Apply (--ssa) Scaffolding", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(webhookManifest)).To(ContainSubstring("captains"))
 
-		By("verifying applyconfiguration code was generated for the SSA resource")
+		By("verifying the generated applyconfiguration uses the default yearless header")
 		acFile := filepath.Join(kbc.Dir, "api", "v1", "applyconfiguration", "api", "v1", "captain.go")
-		_, err = os.Stat(acFile)
-		Expect(err).NotTo(HaveOccurred(), "applyconfiguration should be generated for the SSA resource")
+		Expect(os.ReadFile(acFile)).To(HavePrefix("/*\nCopyright.\n\nLicensed under the Apache License"))
 	})
 
 	It("should support splitting the SSA API and its controller across two commands", func() {

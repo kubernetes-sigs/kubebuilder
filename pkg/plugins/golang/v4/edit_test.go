@@ -426,7 +426,7 @@ Custom License Header
 			content, err := os.ReadFile(existingBoilerplatePath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(content)).To(ContainSubstring("Apache License"), "New Apache license should be present")
-			Expect(string(content)).To(ContainSubstring("New Company"), "New owner should be present")
+			Expect(string(content)).To(ContainSubstring("Copyright New Company."))
 			Expect(string(content)).NotTo(ContainSubstring("Custom License Header"), "Old custom license should be replaced")
 		})
 

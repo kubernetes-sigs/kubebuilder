@@ -332,7 +332,12 @@ Custom License Header.
 			content, err := os.ReadFile(boilerplatePath)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(content)).To(ContainSubstring("Apache License"))
-			Expect(string(content)).To(ContainSubstring("Test Owner"))
+			Expect(string(content)).To(ContainSubstring("Copyright Test Owner."))
+			for _, path := range []string{"cmd/main.go", "README.md"} {
+				generated, err := afero.ReadFile(fs.FS, path)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(string(generated)).To(ContainSubstring("Copyright Test Owner."), path)
+			}
 		})
 
 		It("should handle none license option", func() {
