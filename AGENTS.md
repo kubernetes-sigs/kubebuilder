@@ -420,7 +420,7 @@ rg "NewTestContext" test/e2e/           # E2E test setup
 
 ### Important Code Files
 - **`pkg/cli/init.go`** - Default plugin bundle definition
-- **`pkg/plugin/interface.go`** - Plugin interface definitions
+- **`pkg/plugin/plugin.go`** - Plugin interface definitions
 - **`pkg/machinery/scaffold.go`** - Scaffolding engine
 - **`test/e2e/utils/test_context.go`** - E2E test helpers
 - **`cmd/version.go`** - Version info (includes K8S version)
