@@ -428,12 +428,10 @@ func validImageName(image string) bool {
 // It returns false when the image has no tag, such as busybox or busybox@sha256:<digest>.
 func imageTag(image string) (string, bool) {
 	// Remove the digest, such as @sha256:<digest>
-	if i := strings.LastIndex(image, "@"); i >= 0 {
-		image = image[:i]
-	}
+	name, _, _ := strings.Cut(image, "@")
 	// The tag is all that comes after the first ":" of the last part of the path. In localhost:5000/busybox,
 	// 5000 is a port. In busybox:busybox:1.36.1 the tag is busybox:1.36.1, which no registry accepts.
-	name := image[strings.LastIndex(image, "/")+1:]
-	_, tag, found := strings.Cut(name, ":")
+	last := strings.LastIndex(name, "/") + 1
+	_, tag, found := strings.Cut(name[last:], ":")
 	return tag, found
 }
