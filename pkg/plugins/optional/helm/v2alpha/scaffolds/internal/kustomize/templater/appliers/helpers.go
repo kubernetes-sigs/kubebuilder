@@ -116,25 +116,28 @@ func blockScalarLines(lines []string) []bool {
 func withBlockScalarsHidden(yamlContent string, transform func(string) string) string {
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)
+	prefix := "__kubebuilder_hidden_line_"
+	for strings.Contains(yamlContent, prefix) {
+		prefix = "_" + prefix
+	}
 	var hidden []string
 	for i, line := range lines {
 		if inBlockScalar[i] && strings.TrimSpace(line) != "" {
 			indent, _ := LeadingWhitespace(line)
-			lines[i] = indent + "__kubebuilder_hidden_line_" + strconv.Itoa(len(hidden)) + "__"
+			lines[i] = indent + prefix + strconv.Itoa(len(hidden)) + "__"
 			hidden = append(hidden, line)
 		}
 	}
 	if len(hidden) == 0 {
 		return transform(yamlContent)
 	}
+	hiddenLineRegex := regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(prefix) + `(\d+)__$`)
 	return hiddenLineRegex.ReplaceAllStringFunc(transform(strings.Join(lines, "\n")), func(placeholder string) string {
 		index, _ := strconv.Atoi(hiddenLineRegex.FindStringSubmatch(placeholder)[1])
 		return hidden[index]
 	})
 }
 
-// hiddenLineRegex matches a placeholder of withBlockScalarsHidden, with its indent.
-var hiddenLineRegex = regexp.MustCompile(`(?m)^[ \t]*__kubebuilder_hidden_line_(\d+)__$`)
 
 // IsManagerDeployment reports whether resource is the controller-manager Deployment.
 // Annotation is not checked — any extra Deployment may carry it, causing false positives.
