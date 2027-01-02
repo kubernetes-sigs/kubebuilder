@@ -291,6 +291,39 @@ var _ = Describe("FeaturesExtractor", func() {
 		})
 	})
 
+	Describe("whether the manager mounts the metrics certificate", func() {
+		secretVolume := func(name, secret string) map[string]any {
+			return map[string]any{keyName: name, keySecret: map[string]any{keySecretName: secret}}
+		}
+		container := func(name, volume string) map[string]any {
+			return map[string]any{keyName: name, keyVolumeMounts: []any{
+				map[string]any{keyName: volume, keyMountPath: valMountMetrics},
+			}}
+		}
+
+		DescribeTable("detects the mount of the metrics-server-cert Secret",
+			func(volume map[string]any, containers []map[string]any, want bool) {
+				features := detect(makeDeployment(deploymentOpts{volumes: []any{volume}, containers: containers}))
+
+				Expect(features.HasMetricsCertificate).To(Equal(want))
+			},
+			Entry("the scaffolded volume", secretVolume(valMetricsCert, metricsCertificateSecretName),
+				[]map[string]any{container(valManager, valMetricsCert)}, true),
+			Entry("a volume with another name", secretVolume("tls", metricsCertificateSecretName),
+				[]map[string]any{container(valManager, "tls")}, true),
+			Entry("the webhook certificate only", secretVolume(valWebhookCert, valWebhookSecretName),
+				[]map[string]any{container(valManager, valWebhookCert)}, false),
+			Entry("a volume that no container mounts", secretVolume(valMetricsCert, metricsCertificateSecretName),
+				[]map[string]any{{keyName: valManager}}, false),
+			Entry("a volume that only a sidecar mounts", secretVolume(valMetricsCert, metricsCertificateSecretName),
+				[]map[string]any{container(valSidecar, valMetricsCert), {keyName: valManager}}, false),
+		)
+
+		It("should be false when there is no deployment", func() {
+			Expect(detect(nil).HasMetricsCertificate).To(BeFalse())
+		})
+	})
+
 	Describe("the webhook port of the manager", func() {
 		It("uses the webhook Service targetPort, not the exposed port, when the deployment omits it", func() {
 			deployment := makeDeployment(deploymentOpts{

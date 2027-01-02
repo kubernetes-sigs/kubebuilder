@@ -38,6 +38,9 @@ type ServiceMonitor struct {
 	// Selector holds the rendered matchLabels lines of the metrics Service. When empty, the
 	// scaffolded labels are used.
 	Selector []string
+	// HasMetricsCertificate is true when the manager mounts the cert-manager metrics certificate.
+	// Otherwise the manager serves a self-signed certificate, which Prometheus cannot verify.
+	HasMetricsCertificate bool
 	// OutputDir specifies the output directory for the chart
 	OutputDir string
 	// Force if true allows overwriting the scaffolded file
@@ -103,6 +106,7 @@ spec:
 	`{{ "{{ include \"%[1]s.resourceName\" " }}` +
 	`{{ "(dict \"suffix\" \"controller-manager-metrics-service\" \"context\" $) }}" }}.` +
 	`{{ "{{ .Release.Namespace }}" }}.svc
+{{- if .HasMetricsCertificate }}
       {{ "{{- if .Values.certManager.enabled }}" }}
       ca:
         secret:
@@ -116,8 +120,11 @@ spec:
         name: metrics-server-cert
         key: tls.key
       {{ "{{- else }}" }}
+{{- end }}
       insecureSkipVerify: true
+{{- if .HasMetricsCertificate }}
       {{ "{{- end }}" }}
+{{- end }}
     {{ "{{- end }}" }}
   selector:
     matchLabels:

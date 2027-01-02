@@ -259,8 +259,15 @@ the manager:
 
 - `true`: the endpoint and the ServiceMonitor use HTTPS, and the endpoint requires
   authentication. The chart creates the `metrics-auth-role` and `metrics-reader` ClusterRoles.
-  With `certManager.enabled=true`, cert-manager issues the TLS certificate.
+  With `certManager.enabled=true` and `[METRICS-WITH-CERTS]`, cert-manager issues the TLS
+  certificate.
 - `false`: the endpoint and the ServiceMonitor use HTTP, without authentication.
+
+The default ServiceMonitor verifies the metrics certificate only when the manager mounts the
+`metrics-server-cert` Secret. To mount it, uncomment `[METRICS-WITH-CERTS]` in
+`config/default/kustomization.yaml`. Otherwise, the manager serves a self-signed certificate and the
+ServiceMonitor uses `insecureSkipVerify: true`. If you change this in an existing project, use
+`--force` to regenerate the ServiceMonitor.
 
 ### Webhook port
 

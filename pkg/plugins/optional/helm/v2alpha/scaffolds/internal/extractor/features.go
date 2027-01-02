@@ -36,6 +36,7 @@ type FeatureSet struct {
 	HasMetrics              bool
 	HasPrometheus           bool
 	HasCertManager          bool
+	HasMetricsCertificate   bool // the manager mounts the cert-manager metrics certificate
 	HasNetworkPolicy        bool
 	HasMetricsNetworkPolicy bool
 	HasWebhookNetworkPolicy bool
@@ -65,6 +66,8 @@ func (f *FeaturesExtractor) DetectFeatures(resources *ResourceSet, namePrefix, m
 		hasConversionWebhooks(resources.CustomResourceDefinitions)
 
 	features.HasCertManager = resources.Issuer != nil || len(resources.Certificates) > 0
+
+	features.HasMetricsCertificate = managerMountsSecret(resources.Deployment, metricsCertificateSecretName)
 
 	features.HasPrometheus = len(resources.ServiceMonitors) > 0
 	features.HasNetworkPolicy = len(resources.NetworkPolicies) > 0
@@ -206,6 +209,32 @@ func hasConversionWebhooks(crds []*unstructured.Unstructured) bool {
 		strategy, found, err := unstructured.NestedString(crd.Object, "spec", "conversion", "strategy")
 		if err == nil && found && strategy == "Webhook" {
 			return true
+		}
+	}
+	return false
+}
+
+// metricsCertificateSecretName is the Secret where cert-manager stores the metrics certificate.
+const metricsCertificateSecretName = "metrics-server-cert"
+
+// managerMountsSecret reports whether the manager container mounts a volume of the given Secret.
+func managerMountsSecret(deployment *unstructured.Unstructured, secretName string) bool {
+	if deployment == nil {
+		return false
+	}
+	spec := extractDeploymentSpec(deployment)
+	mounts, _ := findManagerContainer(deployment, spec)["volumeMounts"].([]any)
+	volumes, _ := spec["volumes"].([]any)
+	for _, v := range volumes {
+		volume, _ := v.(map[string]any)
+		if name, _, _ := unstructured.NestedString(volume, "secret", "secretName"); name != secretName {
+			continue
+		}
+		volumeName, _ := volume["name"].(string)
+		for _, m := range mounts {
+			if mount, _ := m.(map[string]any); mount["name"] == volumeName {
+				return true
+			}
 		}
 	}
 	return false
