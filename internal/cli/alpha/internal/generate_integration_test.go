@@ -431,12 +431,15 @@ var _ = Describe("alpha generate", func() {
 		Entry("into another directory", false),
 	)
 
+	// Direct generation reads the original PROJECT. It can migrate Helm v1
+	// alongside the Go layout even when there is no cliVersion to run an update from.
 	It("should migrate a deprecated Helm v1-alpha project to v2-alpha with an older Go layout", func() {
-		By("preparing a project with legacy Helm metadata")
+		By("preparing a project with legacy Helm metadata and no recorded CLI version")
 		Expect(kbc.Init("--plugins", "go/v4", "--project-version", "3", "--domain", kbc.Domain)).To(Succeed())
 		projectPath := filepath.Join(kbc.Dir, "PROJECT")
 		projectStore := yaml.New(machinery.Filesystem{FS: afero.NewOsFs()})
 		Expect(projectStore.LoadFrom(projectPath)).To(Succeed())
+		Expect(projectStore.Config().SetCliVersion("")).To(Succeed())
 		Expect(projectStore.Config().SetPluginChain([]string{
 			"go.kubebuilder.io/v3", pluginHelmKubebuilderV1Alpha,
 		})).To(Succeed())
@@ -446,7 +449,10 @@ var _ = Describe("alpha generate", func() {
 		By("regenerating the project through the CLI")
 		output, err := kbc.RunKubebuilder("alpha", "generate", "--output-dir", snapshotDir)
 		Expect(err).NotTo(HaveOccurred(), string(output))
-		Expect(string(output)).To(ContainSubstring("migrating deprecated helm/v1-alpha to helm/v2-alpha"))
+		Expect(string(output)).To(And(
+			ContainSubstring("automatically migrating helm/v1-alpha to helm/v2-alpha"),
+			ContainSubstring("Review and test the generated Helm chart"),
+		))
 
 		By("checking the saved configuration and generated chart")
 		regeneratedConfig, err := loadProjectConfig(snapshotDir)
@@ -466,9 +472,15 @@ var _ = Describe("alpha generate", func() {
 		makefile, err := os.ReadFile(filepath.Join(snapshotDir, "Makefile"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(makefile)).To(ContainSubstring("helm-deploy:"))
+		Expect(string(makefile)).To(ContainSubstring("\nhelm:"))
+		workflow, err := os.ReadFile(filepath.Join(snapshotDir, ".github", "workflows", "test-chart.yml"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(workflow)).To(And(ContainSubstring("make helm\n"), ContainSubstring("$GITHUB_PATH"),
+			ContainSubstring("make helm-deploy"), ContainSubstring("make helm-status")))
 
 		By("checking that the source project still tracks its legacy configuration")
 		Expect(projectStore.LoadFrom(projectPath)).To(Succeed())
+		Expect(projectStore.Config().GetCliVersion()).To(BeEmpty())
 		Expect(projectStore.Config().DecodePluginConfig(pluginHelmKubebuilderV1Alpha, &helmConfig)).To(Succeed())
 	})
 

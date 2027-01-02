@@ -48,6 +48,7 @@ func withLegacyController(res resource.Resource) resource.Resource {
 
 type fakeConfig struct {
 	config.Config
+	cliVersion  string
 	pluginChain []string
 	domain      string
 	repo        string
@@ -60,6 +61,7 @@ type fakeConfig struct {
 	plugins     map[string]any
 }
 
+func (f *fakeConfig) GetCliVersion() string    { return f.cliVersion }
 func (f *fakeConfig) GetPluginChain() []string { return f.pluginChain }
 func (f *fakeConfig) GetDomain() string        { return f.domain }
 func (f *fakeConfig) GetRepository() string    { return f.repo }
@@ -1045,12 +1047,6 @@ var _ = Describe("generate: kubebuilder", func() {
 		})
 	})
 
-	Context("kubebuilderHelmEdit", func() {
-		It("runs kubebuilder edit successfully for Helm plugin", func() {
-			Expect(kubebuilderHelmEdit()).To(Succeed())
-		})
-	})
-
 	Context("migrateHelmPlugin", func() {
 		var warnings bytes.Buffer
 
@@ -1061,14 +1057,21 @@ var _ = Describe("generate: kubebuilder", func() {
 			warnings.Reset()
 		})
 
+		// Both an empty v1 entry and a customized one require v2 defaults.
+		// The warning tells users to review settings that cannot be carried over.
 		DescribeTable("upgrades legacy projects with v2-alpha defaults and a warning",
 			func(plugins map[string]any) {
 				cfg := &fakeConfig{plugins: plugins}
-				Expect(migrateHelmPlugin(&fakeStore{cfg: cfg})).To(Succeed())
+				Expect(migrateHelmPlugin(cfg, false)).To(Succeed())
 				commandLog, err := os.ReadFile(filepath.Join(kbc.Dir, "kubebuilder.log"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(commandLog)).To(Equal("edit --plugins " + pluginHelmKubebuilderV2Alpha + "\n"))
-				Expect(warnings.String()).To(ContainSubstring("migrating deprecated helm/v1-alpha to helm/v2-alpha"))
+				Expect(warnings.String()).To(And(
+					ContainSubstring("automatically migrating helm/v1-alpha to helm/v2-alpha with default settings"),
+					ContainSubstring("best-effort migration"),
+					ContainSubstring("Review and test the generated Helm chart"),
+					ContainSubstring("obsolete v1 templates"),
+				))
 			},
 			Entry("tracked legacy configuration", map[string]any{
 				pluginHelmKubebuilderV1Alpha: map[string]any{helmOutputKey: "old-chart"},
@@ -1087,31 +1090,44 @@ var _ = Describe("generate: kubebuilder", func() {
 				if includeLegacy {
 					plugins[pluginHelmKubebuilderV1Alpha] = map[string]any{}
 				}
-				Expect(migrateHelmPlugin(&fakeStore{cfg: &fakeConfig{plugins: plugins}})).To(Succeed())
+				Expect(migrateHelmPlugin(&fakeConfig{plugins: plugins}, false)).To(Succeed())
 				commandLog, err := os.ReadFile(filepath.Join(kbc.Dir, "kubebuilder.log"))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(string(commandLog)).To(ContainSubstring(pluginHelmKubebuilderV2Alpha))
 				Expect(string(commandLog)).To(ContainSubstring("--manifests dist/install.yaml"))
 				Expect(string(commandLog)).To(ContainSubstring("--output-dir " + kbc.Dir))
 				Expect(string(commandLog)).NotTo(ContainSubstring(pluginHelmKubebuilderV1Alpha))
-				Expect(warnings.String()).To(BeEmpty())
+				if includeLegacy {
+					Expect(warnings.String()).To(ContainSubstring("omitting helm/v1-alpha from the generated PROJECT"))
+				} else {
+					Expect(warnings.String()).To(BeEmpty())
+				}
 			},
 			Entry("v2-alpha only", false),
 			Entry("v2-alpha takes precedence over legacy metadata", true),
 		)
 
-		It("uses defaults when v2-alpha has no tracked options", func() {
-			cfg := &fakeConfig{plugins: map[string]any{pluginHelmKubebuilderV2Alpha: map[string]any{}}}
-			Expect(migrateHelmPlugin(&fakeStore{cfg: cfg})).To(Succeed())
-			commandLog, err := os.ReadFile(filepath.Join(kbc.Dir, "kubebuilder.log"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(commandLog)).To(Equal("edit --plugins " + pluginHelmKubebuilderV2Alpha + "\n"))
-			Expect(warnings.String()).To(BeEmpty())
-		})
+		DescribeTable("warns about merging older Helm v2 values only for deploy-image",
+			func(version string, deployImage, warn bool) {
+				cfg := &fakeConfig{cliVersion: version, plugins: map[string]any{pluginHelmKubebuilderV2Alpha: map[string]any{}}}
+				Expect(migrateHelmPlugin(cfg, deployImage)).To(Succeed())
+				Expect(os.ReadFile(filepath.Join(kbc.Dir, "kubebuilder.log"))).To(
+					Equal([]byte("edit --plugins " + pluginHelmKubebuilderV2Alpha + "\n")))
+				if warn {
+					Expect(warnings.String()).To(And(ContainSubstring("values.yaml"), ContainSubstring("one manager.env map")))
+				} else {
+					Expect(warnings.String()).To(BeEmpty())
+				}
+			},
+			Entry("before the generation order changed", "4.16.0", true, true),
+			Entry("without a recorded CLI version", "", true, true),
+			Entry("without deploy-image", "4.16.0", false, false),
+			Entry("with the new generation order", "v4.17.0", true, false),
+		)
 
 		DescribeTable("skips projects without Helm metadata support or a Helm plugin",
 			func(cfg *fakeConfig) {
-				Expect(migrateHelmPlugin(&fakeStore{cfg: cfg})).To(Succeed())
+				Expect(migrateHelmPlugin(cfg, false)).To(Succeed())
 				Expect(filepath.Join(kbc.Dir, "kubebuilder.log")).NotTo(BeAnExistingFile())
 				Expect(warnings.String()).To(BeEmpty())
 			},
@@ -1125,7 +1141,7 @@ var _ = Describe("generate: kubebuilder", func() {
 		DescribeTable("reports invalid Helm configuration without running edit",
 			func(key string, value any) {
 				cfg := &fakeConfig{plugins: map[string]any{key: value}}
-				Expect(migrateHelmPlugin(&fakeStore{cfg: cfg})).NotTo(Succeed())
+				Expect(migrateHelmPlugin(cfg, false)).NotTo(Succeed())
 				Expect(filepath.Join(kbc.Dir, "kubebuilder.log")).NotTo(BeAnExistingFile())
 			},
 			Entry("v2-alpha metadata", pluginHelmKubebuilderV2Alpha, "invalid"),
@@ -1137,7 +1153,7 @@ var _ = Describe("generate: kubebuilder", func() {
 			func(key string) {
 				Expect(os.WriteFile(filepath.Join(kbc.Dir, kbc.BinaryName), []byte("#!/bin/sh\nexit 1\n"), 0o755)).To(Succeed())
 				cfg := &fakeConfig{plugins: map[string]any{key: map[string]any{}}}
-				Expect(migrateHelmPlugin(&fakeStore{cfg: cfg})).To(MatchError(ContainSubstring("failed to run edit subcommand")))
+				Expect(migrateHelmPlugin(cfg, false)).To(MatchError(ContainSubstring("failed to run edit subcommand")))
 			},
 			Entry("legacy migration", pluginHelmKubebuilderV1Alpha),
 			Entry("v2-alpha regeneration", pluginHelmKubebuilderV2Alpha),

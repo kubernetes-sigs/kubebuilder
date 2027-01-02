@@ -54,6 +54,7 @@
       - [Step 3: Port Code](./migration/port-code.md)
   - [Single Group to Multi-Group](./migration/multi-group.md)
   - [Cluster-Scoped to Namespace-Scoped](./migration/namespace-scoped.md)
+  - [Helm v1-alpha to v2-alpha](./migration/helm.md)
 
 - [Alpha Commands](./reference/alpha_commands.md)
 

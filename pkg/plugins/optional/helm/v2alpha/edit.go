@@ -47,6 +47,7 @@ var _ plugin.EditSubcommand = &editSubcommand{}
 
 type editSubcommand struct {
 	config        config.Config
+	configKey     string
 	force         bool
 	manifestsFile string
 	outputDir     string
@@ -58,7 +59,10 @@ func (p *editSubcommand) UpdateMetadata(cliMeta plugin.CLIMetadata, subcmdMeta *
 
 The command reads 'make build-installer' output from dist/install.yaml by default. It adds default
 ServiceMonitor and NetworkPolicy templates when they are missing. On the first run, it also adds
-Helm deployment targets to the Makefile.`
+Helm deployment targets to the Makefile.
+
+Migrate helm/v1-alpha charts before running this command. Even with --force, edit cannot
+convert v1 values or remove obsolete v1 templates.`
 
 	subcmdMeta.Examples = fmt.Sprintf(`# Generate Helm chart from default manifests (dist/install.yaml) to default output (dist/)
   %[1]s edit --plugins=%[2]s
@@ -121,6 +125,70 @@ func (p *editSubcommand) InjectConfig(c config.Config) error {
 	return nil
 }
 
+// helmConfigKey selects the same PROJECT entry for validation and saving.
+// The CLI temporarily adds the requested key to the chain during edit. A
+// direct edit may therefore hide the bundle that originally recorded Helm.
+func helmConfigKey(cfg *cfgv3.Cfg) (string, error) {
+	active := plugin.GetPluginKeyForConfig(cfg.GetPluginChain(), Plugin{})
+	if _, ok := cfg.Plugins[active]; ok {
+		return active, nil
+	}
+	canonical := plugin.KeyFor(Plugin{})
+	if _, ok := cfg.Plugins[canonical]; ok {
+		return canonical, nil
+	}
+	if active != canonical {
+		return active, nil
+	}
+
+	// Never guess which bundle to modify when several match.
+	for key := range cfg.Plugins {
+		if plugin.GetPluginKeyForConfig([]string{key}, Plugin{}) != key {
+			continue
+		}
+		// A plugin with the same short name can have an unrelated schema.
+		var saved pluginConfig
+		if err := cfg.DecodePluginConfig(key, &saved); err != nil || saved == (pluginConfig{}) {
+			continue
+		}
+		if active != canonical {
+			return "", errors.New("multiple Helm v2 entries in PROJECT. Run edit with the intended bundle")
+		}
+		active = key
+	}
+	return active, nil
+}
+
+// PreScaffold checks the Helm version before make or the chart scaffolder writes any files.
+// Even --force leaves obsolete v1 templates that cannot render with v2 values.
+// TODO: Remove this compatibility check when Kubebuilder 5.x is released.
+func (p *editSubcommand) PreScaffold(machinery.Filesystem) error {
+	cfg, ok := p.config.(*cfgv3.Cfg)
+	if !ok {
+		p.configKey = plugin.GetPluginKeyForConfig(p.config.GetPluginChain(), Plugin{})
+		return nil
+	}
+
+	key, err := helmConfigKey(cfg)
+	if err != nil {
+		return err
+	}
+	p.configKey = key
+	if _, v1 := cfg.Plugins[v1AlphaPluginKey]; !v1 {
+		return nil
+	}
+	if _, v2 := cfg.Plugins[key]; !v2 {
+		return errors.New("helm/v1-alpha is no longer supported. Migrate your chart to helm/v2-alpha " +
+			"before running edit. See https://book.kubebuilder.io/migration/helm")
+	}
+
+	// Kubebuilder v4.10 and v4.11 recorded v2 without removing v1. Keep the
+	// existing v2 configuration. The CLI saves PROJECT only if scaffolding succeeds.
+	slog.Warn("removing the obsolete helm/v1-alpha entry from PROJECT because this project already uses helm/v2-alpha")
+	delete(cfg.Plugins, v1AlphaPluginKey)
+	return nil
+}
+
 func (p *editSubcommand) Scaffold(fs machinery.Filesystem) error {
 	// If using default manifests file, ensure it exists by running make build-installer
 	if p.manifestsFile == DefaultManifestsFile {
@@ -136,46 +204,22 @@ func (p *editSubcommand) Scaffold(fs machinery.Filesystem) error {
 		return fmt.Errorf("error scaffolding Helm chart: %w", err)
 	}
 
-	// Remove deprecated v1-alpha plugin entry from PROJECT file
-	// This must happen in Scaffold (before config is saved) to be persisted
-	p.removeV1AlphaPluginEntry()
-
-	// Save plugin config to PROJECT file
-	key := plugin.GetPluginKeyForConfig(p.config.GetPluginChain(), Plugin{})
-	canonicalKey := plugin.KeyFor(Plugin{})
-	cfg := pluginConfig{}
-	isFirstRun := false
-	if err = p.config.DecodePluginConfig(key, &cfg); err != nil {
-		switch {
-		case errors.As(err, &config.UnsupportedFieldError{}):
-			// Config version doesn't support plugin metadata
-			return nil
-		case errors.As(err, &config.PluginKeyNotFoundError{}):
-			// This is the first time the plugin is run
-			isFirstRun = true
-			if key != canonicalKey {
-				if err2 := p.config.DecodePluginConfig(canonicalKey, &cfg); err2 != nil {
-					if errors.As(err2, &config.UnsupportedFieldError{}) {
-						return nil
-					}
-					if !errors.As(err2, &config.PluginKeyNotFoundError{}) {
-						return fmt.Errorf("error decoding plugin configuration: %w", err2)
-					}
-				} else {
-					// Found config under canonical key, not first run
-					isFirstRun = false
-				}
-			}
-		default:
-			return fmt.Errorf("error decoding plugin configuration: %w", err)
-		}
+	// Update only Helm's paths. A bundle may store additional settings here.
+	var cfg map[string]any
+	err = p.config.DecodePluginConfig(p.configKey, &cfg)
+	isFirstRun := errors.As(err, &config.PluginKeyNotFoundError{})
+	if errors.As(err, &config.UnsupportedFieldError{}) {
+		return nil
 	}
-
-	// Update configuration with current parameters
-	cfg.ManifestsFile = p.manifestsFile
-	cfg.OutputDir = p.outputDir
-
-	if err = p.config.EncodePluginConfig(key, cfg); err != nil {
+	if err != nil && !isFirstRun {
+		return fmt.Errorf("error decoding plugin configuration: %w", err)
+	}
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	cfg["manifests"] = p.manifestsFile
+	cfg["output"] = p.outputDir
+	if err = p.config.EncodePluginConfig(p.configKey, cfg); err != nil {
 		return fmt.Errorf("error encoding plugin configuration: %w", err)
 	}
 
@@ -357,24 +401,4 @@ helm-rollback: helm ## Rollback to previous Helm release.
 
 func helmMakefileTemplate(namespace, release, outputDir string) string {
 	return fmt.Sprintf(helmMakefileTemplateFormat, namespace, release, outputDir)
-}
-
-// removeV1AlphaPluginEntry removes the deprecated helm.kubebuilder.io/v1-alpha plugin entry.
-// This must be called from Scaffold (before config is saved) for changes to be persisted.
-func (p *editSubcommand) removeV1AlphaPluginEntry() {
-	// Only attempt to remove if using v3 config (which supports plugin configs)
-	cfg, ok := p.config.(*cfgv3.Cfg)
-	if !ok {
-		return
-	}
-
-	// Check if v1-alpha plugin entry exists
-	if cfg.Plugins == nil {
-		return
-	}
-
-	if _, exists := cfg.Plugins[v1AlphaPluginKey]; exists {
-		delete(cfg.Plugins, v1AlphaPluginKey)
-		slog.Info("removed deprecated v1-alpha plugin entry")
-	}
 }
