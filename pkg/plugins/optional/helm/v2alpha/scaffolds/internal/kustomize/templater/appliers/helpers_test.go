@@ -47,6 +47,18 @@ const (
 	managerVal    = "manager"
 )
 
+var _ = Describe("withBlockScalarsHidden", func() {
+	DescribeTable("preserves placeholder-shaped user content",
+		func(yamlContent string) {
+			Expect(withBlockScalarsHidden(yamlContent, func(s string) string { return s })).To(Equal(yamlContent))
+		},
+		Entry("a placeholder-shaped line inside a block scalar",
+			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\ndata:\n  script: |\n    __kubebuilder_hidden_line_0__\n    echo hello\n"),
+		Entry("placeholder-shaped scalar values",
+			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\ndata:\n  marker: __kubebuilder_hidden_line_999__\n  script: |\n    echo __kubebuilder_hidden_line_0__\n"),
+	)
+})
+
 var _ = Describe("blockScalarLines", func() {
 	DescribeTable("marks the text lines of multi-line values",
 		func(yamlContent string, want []bool) {

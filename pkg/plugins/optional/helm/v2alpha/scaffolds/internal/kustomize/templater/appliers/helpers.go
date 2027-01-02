@@ -114,13 +114,14 @@ func blockScalarLines(lines []string) []bool {
 // withBlockScalarsHidden runs transform on yamlContent with each line of a multi-line value replaced
 // by a placeholder at the same indent, and puts the lines back in the result.
 func withBlockScalarsHidden(yamlContent string, transform func(string) string) string {
+	prefix := hiddenLinePrefix(yamlContent)
 	lines := strings.Split(yamlContent, "\n")
 	inBlockScalar := blockScalarLines(lines)
 	var hidden []string
 	for i, line := range lines {
 		if inBlockScalar[i] && strings.TrimSpace(line) != "" {
 			indent, _ := LeadingWhitespace(line)
-			lines[i] = indent + "__kubebuilder_hidden_line_" + strconv.Itoa(len(hidden)) + "__"
+			lines[i] = indent + prefix + strconv.Itoa(len(hidden)) + "__"
 			hidden = append(hidden, line)
 		}
 	}
@@ -134,7 +135,21 @@ func withBlockScalarsHidden(yamlContent string, transform func(string) string) s
 }
 
 // hiddenLineRegex matches a placeholder of withBlockScalarsHidden, with its indent.
-var hiddenLineRegex = regexp.MustCompile(`(?m)^[ \t]*__kubebuilder_hidden_line_(\d+)__$`)
+const hiddenLinePlaceholderPrefix = "__kubebuilder_hidden_line_"
+
+// hiddenLinePrefix returns a placeholder prefix that does not occur in
+// content, so user content cannot collide with a generated placeholder.
+func hiddenLinePrefix(content string) string {
+	prefix := hiddenLinePlaceholderPrefix
+	for strings.Contains(content, prefix) {
+		prefix = "_" + prefix
+	}
+	return prefix
+}
+
+func hiddenLineRegexFor(prefix string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^[ \t]*` + regexp.QuoteMeta(prefix) + `(\d+)__$`)
+}
 
 // IsManagerDeployment reports whether resource is the controller-manager Deployment.
 // Annotation is not checked — any extra Deployment may carry it, causing false positives.
