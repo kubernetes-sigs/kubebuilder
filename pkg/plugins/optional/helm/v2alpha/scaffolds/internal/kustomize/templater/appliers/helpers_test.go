@@ -68,6 +68,14 @@ var _ = Describe("blockScalarLines", func() {
 	)
 })
 
+var _ = Describe("withBlockScalarsHidden", func() {
+	It("does not restore a placeholder-like line from the input", func() {
+		content := "data: |\n  __kubebuilder_hidden_line_0__\n  text\nother: value"
+		out := withBlockScalarsHidden(content, func(s string) string { return s })
+		Expect(out).To(Equal(content))
+	})
+})
+
 var _ = Describe("FindManagerContainerRange", func() {
 	// kustomize quotes a container name that YAML reads as a number, so the annotation and the name
 	// match only once both are decoded.
