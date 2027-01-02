@@ -29,10 +29,10 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -632,7 +632,7 @@ func labelsForBusybox(name string) map[string]string {
 	}
 }
 
-// labelsWithVersionForBusybox returns the selector labels and, when the image has a tag, the version label
+// labelsWithVersionForBusybox adds the image tag to the Pod labels only when it is a valid label value.
 func labelsWithVersionForBusybox(name, image string) map[string]string {
 	labels := labelsForBusybox(name)
 	if version, ok := versionLabelForBusybox(image); ok {
@@ -645,18 +645,11 @@ func labelsWithVersionForBusybox(name, image string) map[string]string {
 // as example.com/image, or when the tag is not a valid label value.
 // More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
 func versionLabelForBusybox(image string) (string, bool) {
-	// Remove the digest, such as @sha256:<digest>
-	if i := strings.LastIndex(image, "@"); i >= 0 {
-		image = image[:i]
-	}
-	// The tag is after the last ":" of the image name. In example.com:5000/image, 5000 is a port.
-	name := image[strings.LastIndex(image, "/")+1:]
-	i := strings.LastIndex(name, ":")
-	if i < 0 {
-		return "", false
-	}
-	tag := name[i+1:]
-	if tag == "" || len(validation.IsValidLabelValue(tag)) > 0 {
+	// Ignore the digest and look for a tag only in the last path component, after any registry port.
+	name, _, _ := strings.Cut(image, "@")
+	last := strings.LastIndex(name, "/") + 1
+	_, tag, _ := strings.Cut(name[last:], ":")
+	if tag == "" || len(content.IsLabelValue(tag)) > 0 {
 		return "", false
 	}
 	return tag, true

@@ -125,9 +125,11 @@ var _ = Describe("createAPISubcommand", func() {
 
 					Expect(subCmd.PreScaffold(fs)).To(Succeed())
 				},
-				Entry("image with a tag", "memcached:1.6.26-alpine"),
+				Entry("image with a tag", "memcached:1.6.26-alpine3.19"),
 				Entry("registry with a port and a tag", "localhost:5000/memcached:1.6"),
 				Entry("image with a tag and a digest", "memcached:1.6@sha256:"+strings.Repeat("a", 64)),
+				Entry("registry with a port, a tag and a digest",
+					"localhost:5000/team/busybox:v1_rc1@sha256:"+strings.Repeat("a", 64)),
 				Entry("image without a tag", "memcached"),
 				Entry("registry with a port and no tag", "localhost:5000/memcached"),
 				Entry("image with only a digest", "memcached@sha256:"+strings.Repeat("a", 64)),
@@ -138,6 +140,7 @@ var _ = Describe("createAPISubcommand", func() {
 				Entry("registry host in uppercase, with a port", "REGISTRY.example.com:5000/memcached:1.6"),
 				Entry("image in a nested path with a tag", "ghcr.io/org/team/memcached:1.6"),
 				Entry("tag that is not a valid label value", "memcached:_dev"),
+				Entry("tag ending with a hyphen", "busybox:dev-"),
 				Entry("tag that is not a valid label value, with a digest",
 					"memcached:_dev@sha256:"+strings.Repeat("a", 64)),
 				Entry("tag longer than a label value", "memcached:"+strings.Repeat("a", 64)),
@@ -165,6 +168,7 @@ var _ = Describe("createAPISubcommand", func() {
 				Entry("tag longer than 128 characters", "memcached:"+strings.Repeat("a", 129)),
 				Entry("image with 2 tags", "memcached:memcached:1.6"),
 				Entry("registry with a port and an image with 2 tags", "localhost:5000/memcached:memcached:1.6"),
+				Entry("image with 2 tags and a digest", "busybox:dev:v2@sha256:"+strings.Repeat("a", 64)),
 				Entry("empty digest", "memcached@"),
 				Entry("tag and an empty digest", "memcached:1.6@"),
 				Entry("digest with no value", "memcached@sha256"),

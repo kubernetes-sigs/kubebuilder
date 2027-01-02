@@ -985,24 +985,32 @@ var _ = Describe("Memcached controller", func() {
 	// The Pods have the version label only when the image has a tag that is a valid label value
 	DescribeTable("should use the tag of the image as the version label",
 		func(image, tag string) {
-			version, found := versionLabelForMemcached(image)
-			Expect(found).To(BeTrue())
-			Expect(version).To(Equal(tag))
+			labels := labelsWithVersionForMemcached("sample", image)
+			Expect(labels).To(HaveKeyWithValue("app.kubernetes.io/version", tag))
 		},
 		Entry("image with a tag", "example.com/image:test", "test"),
+		Entry("tag with dots and a hyphen", "memcached:1.6.26-alpine3.19", "1.6.26-alpine3.19"),
 		Entry("image with a tag and a digest", "example.com/image:test@sha256:"+strings.Repeat("a", 64), "test"),
 		Entry("registry with a port and a tag", "example.com:5000/image:test", "test"),
+		Entry("registry with a port, a tag and a digest",
+			"localhost:5000/team/busybox:v1_rc1@sha256:"+strings.Repeat("a", 64), "v1_rc1"),
+		Entry("tag of 63 characters", "busybox:"+strings.Repeat("a", 63), strings.Repeat("a", 63)),
 	)
 
-	DescribeTable("should find no version label",
+	DescribeTable("should keep only the selector labels",
 		func(image string) {
-			_, found := versionLabelForMemcached(image)
-			Expect(found).To(BeFalse())
+			labels := labelsWithVersionForMemcached("sample", image)
+			Expect(labels).To(Equal(labelsForMemcached("sample")))
 		},
+		Entry("bare image name", "busybox"),
 		Entry("image without a tag", "example.com/image"),
 		Entry("image with only a digest", "example.com/image@sha256:"+strings.Repeat("a", 64)),
-		Entry("registry with a port and no tag", "example.com:5000/image"),
-		Entry("tag that is not a valid label value", "example.com/image:_dev"),
+		Entry("registry with a port and no tag", "localhost:5000/busybox"),
+		Entry("registry with a port and only a digest", "localhost:5000/busybox@sha256:"+strings.Repeat("a", 64)),
+		Entry("empty tag", "busybox:"),
+		Entry("tag starting with an underscore", "busybox:_dev"),
+		Entry("tag ending with a hyphen", "busybox:dev-"),
+		Entry("tag containing a colon", "busybox:dev:v2"),
 		Entry("tag longer than 63 characters", "example.com/image:"+strings.Repeat("a", 64)),
 	)
 })
