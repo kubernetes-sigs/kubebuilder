@@ -901,6 +901,9 @@ func templateBasicWithStatement(
 		pKeyInit := false
 		currIndent := 0
 		for i := range len(lines) {
+			if strings.TrimSpace(lines[i]) == "" {
+				continue
+			}
 			_, lineIndent := LeadingWhitespace(lines[i])
 			if pKeyInit && lineIndent <= currIndent {
 				return yamlContent
@@ -916,6 +919,9 @@ func templateBasicWithStatement(
 				end = start
 				break
 			}
+		}
+		if pKeyIdx < len(pKeyParts) {
+			return yamlContent
 		}
 		_, indentLen = LeadingWhitespace(lines[start])
 	} else {
