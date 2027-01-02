@@ -263,6 +263,16 @@ the manager:
   With `certManager.enabled=true`, cert-manager issues the TLS certificate.
 - `false`: the endpoint and the ServiceMonitor use HTTP, without authentication.
 
+The plugin looks for a Service in the manager's namespace that selects the manager pods and
+forwards traffic to the port in `--metrics-bind-address`. If several Services match, it prefers
+the scaffolded `controller-manager-metrics-service` with your project's name prefix. Otherwise,
+it uses the first matching Service in the Kustomize output.
+
+If no Service matches, for example when the manager omits `--metrics-bind-address`, the plugin
+looks for the scaffolded name, then the first name ending in `-metrics-service`. The chart applies
+the metrics values to the selected Service and uses its DNS name for the metrics certificate and
+the ServiceMonitor's TLS server name.
+
 ### Webhook port
 
 Use `webhook.enabled` to turn the webhook server on or off. Set `webhook.port` to change

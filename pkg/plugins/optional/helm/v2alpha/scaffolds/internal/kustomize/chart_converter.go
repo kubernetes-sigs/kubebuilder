@@ -19,7 +19,6 @@ package kustomize
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -36,7 +35,11 @@ type ChartConverter struct {
 	resources      *ParsedResources
 	detectedPrefix string
 	chartName      string
-	outputDir      string
+	// metricsService is the metrics Service of the manager in config/, or nil.
+	metricsService *unstructured.Unstructured
+	// metricsHost is the name of the metrics Service of the manager as the chart renders it.
+	metricsHost string
+	outputDir   string
 
 	categorizer *ResourceCategorizer
 	templater   *templater.Templater
@@ -50,6 +53,9 @@ func NewChartConverter(
 ) *ChartConverter {
 	categorizer := NewResourceCategorizer(resources)
 	t := templater.NewTemplater(detectedPrefix, chartName, managerNamespace, roleNamespaces)
+	// One Service is the metrics Service, for the directory, the condition, the ports and the names.
+	metricsServiceName := common.ScaffoldedMetricsServiceName(detectedPrefix)
+	var metricsService *unstructured.Unstructured
 	if resources != nil {
 		t.SetPodSelectors(slices.Concat(
 			resources.Services, resources.ExtraDeployments, resources.NetworkPolicies, resources.Other))
@@ -64,6 +70,13 @@ func NewChartConverter(
 		if resources.ServiceAccount != nil || len(resources.ExtraServiceAccounts) > 0 {
 			t.SetManagerServiceAccount(managerAccount)
 		}
+		if service := extractor.FindMetricsService(
+			resources.Services, resources.Deployment, detectedPrefix); service != nil {
+			metricsService = service
+			metricsServiceName = service.GetName()
+			categorizer.SetMetricsService(service)
+			t.SetMetricsService(metricsServiceName, service.GetNamespace())
+		}
 	}
 	chartGenerator := NewChartGenerator(t, detectedPrefix)
 
@@ -71,6 +84,8 @@ func NewChartConverter(
 		resources:      resources,
 		detectedPrefix: detectedPrefix,
 		chartName:      chartName,
+		metricsService: metricsService,
+		metricsHost:    appliers.MetricsServiceHost(detectedPrefix, chartName, metricsServiceName),
 		outputDir:      outputDir,
 		categorizer:    categorizer,
 		templater:      t,
@@ -134,17 +149,13 @@ func (c *ChartConverter) managerEnvReferences() map[string]string {
 	return references
 }
 
-// MetricsService returns the name of the metrics Service and the selector lines that find it. It
-// returns defaultName and false when config/ has no metrics Service.
-func (c *ChartConverter) MetricsService(defaultName string) (string, []string, bool) {
-	if c.resources == nil {
-		return defaultName, nil, false
+// MetricsService returns the name of the metrics Service of the manager in config/ and the selector
+// lines that find it. It returns false when config/ has none.
+func (c *ChartConverter) MetricsService() (string, []string, bool) {
+	if c.metricsService == nil {
+		return "", nil, false
 	}
-	service := findMetricsService(c.resources.Services)
-	if service == nil {
-		return defaultName, nil, false
-	}
-	return service.GetName(), c.metricsServiceSelector(service), true
+	return c.metricsService.GetName(), c.metricsServiceSelector(c.metricsService), true
 }
 
 // metricsServiceSelector returns the rendered labels that select the metrics Service, or nil when
@@ -158,6 +169,12 @@ func (c *ChartConverter) metricsServiceSelector(service *unstructured.Unstructur
 		labels = map[string]string{common.LabelAppName: name, common.LabelControlPlane: controlPlane}
 	}
 	return c.templater.RenderLabels(labels, service)
+}
+
+// MetricsServiceHost returns the name of the metrics Service of the manager as the chart renders
+// it, which is the name of the one Kubebuilder scaffolds when config/ has none.
+func (c *ChartConverter) MetricsServiceHost() string {
+	return c.metricsHost
 }
 
 // GetChartBuilders converts resources to machinery.Builders for chart template files.
@@ -276,14 +293,4 @@ func convertValuesConfigToMap(vc extractor.ValuesConfig) map[string]any {
 	}
 
 	return config
-}
-
-// findMetricsService returns the first Service whose name ends in -metrics-service, or nil.
-func findMetricsService(services []*unstructured.Unstructured) *unstructured.Unstructured {
-	for _, service := range services {
-		if strings.HasSuffix(service.GetName(), "-metrics-service") {
-			return service
-		}
-	}
-	return nil
 }
