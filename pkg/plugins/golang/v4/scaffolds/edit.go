@@ -17,6 +17,7 @@ limitations under the License.
 package scaffolds
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	log "log/slog"
@@ -244,6 +245,43 @@ func (s *editScaffolder) updateBoilerplate() error {
 
 	log.Info("License header updated successfully", "path", hack.DefaultBoilerplatePath)
 	s.updateMakefileHeaderFile(hack.DefaultBoilerplatePath)
+	return s.fillYearForOldMakefile()
+}
+
+var (
+	makefileYearVariable = regexp.MustCompile(`(?m)^ *(?:(?:export|override)[ \t]+)*YEAR[ \t]*[:?+]*=`)
+	makefileObjectArgs   = regexp.MustCompile(`(?m)^[ \t]*(?:[^#\s].*)?\bobject:(\S*headerFile=\S+)`)
+)
+
+// fillYearForOldMakefile writes the current year into the boilerplate. Makefiles from before
+// v4.14 have no YEAR, so the year would be blank in the generated files.
+func (s *editScaffolder) fillYearForOldMakefile() error {
+	makefile, err := os.ReadFile("Makefile")
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Warn("unable to read the Makefile to check the license year", "error", err)
+		}
+		return nil
+	}
+	args := makefileObjectArgs.FindSubmatch(makefile)
+	if args == nil {
+		return nil
+	}
+	hasYear := bytes.Contains(args[1], []byte("year="))
+	if bytes.Contains(args[1], []byte("year=$(YEAR)")) {
+		hasYear = makefileYearVariable.Match(makefile)
+	}
+	if hasYear {
+		return nil
+	}
+	boilerplate, err := afero.ReadFile(s.fs.FS, hack.DefaultBoilerplatePath)
+	if err != nil {
+		return fmt.Errorf("failed to read boilerplate: %w", err)
+	}
+	filled := machinery.SubstituteYear(string(boilerplate))
+	if err := afero.WriteFile(s.fs.FS, hack.DefaultBoilerplatePath, []byte(filled), 0o644); err != nil {
+		return fmt.Errorf("failed to write boilerplate: %w", err)
+	}
 	return nil
 }
 
