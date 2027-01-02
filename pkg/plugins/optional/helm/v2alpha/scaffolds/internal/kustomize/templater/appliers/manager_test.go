@@ -67,4 +67,30 @@ spec:
 		Expect(result).To(ContainSubstring(runbook))
 		Expect(result).To(ContainSubstring("  replicas: {{ .Values.manager.replicas }}\n"))
 	})
+
+	DescribeTable("templates the pod scheduling fields when a pod annotation has an empty line",
+		func(note string) {
+			result := TemplateDeploymentFields("test-project", "test-project", "manager", `spec:
+  template:
+    metadata:
+      annotations:
+`+note+`    spec:
+      containers:
+      - name: manager
+`)
+
+			Expect(result).To(ContainSubstring(note))
+			for _, field := range []string{"nodeSelector", "affinity", "tolerations", "topologySpreadConstraints"} {
+				Expect(result).To(ContainSubstring("{{- with .Values.manager." + field + " }}\n      " + field + ":"))
+			}
+		},
+		Entry("an empty line between two paragraphs", "        note: |\n          a\n\n          b\n"),
+		Entry("a |+ value that ends with an empty line", "        note: |+\n          a\n\n"),
+	)
+
+	It("leaves a Deployment without a pod spec unchanged", func() {
+		deployment := "spec:\n  template:\n    metadata:\n      name: x\n"
+		Expect(templateBasicWithStatement(deployment, "nodeSelector", "spec.template.spec",
+			".Values.manager.nodeSelector")).To(Equal(deployment))
+	})
 })
