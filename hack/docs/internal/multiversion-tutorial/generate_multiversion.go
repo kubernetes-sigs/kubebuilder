@@ -118,13 +118,12 @@ func (sp *Sample) updateControllerTest() {
 func (sp *Sample) updateCronjobV1ForConversion() {
 	path := "internal/webhook/v1/cronjob_webhook.go"
 	err := pluginutil.ReplaceInFile(filepath.Join(sp.ctx.Dir, path),
-		"Then, we set up the webhook with the manager.",
+		"Next, we register the webhook with the manager.",
 		`This setup doubles as setup for our conversion webhooks: as long as our
 types implement the
 [Hub](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/conversion?tab=doc#Hub) and
 [Convertible](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/conversion?tab=doc#Convertible)
-interfaces, a conversion webhook will be registered.
-`)
+interfaces, a conversion webhook will be registered.`)
 	hackutils.CheckError("manager fix doc comment", err)
 
 	err = pluginutil.ReplaceInFile(filepath.Join(sp.ctx.Dir, "internal/webhook/v1/cronjob_webhook.go"),

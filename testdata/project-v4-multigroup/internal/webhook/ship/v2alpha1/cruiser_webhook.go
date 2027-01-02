@@ -26,10 +26,6 @@ import (
 	shipv2alpha1 "sigs.k8s.io/kubebuilder/testdata/project-v4-multigroup/api/ship/v2alpha1"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var cruiserlog = logf.Log.WithName("cruiser-resource")
-
 // SetupCruiserWebhookWithManager registers the webhook for Cruiser in the manager.
 func SetupCruiserWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &shipv2alpha1.Cruiser{}).
@@ -53,8 +49,8 @@ type CruiserValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type Cruiser.
-func (v *CruiserValidator) ValidateCreate(_ context.Context, obj *shipv2alpha1.Cruiser) (admission.Warnings, error) {
-	cruiserlog.Info("Validation for Cruiser upon creation", "name", obj.GetName())
+func (v *CruiserValidator) ValidateCreate(ctx context.Context, obj *shipv2alpha1.Cruiser) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("cruiser-resource").Info("Validation for Cruiser upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -62,8 +58,8 @@ func (v *CruiserValidator) ValidateCreate(_ context.Context, obj *shipv2alpha1.C
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type Cruiser.
-func (v *CruiserValidator) ValidateUpdate(_ context.Context, oldObj, newObj *shipv2alpha1.Cruiser) (admission.Warnings, error) {
-	cruiserlog.Info("Validation for Cruiser upon update", "name", newObj.GetName())
+func (v *CruiserValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *shipv2alpha1.Cruiser) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("cruiser-resource").Info("Validation for Cruiser upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -71,8 +67,8 @@ func (v *CruiserValidator) ValidateUpdate(_ context.Context, oldObj, newObj *shi
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type Cruiser.
-func (v *CruiserValidator) ValidateDelete(_ context.Context, obj *shipv2alpha1.Cruiser) (admission.Warnings, error) {
-	cruiserlog.Info("Validation for Cruiser upon deletion", "name", obj.GetName())
+func (v *CruiserValidator) ValidateDelete(ctx context.Context, obj *shipv2alpha1.Cruiser) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("cruiser-resource").Info("Validation for Cruiser upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

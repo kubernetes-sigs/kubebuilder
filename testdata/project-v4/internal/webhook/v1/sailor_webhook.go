@@ -27,10 +27,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var sailorlog = logf.Log.WithName("sailor-resource")
-
 // SetupSailorWebhookWithManager registers the webhook for Sailor in the manager.
 func SetupSailorWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &crewv1.Sailor{}).
@@ -55,8 +51,8 @@ type SailorDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind Sailor.
-func (d *SailorDefaulter) Default(_ context.Context, obj *crewv1.Sailor) error {
-	sailorlog.Info("Defaulting for Sailor", "name", obj.GetName())
+func (d *SailorDefaulter) Default(ctx context.Context, obj *crewv1.Sailor) error {
+	logf.FromContext(ctx).WithName("sailor-resource").Info("Defaulting for Sailor")
 
 	// TODO(user): fill in your defaulting logic.
 
@@ -77,8 +73,8 @@ type SailorValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type Sailor.
-func (v *SailorValidator) ValidateCreate(_ context.Context, obj *crewv1.Sailor) (admission.Warnings, error) {
-	sailorlog.Info("Validation for Sailor upon creation", "name", obj.GetName())
+func (v *SailorValidator) ValidateCreate(ctx context.Context, obj *crewv1.Sailor) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("sailor-resource").Info("Validation for Sailor upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -86,8 +82,8 @@ func (v *SailorValidator) ValidateCreate(_ context.Context, obj *crewv1.Sailor) 
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type Sailor.
-func (v *SailorValidator) ValidateUpdate(_ context.Context, oldObj, newObj *crewv1.Sailor) (admission.Warnings, error) {
-	sailorlog.Info("Validation for Sailor upon update", "name", newObj.GetName())
+func (v *SailorValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *crewv1.Sailor) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("sailor-resource").Info("Validation for Sailor upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -95,8 +91,8 @@ func (v *SailorValidator) ValidateUpdate(_ context.Context, oldObj, newObj *crew
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type Sailor.
-func (v *SailorValidator) ValidateDelete(_ context.Context, obj *crewv1.Sailor) (admission.Warnings, error) {
-	sailorlog.Info("Validation for Sailor upon deletion", "name", obj.GetName())
+func (v *SailorValidator) ValidateDelete(ctx context.Context, obj *crewv1.Sailor) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("sailor-resource").Info("Validation for Sailor upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

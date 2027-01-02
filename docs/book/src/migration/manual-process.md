@@ -435,13 +435,20 @@ Keep one storage marker for the resource. Implement both conversion methods on e
 See the [Multi-Version Tutorial][multiversion-tutorial] for comprehensive guidance on implementing the conversion logic.
 
 <aside class="note" role="note">
-<p class="note-title"> Forget a type of webhook ? </p>
+<p class="note-title">Adding a missing webhook type</p>
 
-If you forget a webhook type, use `--force` to re-run the command:
+If the resource already has a validation webhook, add defaulting with only the missing flag.
+Using `--force` can overwrite your custom webhook code and tests.
 
 ```bash
-kubebuilder create webhook --group batch --version v1 --kind CronJob --defaulting --force
+kubebuilder create webhook --group batch --version v1 --kind CronJob --defaulting
 ```
+
+If you customized `SetupCronJobWebhookWithManager`, check the registration after
+running the command. When `.Complete()` shares a line with another call, the
+updater can add the handler without registering it. If needed, add
+`WithDefaulter(&CronJobDefaulter{})` before `Complete()`. For validation, use
+`WithValidator(&CronJobValidator{})`.
 </aside>
 
 <aside class="note" role="note">
@@ -568,8 +575,8 @@ Webhooks have changed location between Kubebuilder versions. Be aware of the pat
 <aside class="note" role="note">
 <p class="note-title">Important</p>
 
-Even if the webhook file is in a different location, the implementation logic remains largely the same.
-Copy the method implementations, not just the entire file.
+Keep the new method signatures and port the logic from your backup.
+Use `logf.FromContext(ctx)` in admission handlers so log entries include the request details.
 
 </aside>
 

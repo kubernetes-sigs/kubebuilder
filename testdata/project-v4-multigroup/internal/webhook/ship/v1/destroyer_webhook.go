@@ -25,10 +25,6 @@ import (
 	shipv1 "sigs.k8s.io/kubebuilder/testdata/project-v4-multigroup/api/ship/v1"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var destroyerlog = logf.Log.WithName("destroyer-resource")
-
 // SetupDestroyerWebhookWithManager registers the webhook for Destroyer in the manager.
 func SetupDestroyerWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &shipv1.Destroyer{}).
@@ -50,8 +46,8 @@ type DestroyerDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind Destroyer.
-func (d *DestroyerDefaulter) Default(_ context.Context, obj *shipv1.Destroyer) error {
-	destroyerlog.Info("Defaulting for Destroyer", "name", obj.GetName())
+func (d *DestroyerDefaulter) Default(ctx context.Context, obj *shipv1.Destroyer) error {
+	logf.FromContext(ctx).WithName("destroyer-resource").Info("Defaulting for Destroyer")
 
 	// TODO(user): fill in your defaulting logic.
 

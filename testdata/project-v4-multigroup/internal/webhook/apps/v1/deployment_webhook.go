@@ -26,10 +26,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var deploymentlog = logf.Log.WithName("deployment-resource")
-
 // SetupDeploymentWebhookWithManager registers the webhook for Deployment in the manager.
 func SetupDeploymentWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &appsv1.Deployment{}).
@@ -52,8 +48,8 @@ type DeploymentDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind Deployment.
-func (d *DeploymentDefaulter) Default(_ context.Context, obj *appsv1.Deployment) error {
-	deploymentlog.Info("Defaulting for Deployment", "name", obj.GetName())
+func (d *DeploymentDefaulter) Default(ctx context.Context, obj *appsv1.Deployment) error {
+	logf.FromContext(ctx).WithName("deployment-resource").Info("Defaulting for Deployment")
 
 	// TODO(user): fill in your defaulting logic.
 
@@ -74,8 +70,8 @@ type DeploymentValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type Deployment.
-func (v *DeploymentValidator) ValidateCreate(_ context.Context, obj *appsv1.Deployment) (admission.Warnings, error) {
-	deploymentlog.Info("Validation for Deployment upon creation", "name", obj.GetName())
+func (v *DeploymentValidator) ValidateCreate(ctx context.Context, obj *appsv1.Deployment) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("deployment-resource").Info("Validation for Deployment upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -83,8 +79,8 @@ func (v *DeploymentValidator) ValidateCreate(_ context.Context, obj *appsv1.Depl
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type Deployment.
-func (v *DeploymentValidator) ValidateUpdate(_ context.Context, oldObj, newObj *appsv1.Deployment) (admission.Warnings, error) {
-	deploymentlog.Info("Validation for Deployment upon update", "name", newObj.GetName())
+func (v *DeploymentValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *appsv1.Deployment) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("deployment-resource").Info("Validation for Deployment upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -92,8 +88,8 @@ func (v *DeploymentValidator) ValidateUpdate(_ context.Context, oldObj, newObj *
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type Deployment.
-func (v *DeploymentValidator) ValidateDelete(_ context.Context, obj *appsv1.Deployment) (admission.Warnings, error) {
-	deploymentlog.Info("Validation for Deployment upon deletion", "name", obj.GetName())
+func (v *DeploymentValidator) ValidateDelete(ctx context.Context, obj *appsv1.Deployment) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("deployment-resource").Info("Validation for Deployment upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

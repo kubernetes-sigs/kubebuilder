@@ -169,16 +169,17 @@ PORT CUSTOM CODE (in this order):
 
    Detect pattern by reading backup file:
    - Has "func (r *<Kind>) Default() {": OLD pattern (needs adaptation)
-   - Has "func (d *<Kind>Defaulter) Default(ctx": NEW pattern (direct copy)
+   - Has "func (d *<Kind>Defaulter) Default(ctx": NEW pattern (merge custom logic into the new methods)
 
    IF OLD pattern - ADAPT:
    - Default(): Paste the logic into <Kind>Defaulter.Default() in place of the TODO, change 'r.' to 'obj.'
    - Validate*(): Paste the logic into the matching <Kind>Validator method in place of the TODO, change 'r.' to 'obj.' (in ValidateUpdate, 'newObj.', and the old object to 'oldObj.'), make each return match (admission.Warnings, error)
-   - Conversion: Copy Hub/ConvertTo/ConvertFrom directly (no change needed)
 
-   IF NEW pattern - DIRECT COPY:
-   - Copy Defaulter/Validator structs and all methods
-   - Copy helper functions and imports
+   For both patterns:
+   - Preserve custom fields, helpers and imports. Use logf.FromContext(ctx) in admission handlers.
+   - Keep the hub and storage version. Verify the CRD has exactly one storage version.
+   - Use a consistent receiver on the spoke. ConvertTo writes to the hub.
+     ConvertFrom writes to the spoke. Test both directions.
 
    After each: go mod tidy && make manifests && make build
 
