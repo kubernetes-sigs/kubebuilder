@@ -1495,19 +1495,14 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 		})
 	})
 
-	Context("Webhook server toggle (rendered)", func() {
-		// managerContainerArgs returns the manager container args from the rendered Deployment.
-		managerContainerArgs := func(rendered string) []string {
-			var args []string
-			for _, line := range strings.Split(rendered, "\n") {
-				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "- --") {
-					args = append(args, strings.TrimPrefix(trimmed, "- "))
-				}
-			}
-			return args
-		}
+	renderedManagerArgs := func(rendered string) []string {
+		GinkgoHelper()
+		args, err := renderedContainerArgs(rendered, "manager")
+		Expect(err).NotTo(HaveOccurred())
+		return args
+	}
 
+	Context("Webhook server toggle (rendered)", func() {
 		// containerPortNames returns every containerPort name declared in the rendered manifests.
 		containerPortNames := func(rendered string) []string {
 			var names []string
@@ -1530,7 +1525,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			rendered := render(createKustomizeWithWebhookServer("test-project"),
 				"--set", "webhook.enabled=false", "--set", "certManager.enabled=false")
 
-			args := managerContainerArgs(rendered)
+			args := renderedManagerArgs(rendered)
 			Expect(args).To(ContainElement("--webhook-port=-1"), "rendered manager args: %v", args)
 			Expect(args).NotTo(ContainElement("--webhook-port=9443"), "rendered manager args: %v", args)
 			Expect(containerPortNames(rendered)).NotTo(ContainElement("webhook-server"))
@@ -1541,7 +1536,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			rendered := render(createKustomizeWithWebhookServer("test-project"),
 				"--set", "webhook.enabled=true", "--set", "webhook.port=9444")
 
-			args := managerContainerArgs(rendered)
+			args := renderedManagerArgs(rendered)
 			Expect(args).To(ContainElement("--webhook-port=9444"), "rendered manager args: %v", args)
 			Expect(args).NotTo(ContainElement("--webhook-port=-1"), "rendered manager args: %v", args)
 			Expect(containerPortNames(rendered)).To(ContainElement("webhook-server"))
@@ -1556,7 +1551,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
         - --leader-elect
 `
 			rendered := render(input, "--set", "webhook.enabled=true")
-			Expect(managerContainerArgs(rendered)).To(ContainElements("--webhook-port=9555", "--leader-elect"))
+			Expect(renderedManagerArgs(rendered)).To(ContainElements("--webhook-port=9555", "--leader-elect"))
 			chart, err := helmChartLoader.LoadDir(filepath.Join(tmpDir, outputDir, "chart"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(chart.Values["manager"]).To(HaveKeyWithValue("args", ConsistOf("--leader-elect")))
@@ -1570,7 +1565,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				args, err := renderedContainerArgs(render(input), "manager")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(args).To(ContainElement("--webhook-port=" + value))
-				Expect(managerContainerArgs(render(input, "--set", "webhook.enabled=false"))).
+				Expect(renderedManagerArgs(render(input, "--set", "webhook.enabled=false"))).
 					To(ContainElement("--webhook-port=-1"))
 			},
 			Entry("environment variable", "--webhook-port=$(WEBHOOK_PORT)", "$(WEBHOOK_PORT)"),
@@ -1591,7 +1586,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			).Replace(createKustomizeWithWebhookServer("test-project"))
 			enabled := render(input, "--set", "webhook.port=9555")
 			Expect(enabled).To(ContainSubstring("targetPort: webhook"))
-			Expect(managerContainerArgs(enabled)).To(ContainElement("--webhook-port=9555"))
+			Expect(renderedManagerArgs(enabled)).To(ContainElement("--webhook-port=9555"))
 			Expect(renderedContainer(enabled, "manager")["ports"]).To(ContainElement(And(
 				HaveKeyWithValue("name", "webhook"), HaveKeyWithValue("containerPort", int64(9555)))))
 			disabled, err := templateChart("--set", "webhook.enabled=false")
@@ -1605,7 +1600,7 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 				"containerPort: 9443", "containerPort: 9555",
 			).Replace(createKustomizeWithWebhookServer("test-project"))
 			rendered := render(input)
-			Expect(managerContainerArgs(rendered)).To(ContainElement("--webhook-port=9443"))
+			Expect(renderedManagerArgs(rendered)).To(ContainElement("--webhook-port=9443"))
 			Expect(rendered).To(ContainSubstring("containerPort: 9443"))
 			Expect(rendered).To(ContainSubstring("targetPort: 9443"))
 		})
@@ -1617,20 +1612,20 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			chart, err := helmChartLoader.LoadDir(filepath.Join(tmpDir, outputDir, "chart"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(chart.Values["webhook"]).To(HaveKeyWithValue("enabled", false))
-			Expect(managerContainerArgs(rendered)).To(ContainElement("--webhook-port=-1"))
+			Expect(renderedManagerArgs(rendered)).To(ContainElement("--webhook-port=-1"))
 			Expect(containerPortNames(rendered)).NotTo(ContainElement("webhook-server"))
 			Expect(rendered).NotTo(ContainSubstring("-webhook-service"))
 			Expect(rendered).NotTo(ContainSubstring("kind: ValidatingWebhookConfiguration"))
 
 			portOnly, err := templateChart("--set", "webhook.port=9444,networkPolicy.enabled=true")
 			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", portOnly)
-			Expect(managerContainerArgs(portOnly)).To(ContainElement("--webhook-port=-1"))
+			Expect(renderedManagerArgs(portOnly)).To(ContainElement("--webhook-port=-1"))
 			Expect(portOnly).NotTo(ContainSubstring("-allow-webhook-traffic"))
 
 			enabled, err := templateChart("--set", "webhook.enabled=true,webhook.port=9444,networkPolicy.enabled=true")
 			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", enabled)
-			Expect(managerContainerArgs(enabled)).To(ContainElement("--webhook-port=9444"))
-			Expect(managerContainerArgs(enabled)).NotTo(ContainElement("--webhook-port=-1"))
+			Expect(renderedManagerArgs(enabled)).To(ContainElement("--webhook-port=9444"))
+			Expect(renderedManagerArgs(enabled)).NotTo(ContainElement("--webhook-port=-1"))
 			Expect(enabled).To(ContainSubstring("containerPort: 9444"))
 			Expect(enabled).To(ContainSubstring("targetPort: 9444"))
 			Expect(enabled).To(ContainSubstring("kind: ValidatingWebhookConfiguration"))
@@ -2670,12 +2665,6 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			return out
 		}
 
-		renderedManagerArgs := func(renderedManifest string) []string {
-			managerArgs, err := renderedContainerArgs(renderedManifest, "manager")
-			Expect(err).NotTo(HaveOccurred())
-			return managerArgs
-		}
-
 		It("should render the manager Deployment successfully when manager.args uses the chart's own "+
 			"default values (no values override)", func() {
 			rendered := renderWithManagerArgs("")
@@ -3015,6 +3004,10 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			},
 			Entry("a project that sets no --metrics-secure serves HTTPS", true, httpsProject, nil, true),
 			Entry("a project that sets --metrics-secure=false serves plain HTTP", true, httpProject, nil, false),
+			Entry("a final bare --metrics-secure restores HTTPS",
+				true, append(slices.Clone(httpProject), "--metrics-secure"), nil, true),
+			Entry("a final --metrics-secure=false selects HTTP",
+				true, append(slices.Clone(httpsProject), "--metrics-secure=true", "--metrics-secure=false"), nil, false),
 			Entry("metrics.secure=false turns the chart of an HTTPS project to plain HTTP",
 				true, httpsProject, []string{"--set", "metrics.secure=false"}, false),
 			Entry("metrics.secure=true turns the chart of an HTTP project back to HTTPS",
@@ -3031,6 +3024,40 @@ var _ = Describe("Chart Generation Integration Tests", func() {
 			Entry("without cert-manager, metrics.secure=true turns the chart back to HTTPS",
 				false, httpProject, []string{"--set", "metrics.secure=true"}, true),
 		)
+
+		DescribeTable("keeps the Service port name and ServiceMonitor in sync with appProtocol",
+			func(source string, secure bool) {
+				manifests := createKustomizeWithMetrics("test-project", false, httpProject...)
+				manifests = strings.ReplaceAll(manifests, ": https\n", ": "+source+"\n")
+				manifests = strings.Replace(manifests, "  - name: "+source+"\n",
+					"  - appProtocol: example.com/metrics\n    name: "+source+"\n", 1)
+				manifests = strings.Replace(manifests, "    path: /metrics\n",
+					"    params:\n      query: [\"first\\n\\nsecond\"]\n    path: /metrics\n", 1)
+				out, err := helmTemplate(manifests, "--set", fmt.Sprintf("metrics.secure=%t,prometheus.enabled=true", secure))
+				Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+				service := objectNamed(decodeStrict(out), kindService, metricsServiceName)
+				Expect(service.Object["spec"]).To(HaveKeyWithValue("ports",
+					ContainElement(HaveKeyWithValue("appProtocol", "example.com/metrics"))))
+				expectFollows(out, secure, false)
+			},
+			Entry("HTTP to HTTPS", "http", true),
+			Entry("HTTPS to HTTP", "https", false),
+		)
+
+		It("switches an implicit HTTP endpoint to HTTPS without changing ServiceMonitor metadata", func() {
+			manifests := createKustomizeWithMetrics("test-project", false, httpProject...)
+			manifests = strings.Replace(manifests, "    port: https\n    scheme: https\n", "    port: http\n", 1)
+			manifests = strings.Replace(manifests, "kind: ServiceMonitor\nmetadata:\n",
+				"kind: ServiceMonitor\nmetadata:\n  annotations:\n    scheme: http\n  labels:\n    port: http\n", 1)
+			out, err := helmTemplate(manifests, "--set", "metrics.secure=true,prometheus.enabled=true")
+			Expect(err).NotTo(HaveOccurred(), "helm template failed: %s", out)
+			monitors, err := renderedResourcesByKind(out, "ServiceMonitor")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(monitors).To(HaveLen(1))
+			Expect(monitors[0].GetAnnotations()).To(HaveKeyWithValue("scheme", "http"))
+			Expect(monitors[0].GetLabels()).To(HaveKeyWithValue("port", "http"))
+			expectFollows(out, true, false)
+		})
 
 		It("passes no --metrics-secure to a manager that serves no metrics", func() {
 			out, err := helmTemplate(createKustomizeWithMetrics("test-project", false, httpProject...),

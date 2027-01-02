@@ -260,13 +260,13 @@ var _ = Describe("FeaturesExtractor", func() {
 			Expect(features.MetricsSecure).To(HaveValue(BeTrue()))
 		})
 
-		It("should use the first value when the arg is duplicated", func() {
+		It("should use the last value when the arg is duplicated", func() {
 			features := detect(deploymentWithManagerArgs(
 				"--metrics-secure=false",
 				"--metrics-secure=true",
 			))
 
-			Expect(features.MetricsSecure).To(HaveValue(BeFalse()))
+			Expect(features.MetricsSecure).To(HaveValue(BeTrue()))
 		})
 
 		It("should read the arg from the manager container, not a sidecar", func() {

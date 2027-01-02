@@ -127,7 +127,7 @@ func HandleCertificateConditionalWrappers(yamlContent, name, detectedPrefix stri
 // HandleServiceConditionalWrappers handles conditional logic for Service resources.
 // Uses suffix matching to avoid false positives when project name contains service types.
 func HandleServiceConditionalWrappers(yamlContent, name string) string {
-	if strings.HasSuffix(name, "-metrics-service") || strings.HasSuffix(name, "-controller-manager-metrics-service") {
+	if common.IsMetricsServiceName(name) {
 		return fmt.Sprintf("{{- if .Values.metrics.enabled }}\n%s{{- end }}\n", yamlContent)
 	}
 	if strings.HasSuffix(name, "-webhook-service") {
