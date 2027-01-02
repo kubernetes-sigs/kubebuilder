@@ -127,7 +127,8 @@ func (f *WebhookUpdater) SetTemplateDefaults() error {
 
 	// Append new webhook code at the end of the file
 	if newCode.Len() > 0 {
-		fileContent = f.addContextImport(fileContent)
+		fileContent = f.addImport(fileContent, `logf "sigs.k8s.io/controller-runtime/pkg/log"`)
+		fileContent = f.addImport(fileContent, `"context"`)
 		fileContent = strings.TrimRight(fileContent, "\n") + "\n" + newCode.String()
 	}
 
@@ -244,21 +245,20 @@ func (f *WebhookUpdater) addAdmissionImport(content string) string {
 	return content
 }
 
-// addContextImport adds the context package import required by admission webhooks.
-func (f *WebhookUpdater) addContextImport(content string) string {
-	const contextImport = `"context"`
-	if strings.Contains(content, contextImport) {
+// addImport adds an import required by a new admission handler.
+func (f *WebhookUpdater) addImport(content, importSpec string) string {
+	if strings.Contains(content, importSpec) {
 		return content
 	}
 
 	importBlockPattern := regexp.MustCompile(`(?s)(import\s*\()`)
 	if match := importBlockPattern.FindStringSubmatch(content); len(match) > 1 {
-		return strings.Replace(content, match[1], match[1]+"\n\t"+contextImport, 1)
+		return strings.Replace(content, match[1], match[1]+"\n\t"+importSpec, 1)
 	}
 
-	log.Warn("Could not add context import",
+	log.Warn("could not add webhook import",
 		"kind", f.Resource.Kind,
-		"suggestion", "Manually add: context")
+		"import", importSpec)
 	return content
 }
 
@@ -319,8 +319,8 @@ type %sDefaulter struct {
 	objType := f.Resource.ImportAlias() + "." + f.Resource.Kind
 
 	fmt.Fprintf(&code, `// Default implements admission.Defaulter so a webhook will be registered for the Kind %s.
-func (d *%sDefaulter) Default(_ context.Context, obj *%s) error {
-	%slog.Info("Defaulting for %s", "name", obj.GetName())
+func (d *%sDefaulter) Default(ctx context.Context, obj *%s) error {
+	logf.FromContext(ctx).WithName("%s-resource").Info("Defaulting for %s")
 
 	// TODO(user): fill in your defaulting logic.
 
@@ -375,8 +375,8 @@ type %sValidator struct{
 
 	fmt.Fprintf(&code,
 		`// ValidateCreate implements admission.Validator so a webhook will be registered for the type %s.
-func (v *%sValidator) ValidateCreate(_ context.Context, obj *%s) (admission.Warnings, error) {
-	%slog.Info("Validation for %s upon creation", "name", obj.GetName())
+func (v *%sValidator) ValidateCreate(ctx context.Context, obj *%s) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("%s-resource").Info("Validation for %s upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -384,8 +384,8 @@ func (v *%sValidator) ValidateCreate(_ context.Context, obj *%s) (admission.Warn
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type %s.
-func (v *%sValidator) ValidateUpdate(_ context.Context, oldObj, newObj *%s) (admission.Warnings, error) {
-	%slog.Info("Validation for %s upon update", "name", newObj.GetName())
+func (v *%sValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *%s) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("%s-resource").Info("Validation for %s upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -393,8 +393,8 @@ func (v *%sValidator) ValidateUpdate(_ context.Context, oldObj, newObj *%s) (adm
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type %s.
-func (v *%sValidator) ValidateDelete(_ context.Context, obj *%s) (admission.Warnings, error) {
-	%slog.Info("Validation for %s upon deletion", "name", obj.GetName())
+func (v *%sValidator) ValidateDelete(ctx context.Context, obj *%s) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("%s-resource").Info("Validation for %s upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

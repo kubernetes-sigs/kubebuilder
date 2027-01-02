@@ -66,9 +66,8 @@ Webhook files (typically *_webhook.go):
 - Conversion: func (*<Name>) Hub(), func (r *<Name>) ConvertTo(...), func (r *<Name>) ConvertFrom(...)
 
 Main file:
-- Has: func main()
-- Has: ctrl.NewManager(...)
-- Registers controllers and webhooks
+- newManager() parses flags and calls ctrl.NewManager(...) in the current scaffold.
+- main() registers controllers and webhooks and starts the manager.
 
 File paths after Step 1:
 - APIs in: api/v1/ or api/<group>/v1/
@@ -89,7 +88,7 @@ Critical markers to NEVER remove:
 Make command sequence:
 - After editing APIs or markers: make generate && make manifests
 - After editing Go code: make build
-- After all changes: make lint-fix && make generate && make manifests && make all && make test
+- After all changes: make generate manifests && make lint-config lint && make build test
 
 Common markers in API files:
 - // +kubebuilder:validation:Required
@@ -169,16 +168,17 @@ PORT CUSTOM CODE (in this order):
 
    Detect pattern by reading backup file:
    - Has "func (r *<Kind>) Default() {": OLD pattern (needs adaptation)
-   - Has "func (d *<Kind>Defaulter) Default(ctx": NEW pattern (direct copy)
+   - Has "func (d *<Kind>Defaulter) Default(ctx": NEW pattern (merge custom logic into the new methods)
 
    IF OLD pattern - ADAPT:
    - Default(): Paste the logic into <Kind>Defaulter.Default() in place of the TODO, change 'r.' to 'obj.'
    - Validate*(): Paste the logic into the matching <Kind>Validator method in place of the TODO, change 'r.' to 'obj.' (in ValidateUpdate, 'newObj.', and the old object to 'oldObj.'), make each return match (admission.Warnings, error)
-   - Conversion: Copy Hub/ConvertTo/ConvertFrom directly (no change needed)
 
-   IF NEW pattern - DIRECT COPY:
-   - Copy Defaulter/Validator structs and all methods
-   - Copy helper functions and imports
+   For both patterns:
+   - Preserve custom fields, helpers and imports. Use logf.FromContext(ctx) in admission handlers.
+   - Keep the hub and storage version. Verify the CRD has exactly one storage version.
+   - Use a consistent receiver on the spoke. ConvertTo writes to the hub.
+     ConvertFrom writes to the spoke. Test both directions.
 
    After each: go mod tidy && make manifests && make build
 
@@ -188,9 +188,9 @@ PORT CUSTOM CODE (in this order):
    New: cmd/main.go
 
    Compare and port ONLY custom additions:
-   - Custom manager options
-   - Custom command-line flags
-   - Custom initialization before mgr.Start()
+   - Custom manager options in newManager()
+   - Custom command-line flags before flag.Parse() in newManager()
+   - Custom registrations and initialization in main() before mgr.Start()
    - Additional scheme registrations
 
    DO NOT port standard scaffold (controller/webhook setup, manager config)
@@ -214,14 +214,21 @@ PORT CUSTOM CODE (in this order):
 
 7. Port config samples and customizations:
    - Sample CRs: Copy ../migration-backup/config/samples/*.yaml to config/samples/
-   - Makefile: Copy custom targets from backup (preserve scaffolded targets)
+   - Makefile: Merge custom targets into the new Makefile.
+   - Lint: Keep the new .golangci.yml, .custom-gcl.yml and lint targets together.
+     Merge project-specific checks and plugins from the backup.
    - Dockerfile: Apply custom build steps from backup
 
-8. Port ALL tests:
-   - Controller tests: Copy *_controller_test.go from backup
-   - Webhook tests: Copy *_webhook_test.go (adapt if pattern changed)
-   - E2E tests: Copy test/e2e/* if exist
-   - Integration tests: Copy test/integration/* if exist
+8. Port all controller, webhook, integration and e2e tests:
+   - Compare *_controller_test.go and *_webhook_test.go with the backup.
+     Check test/e2e/ and test/integration/ for custom test cases and helpers.
+   - Keep the new suite setup and port the assertions from the backup.
+   - In *_test.go, use t.Context() (Go 1.24+) or Ginkgo's SpecContext
+     in place of context.Background() and context.TODO(). Pass context first to helpers.
+   - Keep the suite manager alive across specs. Derive its context from t.Context()
+     before RunSpecs and cancel it in AfterSuite. Use the cleanup node's own context
+     for Ginkgo cleanup that calls the API.
+   - Keep the //go:build e2e constraint on e2e tests.
 
 9. Port additional files:
    - README: Port custom sections (do not replace entire file)
@@ -238,12 +245,12 @@ PORT CUSTOM CODE (in this order):
 
 11. Final verification:
    - Run: go mod tidy
-   - Run: make lint-fix
-   - Run: make generate
-   - Run: make manifests
-   - Run: make build
-   - Run: make build-installer
-   - Run: make test
+   - Run make generate manifests, then make lint-config and make lint.
+   - Check the importas aliases in .golangci.yml. Resolve conflicts with local
+     packages before using make lint-fix. Review all automatic edits with git diff.
+   - Fix remaining findings without disabling checks or changing API fields or JSON tags.
+   - Run make generate manifests again. Compare CRDs and RBAC with the backup.
+   - Run make build build-installer lint test. Report any failures or skipped checks.
 
    Success: no errors, tests pass, functionally identical to backup
 
@@ -269,7 +276,7 @@ The AI will:
 7. **Port dependencies** - Add packages to go.mod, run go mod tidy
 8. **Port tests** - Controller tests, webhook tests, e2e tests, integration tests
 9. **Port additional files** - README, docs/, scripts/, .github/, any custom directories
-10. **Verify completely** - Run lint-fix, generate, manifests, build, test
+10. **Verify the result** - Follow the [lint migration steps](./manual-process.md#47-adapt-your-code-to-the-current-lint-rules), regenerate, build and test.
 
 ## After AI completes
 

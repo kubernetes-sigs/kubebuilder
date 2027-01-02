@@ -76,7 +76,7 @@ Based on our proposed YAML above, it'll have a field for
 each corresponding Cron "field".
 */
 
-// describes a Cron schedule.
+// CronSchedule describes a Cron schedule.
 type CronSchedule struct {
 	// minute specifies the minutes during which the job executes.
 	// +optional
@@ -101,7 +101,7 @@ We could attach additional validation to this field,
 but for now we'll just use it for documentation purposes.
 */
 
-// represents a Cron field specifier.
+// CronField represents a Cron field specifier.
 type CronField string
 
 /*

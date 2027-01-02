@@ -84,7 +84,7 @@ import (
 	{{ if .Resource.HasAPI -}}
 
 	. "github.com/onsi/gomega"
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -128,7 +128,7 @@ var _ = Describe("{{ .Description }}", func() {
 				// By default, envtest does not run the Kubernetes garbage collector.
 				// TODO(user): Remove any finalizers your controller adds and delete resources it creates.
 				// See https://book.kubebuilder.io/reference/envtest.html#testing-considerations
-				Expect(k8sClient.Delete(ctx, resource)).To(Or(Succeed(), Satisfy(errors.IsNotFound)))
+				Expect(k8sClient.Delete(ctx, resource)).To(Or(Succeed(), Satisfy(apierrors.IsNotFound)))
 			})
 		})
 

@@ -26,57 +26,87 @@ Then the result resource group is `mygroup.example.com`.
 
 ## I'd like to customize my project to use [klog][klog] instead of the [zap][zap] provided by controller-runtime. How to use `klog` or other loggers as the project logger?
 
-In the `main.go` you can replace:
-```go
-    opts := zap.Options{
-    Development: true,
-    }
-    opts.BindFlags(flag.CommandLine)
-    flag.Parse()
+In `cmd/main.go`, find the Zap setup in `newManager()`.
 
-    ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
-```
-with:
 ```go
-    flag.Parse()
-	ctrl.SetLogger(klog.NewKlogr())
+// ...
+opts := zap.Options{
+    Development: true,
+}
+opts.BindFlags(flag.CommandLine)
+flag.Parse()
+
+ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+// ...
+```
+
+Import `k8s.io/klog/v2` as `klog` and remove the unused Zap import.
+Replace the block above with the following code. Keep one call to `flag.Parse()`
+so the manager still reads the other command-line flags.
+
+```go
+// ...
+flag.Parse()
+ctrl.SetLogger(klog.NewKlogr())
+// ...
 ```
 
 ## After `make run`, I see errors like "unable to find leader election namespace: not running in-cluster..."
 
-You can enable the leader election. However, if you are testing the project locally using the `make run`
-target which runs the manager outside of the cluster then, you might also need to set the
-namespace where the manager creates the leader election resource, as follows:
+When you enable leader election with `make run` outside a cluster, the manager
+needs a namespace for its lease. In `cmd/main.go`, set `LeaderElectionNamespace`
+in `newManager()`. Replace `<project-name>-system` with an existing namespace
+where you can manage leases. Keep your project's leader election ID and other options.
+
 ```go
-mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme:                  scheme,
-		MetricsBindAddress:      metricsAddr,
-		Port:                    9443,
-		HealthProbeBindAddress:  probeAddr,
-		LeaderElection:          enableLeaderElection,
-		LeaderElectionID:        "14be1926.testproject.org",
-		LeaderElectionNamespace: "<project-name>-system",
+func newManager() ctrl.Manager {
+    // ...
+    mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+        Scheme:                  scheme,
+        Metrics:                 metricsServerOptions,
+        WebhookServer:           webhookServer,
+        HealthProbeBindAddress:  probeAddr,
+        LeaderElection:          enableLeaderElection,
+        LeaderElectionID:        "14be1926.testproject.org",
+        LeaderElectionNamespace: "<project-name>-system",
+    })
+    if err != nil {
+        setupLog.Error(err, "Failed to start manager")
+        os.Exit(1)
+    }
+    return mgr
+}
 ```
 
-If you run the project on the cluster with the `make deploy` target
-then, you might not want to add this option. So, you might want to customize this behaviour using
-environment variables to only add this option for development purposes, such as:
+If you also use `make deploy`, you can make the override optional. For example,
+run `ENABLE_LEADER_ELECTION_NAMESPACE=true make run RUN_ARGS=--leader-elect` locally.
+Leave the variable unset in the cluster so the manager uses the namespace of
+its service account.
 
 ```go
+func newManager() ctrl.Manager {
+    // ...
+    // Override the lease namespace only when running with the local setting.
     leaderElectionNS := ""
-	if os.Getenv("ENABLE_LEADER_ELECTION_NAMESPACE") != "false" {
-		leaderElectionNS = "<project-name>-system"
-	}
+    if os.Getenv("ENABLE_LEADER_ELECTION_NAMESPACE") == "true" {
+        leaderElectionNS = "<project-name>-system"
+    }
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme:                  scheme,
-		MetricsBindAddress:      metricsAddr,
-		Port:                    9443,
-		HealthProbeBindAddress:  probeAddr,
-		LeaderElection:          enableLeaderElection,
-		LeaderElectionNamespace: leaderElectionNS,
-		LeaderElectionID:        "14be1926.testproject.org",
-		...
+    mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+        Scheme:                  scheme,
+        Metrics:                 metricsServerOptions,
+        WebhookServer:           webhookServer,
+        HealthProbeBindAddress:  probeAddr,
+        LeaderElection:          enableLeaderElection,
+        LeaderElectionID:        "14be1926.testproject.org",
+        LeaderElectionNamespace: leaderElectionNS,
+    })
+    if err != nil {
+        setupLog.Error(err, "Failed to start manager")
+        os.Exit(1)
+    }
+    return mgr
+}
 ```
 
 ## I am facing the error "open /var/run/secrets/kubernetes.io/serviceaccount/token: permission denied" when I deploy my project against Kubernetes old versions. How to sort it out?
@@ -150,6 +180,7 @@ If you have APIs that do not use Server-Side Apply, ensure they have the `+kubeb
 To enhance user experience, it is recommended to use [OpenAPI v3 schema](https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.0.0.md#schemaObject) validation when writing your CRDs. However, this approach can sometimes require an additional parsing step.
 For example, consider this code
 ```go
+// StructName holds a timestamp as a string.
 type StructName struct {
 	// +kubebuilder:validation:Format=date-time
 	TimeField string `json:"timeField,omitempty"`
@@ -166,6 +197,7 @@ type StructName struct {
 To provide both a better user experience and a streamlined developer experience, it is advisable to use predefined types like [`metav1.Time`](https://pkg.go.dev/k8s.io/apimachinery@v0.31.1/pkg/apis/meta/v1#Time)
 For example, consider this code
 ```go
+// StructName holds a parsed timestamp.
 type StructName struct {
 	TimeField metav1.Time `json:"timeField,omitempty"`
 }

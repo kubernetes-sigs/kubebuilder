@@ -66,7 +66,9 @@ make generate   # Regenerate DeepCopy methods
 
 **After editing `*.go` files:**
 ```
-make lint-fix   # Auto-fix code style
+make lint       # Check the code before applying fixes
+make lint-fix   # Optional. Review the diff, especially import aliases.
+make lint       # Verify the fixes
 make test       # Run unit tests
 ```
 
@@ -207,7 +209,7 @@ kubectl logs -n <project>-system deployment/<project>-controller-manager -c mana
 **Implementation rules:**
 - **Idempotent reconciliation**: Safe to run multiple times
 - **Re-fetch before updates**: `r.Get(ctx, req.NamespacedName, obj)` before `r.Update` to avoid conflicts
-- **Structured logging**: `log := log.FromContext(ctx); log.Info("msg", "key", val)`
+- **Structured logging**: Use the request logger in reconcilers and admission webhooks.
 - **Owner references**: Enable automatic garbage collection (`SetControllerReference`)
 - **Watch secondary resources**: Use `.Owns()` or `.Watches()`, not just `RequeueAfter`
 - **Finalizers**: Clean up external resources (buckets, VMs, DNS entries)
@@ -224,6 +226,7 @@ kubectl logs -n <project>-system deployment/<project>-controller-manager -c mana
 - Balanced key-value pairs
 
 ```go
+log := ctrl.LoggerFrom(ctx)
 log.Info("Starting reconciliation")
 log.Info("Created Deployment", "name", deploy.Name)
 log.Error(err, "Failed to create Pod", "name", name)
@@ -232,8 +235,10 @@ log.Error(err, "Failed to create Pod", "name", name)
 **Reference:** https://github.com/kubernetes/community/blob/master/contributors/devel/sig-instrumentation/logging.md#message-style-guidelines
 
 ### Webhooks
-- **Create all types together**: `--defaulting --programmatic-validation --conversion`
-- **When`--force`is used**: Backup custom logic first, then restore after scaffolding
+- To add a webhook type to an existing resource, run `create webhook` with only the missing type.
+- After extending a customized `Setup<Kind>WebhookWithManager`, check that the new handler is registered.
+  If missing, add `WithDefaulter(...)` for defaulting or `WithValidator(...)` for validation before `Complete()`.
+- Using `--force` can overwrite custom webhook code and tests.
 - **For multi-version APIs**: Use hub-and-spoke pattern (`--conversion --spoke v2`)
   - Hub version: Usually oldest stable version (v1)
   - Spoke versions: Newer versions that convert to/from hub (v2, v3)

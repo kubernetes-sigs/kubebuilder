@@ -60,7 +60,7 @@ the "real" clock just calls `time.Now`.
 */
 type realClock struct{}
 
-func (_ realClock) Now() time.Time { return time.Now() } //nolint:staticcheck
+func (realClock) Now() time.Time { return time.Now() }
 
 // Clock knows how to get the current time.
 // It can be used to fake out timing for testing.
@@ -108,7 +108,6 @@ var (
 //
 // For more details, check Reconcile and its Result here:
 // - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.3/pkg/reconcile
-// nolint:gocyclo
 func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 
@@ -255,13 +254,13 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	// +kubebuilder:docs-gen:collapse=getScheduledTimeForJob
 
 	for i, job := range childJobs.Items {
-		_, finishedType := isJobFinished(&job)
-		switch finishedType {
-		case "": // ongoing
+		finished, finishedType := isJobFinished(&job)
+		switch {
+		case !finished:
 			activeJobs = append(activeJobs, &childJobs.Items[i])
-		case kbatch.JobFailed:
+		case finishedType == kbatch.JobFailed:
 			failedJobs = append(failedJobs, &childJobs.Items[i])
-		case kbatch.JobComplete:
+		case finishedType == kbatch.JobComplete:
 			successfulJobs = append(successfulJobs, &childJobs.Items[i])
 		}
 
@@ -307,14 +306,15 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	isSuspended := cronJob.Spec.Suspend != nil && *cronJob.Spec.Suspend
 
 	// Update status conditions based on current state
-	if isSuspended {
+	switch {
+	case isSuspended:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeAvailableCronJob,
 			Status:  metav1.ConditionFalse,
 			Reason:  "Suspended",
 			Message: "CronJob is suspended",
 		})
-	} else if len(failedJobs) > 0 {
+	case len(failedJobs) > 0:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeDegradedCronJob,
 			Status:  metav1.ConditionTrue,
@@ -327,7 +327,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			Reason:  "JobsFailed",
 			Message: fmt.Sprintf("%d job(s) have failed", len(failedJobs)),
 		})
-	} else if len(activeJobs) > 0 {
+	case len(activeJobs) > 0:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeProgressingCronJob,
 			Status:  metav1.ConditionTrue,
@@ -340,7 +340,7 @@ func (r *CronJobReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 			Reason:  "JobsActive",
 			Message: fmt.Sprintf("CronJob is progressing with %d active job(s)", len(activeJobs)),
 		})
-	} else {
+	default:
 		meta.SetStatusCondition(&cronJob.Status.Conditions, metav1.Condition{
 			Type:    typeAvailableCronJob,
 			Status:  metav1.ConditionTrue,

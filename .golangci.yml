@@ -58,6 +58,10 @@ linters:
           alias: golangv4
         - pkg: sigs.k8s.io/kubebuilder/v4/pkg/plugins/common/kustomize/v2
           alias: kustomizecommonv2
+    misspell:
+      # Keep the linter name intact in the scaffolded configuration.
+      ignore-rules:
+        - importas
     modernize:
       disable:
       # Suggest replacing omitempty with omitzero for struct fields.

@@ -27,10 +27,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var captainlog = logf.Log.WithName("captain-resource")
-
 // SetupCaptainWebhookWithManager registers the webhook for Captain in the manager.
 func SetupCaptainWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &crewv1.Captain{}).
@@ -53,8 +49,8 @@ type CaptainDefaulter struct {
 }
 
 // Default implements admission.Defaulter so a webhook will be registered for the Kind Captain.
-func (d *CaptainDefaulter) Default(_ context.Context, obj *crewv1.Captain) error {
-	captainlog.Info("Defaulting for Captain", "name", obj.GetName())
+func (d *CaptainDefaulter) Default(ctx context.Context, obj *crewv1.Captain) error {
+	logf.FromContext(ctx).WithName("captain-resource").Info("Defaulting for Captain")
 
 	// TODO(user): fill in your defaulting logic.
 
@@ -75,8 +71,8 @@ type CaptainValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type Captain.
-func (v *CaptainValidator) ValidateCreate(_ context.Context, obj *crewv1.Captain) (admission.Warnings, error) {
-	captainlog.Info("Validation for Captain upon creation", "name", obj.GetName())
+func (v *CaptainValidator) ValidateCreate(ctx context.Context, obj *crewv1.Captain) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("captain-resource").Info("Validation for Captain upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -84,8 +80,8 @@ func (v *CaptainValidator) ValidateCreate(_ context.Context, obj *crewv1.Captain
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type Captain.
-func (v *CaptainValidator) ValidateUpdate(_ context.Context, oldObj, newObj *crewv1.Captain) (admission.Warnings, error) {
-	captainlog.Info("Validation for Captain upon update", "name", newObj.GetName())
+func (v *CaptainValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *crewv1.Captain) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("captain-resource").Info("Validation for Captain upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -93,8 +89,8 @@ func (v *CaptainValidator) ValidateUpdate(_ context.Context, oldObj, newObj *cre
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type Captain.
-func (v *CaptainValidator) ValidateDelete(_ context.Context, obj *crewv1.Captain) (admission.Warnings, error) {
-	captainlog.Info("Validation for Captain upon deletion", "name", obj.GetName())
+func (v *CaptainValidator) ValidateDelete(ctx context.Context, obj *crewv1.Captain) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("captain-resource").Info("Validation for Captain upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

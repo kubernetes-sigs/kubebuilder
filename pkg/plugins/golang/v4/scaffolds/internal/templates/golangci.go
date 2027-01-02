@@ -43,30 +43,48 @@ func (f *Golangci) SetTemplateDefaults() error {
 
 const golangciTemplate = `version: "2"
 run:
+  timeout: 10m
   allow-parallel-runners: true
 linters:
   default: none
   enable:
+    - asasalint
+    - asciicheck
+    - bidichk
+    - bodyclose
     - copyloopvar
     - depguard
+    - dogsled
     - dupl
     - errcheck
+    - errchkjson
+    - errorlint
+    - exhaustive
+    - forbidigo
     - ginkgolinter
     - goconst
+    - gocritic
     - gocyclo
+    - goprintffuncname
     - govet
+    - importas
     - ineffassign
+    - iotamixing
     - lll
-    - modernize
+    - logcheck
+    - makezero
     - misspell
+    - modernize
     - nakedret
+    - nilerr
+    - nolintlint
     - prealloc
     - revive
     - staticcheck
     - unconvert
     - unparam
     - unused
-    - logcheck
+    - whitespace
   settings:
     custom:
       logcheck:
@@ -78,33 +96,116 @@ linters:
           deny:
             - pkg: sort
               desc: Should be replaced with slices package
-    revive:
-      rules:
-        - name: comment-spacings
-        - name: import-shadowing
+    errorlint:
+      # Wrapping an error makes it part of the caller's API.
+      errorf: false
+    exhaustive:
+      # Controllers can handle unknown or irrelevant API values in a default case.
+      default-signifies-exhaustive: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^context\.(Background|TODO)$'
+          pkg: '^context$'
+          msg: Use Ginkgo's SpecContext or t.Context() in tests.
+    gocritic:
+      disabled-checks:
+        - appendAssign
+        - singleCaseSwitch
+    govet:
+      enable:
+        - atomicalign
+        - deepequalerrors
+        - nilness
+        - reflectvaluecompare
+        - unusedwrite
+    importas:
+      alias:
+        - pkg: k8s.io/api/core/v1
+          alias: corev1
+        - pkg: k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1
+          alias: apiextensionsv1
+        - pkg: k8s.io/apimachinery/pkg/apis/meta/v1
+          alias: metav1
+        - pkg: k8s.io/apimachinery/pkg/api/errors
+          alias: apierrors
+        - pkg: k8s.io/apimachinery/pkg/util/errors
+          alias: kerrors
+        - pkg: sigs.k8s.io/controller-runtime
+          alias: ctrl
+      no-unaliased: true
+    misspell:
+      mode: default
     modernize:
       disable:
         - omitzero
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: comment-spacings
+        - name: dot-imports
+          arguments:
+            - allowedPackages:
+                - github.com/onsi/ginkgo/v2
+                - github.com/onsi/gomega
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        # Resource and reconciler names can start with the API group name.
+        - name: exported
+          arguments:
+            - disableStutteringCheck
+        - name: if-return
+        - name: import-shadowing
+        - name: increment-decrement
+        - name: var-declaration
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: indent-error-flow
+        - name: errorf
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: redefines-builtin-id
+        - name: bool-literal-in-expr
+        - name: constant-logical-expr
   exclusions:
-    generated: lax
+    generated: strict
     rules:
+      # Only tests have a Ginkgo or testing.T context.
+      - linters:
+          - forbidigo
+        path-except: '_test\.go$'
+      # Each controller and webhook adds an error check to main. Other functions stay checked.
+      - linters:
+          - gocyclo
+        path: '^cmd/main\.go$'
+        source: '^func main\(\) \{'
+      # Validation markers can exceed the line length limit.
       - linters:
           - lll
-        path: api/*
+        path: '^api/'
+      # Controllers and webhooks repeat setup code and use long RBAC and webhook markers.
       - linters:
           - dupl
           - lll
-        path: internal/*
+        path: '^internal/(controller|webhook)/'
     paths:
       - third_party$
       - builtin$
       - examples$
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
 formatters:
   enable:
     - gofmt
     - goimports
   exclusions:
-    generated: lax
+    generated: strict
     paths:
       - third_party$
       - builtin$

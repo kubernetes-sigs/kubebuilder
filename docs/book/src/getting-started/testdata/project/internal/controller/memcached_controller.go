@@ -133,7 +133,7 @@ func (r *MemcachedReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 
 	// If the size is not defined in the Custom Resource then we will set the desired replicas to 0
-	var desiredReplicas int32 = 0
+	var desiredReplicas int32
 	if memcached.Spec.Size != nil {
 		desiredReplicas = *memcached.Spec.Size
 	}

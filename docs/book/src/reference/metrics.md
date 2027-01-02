@@ -44,14 +44,32 @@ patches:
         kind: Deployment
 ```
 
-Then, you can check in the `cmd/main.go` where you configure the metrics server:
+In `cmd/main.go`, `newManager()` passes these options to the manager through the `Metrics` field.
 
 ```go
-// Metrics endpoint is enabled in 'config/default/kustomization.yaml'. The Metrics options configure the server.
-// For more info: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/metrics/server
-Metrics: metricsserver.Options{
-   ...
-},
+func newManager() ctrl.Manager {
+    // ...
+    // The metrics patch in config/default/kustomization.yaml enables the endpoint.
+    // These options configure the metrics server.
+    // See https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/metrics/server
+    metricsServerOptions := metricsserver.Options{
+        BindAddress:   metricsAddr,
+        SecureServing: secureMetrics,
+        TLSOpts:       tlsOpts,
+    }
+    // ... Configure authentication and certificates before creating the manager.
+
+    mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+        Scheme:  scheme,
+        Metrics: metricsServerOptions,
+        // ... Keep the other manager options.
+    })
+    if err != nil {
+        setupLog.Error(err, "Failed to start manager")
+        os.Exit(1)
+    }
+    return mgr
+}
 ```
 
 ## Consuming controller metrics in Kubebuilder
@@ -186,12 +204,12 @@ feature provided by controller-runtime.
 
 Therefore, you find the following configuration:
 
-- In the `cmd/main.go`:
+- In `cmd/main.go`, `newManager()` configures the filter when secure metrics are enabled.
 
 ```go
 if secureMetrics {
-  ...
-  metricsServerOptions.FilterProvider = filters.WithAuthenticationAndAuthorization
+    // Authenticate requests and check that the caller can read metrics.
+    metricsServerOptions.FilterProvider = filters.WithAuthenticationAndAuthorization
 }
 ```
 

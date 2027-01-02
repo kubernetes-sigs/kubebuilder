@@ -36,7 +36,7 @@ standard packages.
 */
 `
 
-const hubV2CovertTo = `sched := src.Spec.Schedule
+const hubV2CovertTo = `sched := spoke.Spec.Schedule
 	scheduleParts := []string{"*", "*", "*", "*", "*"}
 	if sched.Minute != nil {
 		scheduleParts[0] = string(*sched.Minute)
@@ -59,19 +59,19 @@ const hubV2CovertTo = `sched := src.Spec.Schedule
 		The rest of the conversion is pretty rote.
 	*/
 	// ObjectMeta
-	dst.ObjectMeta = src.ObjectMeta
+	dst.ObjectMeta = spoke.ObjectMeta
 
 	// Spec
-	dst.Spec.StartingDeadlineSeconds = src.Spec.StartingDeadlineSeconds
-	dst.Spec.ConcurrencyPolicy = batchv1.ConcurrencyPolicy(src.Spec.ConcurrencyPolicy)
-	dst.Spec.Suspend = src.Spec.Suspend
-	dst.Spec.JobTemplate = src.Spec.JobTemplate
-	dst.Spec.SuccessfulJobsHistoryLimit = src.Spec.SuccessfulJobsHistoryLimit
-	dst.Spec.FailedJobsHistoryLimit = src.Spec.FailedJobsHistoryLimit
+	dst.Spec.StartingDeadlineSeconds = spoke.Spec.StartingDeadlineSeconds
+	dst.Spec.ConcurrencyPolicy = batchv1.ConcurrencyPolicy(spoke.Spec.ConcurrencyPolicy)
+	dst.Spec.Suspend = spoke.Spec.Suspend
+	dst.Spec.JobTemplate = spoke.Spec.JobTemplate
+	dst.Spec.SuccessfulJobsHistoryLimit = spoke.Spec.SuccessfulJobsHistoryLimit
+	dst.Spec.FailedJobsHistoryLimit = spoke.Spec.FailedJobsHistoryLimit
 
 	// Status
-	dst.Status.Active = src.Status.Active
-	dst.Status.LastScheduleTime = src.Status.LastScheduleTime
+	dst.Status.Active = spoke.Status.Active
+	dst.Status.LastScheduleTime = spoke.Status.LastScheduleTime
 
 	return nil
 }
@@ -88,29 +88,29 @@ const hubV2ConvertFromCode = `schedParts := strings.Split(src.Spec.Schedule, " "
 		part := CronField(raw)
 		return &part
 	}
-	dst.Spec.Schedule.Minute = partIfNeeded(schedParts[0])
-	dst.Spec.Schedule.Hour = partIfNeeded(schedParts[1])
-	dst.Spec.Schedule.DayOfMonth = partIfNeeded(schedParts[2])
-	dst.Spec.Schedule.Month = partIfNeeded(schedParts[3])
-	dst.Spec.Schedule.DayOfWeek = partIfNeeded(schedParts[4])
+	spoke.Spec.Schedule.Minute = partIfNeeded(schedParts[0])
+	spoke.Spec.Schedule.Hour = partIfNeeded(schedParts[1])
+	spoke.Spec.Schedule.DayOfMonth = partIfNeeded(schedParts[2])
+	spoke.Spec.Schedule.Month = partIfNeeded(schedParts[3])
+	spoke.Spec.Schedule.DayOfWeek = partIfNeeded(schedParts[4])
 
 	/*
 		The rest of the conversion is pretty rote.
 	*/
 	// ObjectMeta
-	dst.ObjectMeta = src.ObjectMeta
+	spoke.ObjectMeta = src.ObjectMeta
 
 	// Spec
-	dst.Spec.StartingDeadlineSeconds = src.Spec.StartingDeadlineSeconds
-	dst.Spec.ConcurrencyPolicy = ConcurrencyPolicy(src.Spec.ConcurrencyPolicy)
-	dst.Spec.Suspend = src.Spec.Suspend
-	dst.Spec.JobTemplate = src.Spec.JobTemplate
-	dst.Spec.SuccessfulJobsHistoryLimit = src.Spec.SuccessfulJobsHistoryLimit
-	dst.Spec.FailedJobsHistoryLimit = src.Spec.FailedJobsHistoryLimit
+	spoke.Spec.StartingDeadlineSeconds = src.Spec.StartingDeadlineSeconds
+	spoke.Spec.ConcurrencyPolicy = ConcurrencyPolicy(src.Spec.ConcurrencyPolicy)
+	spoke.Spec.Suspend = src.Spec.Suspend
+	spoke.Spec.JobTemplate = src.Spec.JobTemplate
+	spoke.Spec.SuccessfulJobsHistoryLimit = src.Spec.SuccessfulJobsHistoryLimit
+	spoke.Spec.FailedJobsHistoryLimit = src.Spec.FailedJobsHistoryLimit
 
 	// Status
-	dst.Status.Active = src.Status.Active
-	dst.Status.LastScheduleTime = src.Status.LastScheduleTime
+	spoke.Status.Active = src.Status.Active
+	spoke.Status.LastScheduleTime = src.Status.LastScheduleTime
 	
 	return nil
 }

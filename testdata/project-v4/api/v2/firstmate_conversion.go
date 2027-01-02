@@ -25,33 +25,33 @@ import (
 )
 
 // ConvertTo converts this FirstMate (v2) to the Hub version (v1).
-func (src *FirstMate) ConvertTo(dstRaw conversion.Hub) error {
+func (spoke *FirstMate) ConvertTo(dstRaw conversion.Hub) error {
 	dst := dstRaw.(*crewv1.FirstMate)
 	log.Printf("ConvertTo: Converting FirstMate from Spoke version v2 to Hub version v1;"+
-		"source: %s/%s, target: %s/%s", src.Namespace, src.Name, dst.Namespace, dst.Name)
+		"source: %s/%s, target: %s/%s", spoke.Namespace, spoke.Name, dst.Namespace, dst.Name)
 
 	// TODO(user): Implement conversion logic from v2 to v1
 	// Example: Copying Spec fields
-	// dst.Spec.Size = src.Spec.Replicas
+	// dst.Spec.Size = spoke.Spec.Replicas
 
 	// Copy ObjectMeta to preserve name, namespace, labels, etc.
-	dst.ObjectMeta = src.ObjectMeta
+	dst.ObjectMeta = spoke.ObjectMeta
 
 	return nil
 }
 
 // ConvertFrom converts the Hub version (v1) to this FirstMate (v2).
-func (dst *FirstMate) ConvertFrom(srcRaw conversion.Hub) error {
+func (spoke *FirstMate) ConvertFrom(srcRaw conversion.Hub) error {
 	src := srcRaw.(*crewv1.FirstMate)
 	log.Printf("ConvertFrom: Converting FirstMate from Hub version v1 to Spoke version v2;"+
-		"source: %s/%s, target: %s/%s", src.Namespace, src.Name, dst.Namespace, dst.Name)
+		"source: %s/%s, target: %s/%s", src.Namespace, src.Name, spoke.Namespace, spoke.Name)
 
 	// TODO(user): Implement conversion logic from v1 to v2
 	// Example: Copying Spec fields
-	// dst.Spec.Replicas = src.Spec.Size
+	// spoke.Spec.Replicas = src.Spec.Size
 
 	// Copy ObjectMeta to preserve name, namespace, labels, etc.
-	dst.ObjectMeta = src.ObjectMeta
+	spoke.ObjectMeta = src.ObjectMeta
 
 	return nil
 }

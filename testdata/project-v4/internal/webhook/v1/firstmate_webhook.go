@@ -18,14 +18,9 @@ package v1
 
 import (
 	ctrl "sigs.k8s.io/controller-runtime"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	crewv1 "sigs.k8s.io/kubebuilder/testdata/project-v4/api/v1"
 )
-
-// nolint:unused
-// log is for logging in this package.
-var firstmatelog = logf.Log.WithName("firstmate-resource")
 
 // SetupFirstMateWebhookWithManager registers the webhook for FirstMate in the manager.
 func SetupFirstMateWebhookWithManager(mgr ctrl.Manager) error {

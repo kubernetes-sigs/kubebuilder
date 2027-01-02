@@ -16,23 +16,35 @@ While [Pprof][github] is an excellent tool for profiling and debugging, it is no
 
 1. **Enabling Pprof**
 
-    In your `cmd/main.go` file, add the field:
+    In `cmd/main.go`, add `PprofBindAddress` to the manager options in `newManager()`.
 
     ```golang
-    mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-      ...
-      // PprofBindAddress is the TCP address that the controller should bind to
-      // for serving pprof. Specify the manager address and the port that should be bind.
-      PprofBindAddress:       ":8082",
-      ...
-    })
+    func newManager() ctrl.Manager {
+        // ...
+        mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+            Scheme: scheme,
+            // ... Keep the other manager options.
+            // Serve profiling data on the loopback interface.
+            PprofBindAddress: "127.0.0.1:8082",
+        })
+        if err != nil {
+            setupLog.Error(err, "Failed to start manager")
+            os.Exit(1)
+        }
+        return mgr
+    }
     ```
 
 2. **Test it out**
 
     After enabling [Pprof][github], you need to build and deploy your controller to test it out. Follow the steps in the [Quick Start guide][quick-start-run-it] to run your project locally or on a cluster.
 
-    Then, you can apply your CRs/samples in order to monitor the performance of its controllers.
+    Apply your sample custom resources to exercise the controller. If the controller runs
+    in a cluster, forward the profiling port first. Replace `myproject` with your project name.
+
+    ```sh
+    kubectl port-forward -n myproject-system deployment/myproject-controller-manager 8082:8082
+    ```
 
 3. **Exporting the data**
 

@@ -498,6 +498,9 @@ func availableConditionForBusybox(deployment *appsv1.Deployment) metav1.Conditio
 			continue
 		}
 		switch deploymentCondition.Status {
+		case corev1.ConditionUnknown:
+			// Keep the initial Unknown condition until the Deployment reports availability.
+			continue
 		case corev1.ConditionTrue:
 			condition.Status = metav1.ConditionTrue
 			condition.Reason = reasonDeploymentAvailable

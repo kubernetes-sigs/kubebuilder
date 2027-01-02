@@ -26,9 +26,11 @@ The `Hub()` method identifies v1 as the hub.
 
 {{#literatego ./testdata/project/api/v1/cronjob_conversion.go}}
 
-## ... and Spokes
+## Spoke
 
-Then, implement the spoke, the v2 version:
+Both methods use `spoke` for the v2 receiver.
+`ConvertTo` reads the structured schedule from the spoke and writes a cron expression to the v1 hub.
+`ConvertFrom` parses the expression from the hub and writes the schedule to the spoke.
 
 {{#literatego ./testdata/project/api/v2/cronjob_conversion.go}}
 

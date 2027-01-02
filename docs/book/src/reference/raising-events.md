@@ -44,54 +44,52 @@ Following is an example of a code implementation that raises an Event.
 
 ### How to be able to raise events
 
-Following are the steps with examples to help you raise events in your controller's reconciliations.
-Events are published from a Controller using an [EventRecorder][EventRecorder],
-which can be created for a Controller by calling `GetEventRecorder(name string)` on a Manager. See that we change the implementation scaffolded in `cmd/main.go`:
-
-```go
-	if err := (&controller.MyKindReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		// Note that we added the following line:
-		Recorder: mgr.GetEventRecorder("mykind-controller"),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "MyKind")
-		os.Exit(1)
-	}
-```
+Use the manager to create an [EventRecorder][EventRecorder] for your controller.
+Pass it to the reconciler when you register the controller, and grant the
+controller permission to create and patch Events.
 
 ### Allowing usage of EventRecorder on the controller
 
-To raise an event, you must have access to `events.EventRecorder` in the Controller.  Therefore, first update the controller implementation:
+Add an `events.EventRecorder` field to the reconciler in `internal/controller`.
+
 ```go
 import (
-	...
-	"k8s.io/client-go/tools/events"
-	...
+    // ...
+    "k8s.io/client-go/tools/events"
+    // ...
 )
-// MyKindReconciler reconciles a MyKind object
+
+// MyKindReconciler reconciles a MyKind object.
 type MyKindReconciler struct {
-	client.Client
-	Scheme   *runtime.Scheme
-	// See that we added the following code to allow us to pass the events.EventRecorder
-	Recorder events.EventRecorder
+    client.Client
+    Scheme *runtime.Scheme
+    // Use the recorder supplied by the manager to publish Events.
+    Recorder events.EventRecorder
 }
 ```
+
 ### Passing the EventRecorder to the controller
 
-Events are published from a Controller using an [EventRecorder][EventRecorder],
-which can be created for a Controller by calling `GetEventRecorder(name string)` on a Manager. See that we change the implementation scaffolded in `cmd/main.go`:
+In `cmd/main.go`, call `mgr.GetEventRecorder("mykind-controller")` when you set
+up the reconciler. The name identifies the controller that reports the Event.
 
 ```go
-	if err := (&controller.MyKindReconciler{
-		Client:   mgr.GetClient(),
-		Scheme:   mgr.GetScheme(),
-		// Note that we added the following line:
-		Recorder: mgr.GetEventRecorder("mykind-controller"),
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "MyKind")
-		os.Exit(1)
-	}
+func main() {
+    mgr := newManager()
+
+    if err := (&controller.MyKindReconciler{
+        Client: mgr.GetClient(),
+        Scheme: mgr.GetScheme(),
+        // Pass the recorder to the controller alongside the client and scheme.
+        Recorder: mgr.GetEventRecorder("mykind-controller"),
+    }).SetupWithManager(mgr); err != nil {
+        setupLog.Error(err, "Failed to create controller", "controller", "mykind")
+        os.Exit(1)
+    }
+    // +kubebuilder:scaffold:builder
+
+    // ... Register health checks and start the manager.
+}
 ```
 
 ### Granting the required permissions
@@ -99,10 +97,14 @@ which can be created for a Controller by calling `GetEventRecorder(name string)`
 You must also grant the RBAC rules permissions to allow your project to create Events. Therefore, ensure that you add the [RBAC][rbac-markers] into your controller:
 
 ```go
-...
+// ... Keep the existing RBAC markers.
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
-...
+
+// Reconcile updates the resource and records events.
 func (r *MyKindReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+    // ... Fetch the resource and record events as shown above.
+    return ctrl.Result{}, nil
+}
 ```
 
 And then, run `$ make manifests` to update the rules under `config/rbac/role.yaml`.

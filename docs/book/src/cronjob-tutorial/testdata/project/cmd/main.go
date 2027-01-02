@@ -70,8 +70,8 @@ The other thing that's changed is that kubebuilder has added a block calling our
 CronJob controller's `SetupWithManager` method.
 */
 
-// nolint:gocyclo
-func main() {
+// newManager parses the command-line flags and configures the manager.
+func newManager() ctrl.Manager {
 	/*
 	 */
 	var metricsAddr string
@@ -204,6 +204,12 @@ func main() {
 	}
 
 	// +kubebuilder:docs-gen:collapse=Remaining code from main.go
+
+	return mgr
+}
+
+func main() {
+	mgr := newManager()
 
 	if err := (&controller.CronJobReconciler{
 		Client: mgr.GetClient(),

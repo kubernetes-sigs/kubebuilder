@@ -26,10 +26,6 @@ import (
 	examplecomv1alpha1 "sigs.k8s.io/kubebuilder/testdata/project-v4-with-plugins/api/v1alpha1"
 )
 
-// nolint:unused
-// log is for logging in this package.
-var memcachedlog = logf.Log.WithName("memcached-resource")
-
 // SetupMemcachedWebhookWithManager registers the webhook for Memcached in the manager.
 func SetupMemcachedWebhookWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewWebhookManagedBy(mgr, &examplecomv1alpha1.Memcached{}).
@@ -53,8 +49,8 @@ type MemcachedValidator struct {
 }
 
 // ValidateCreate implements admission.Validator so a webhook will be registered for the type Memcached.
-func (v *MemcachedValidator) ValidateCreate(_ context.Context, obj *examplecomv1alpha1.Memcached) (admission.Warnings, error) {
-	memcachedlog.Info("Validation for Memcached upon creation", "name", obj.GetName())
+func (v *MemcachedValidator) ValidateCreate(ctx context.Context, obj *examplecomv1alpha1.Memcached) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("memcached-resource").Info("Validation for Memcached upon creation")
 
 	// TODO(user): fill in your validation logic upon object creation.
 
@@ -62,8 +58,8 @@ func (v *MemcachedValidator) ValidateCreate(_ context.Context, obj *examplecomv1
 }
 
 // ValidateUpdate implements admission.Validator so a webhook will be registered for the type Memcached.
-func (v *MemcachedValidator) ValidateUpdate(_ context.Context, oldObj, newObj *examplecomv1alpha1.Memcached) (admission.Warnings, error) {
-	memcachedlog.Info("Validation for Memcached upon update", "name", newObj.GetName())
+func (v *MemcachedValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *examplecomv1alpha1.Memcached) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("memcached-resource").Info("Validation for Memcached upon update")
 
 	// TODO(user): fill in your validation logic upon object update.
 
@@ -71,8 +67,8 @@ func (v *MemcachedValidator) ValidateUpdate(_ context.Context, oldObj, newObj *e
 }
 
 // ValidateDelete implements admission.Validator so a webhook will be registered for the type Memcached.
-func (v *MemcachedValidator) ValidateDelete(_ context.Context, obj *examplecomv1alpha1.Memcached) (admission.Warnings, error) {
-	memcachedlog.Info("Validation for Memcached upon deletion", "name", obj.GetName())
+func (v *MemcachedValidator) ValidateDelete(ctx context.Context, obj *examplecomv1alpha1.Memcached) (admission.Warnings, error) {
+	logf.FromContext(ctx).WithName("memcached-resource").Info("Validation for Memcached upon deletion")
 
 	// TODO(user): fill in your validation logic upon object deletion.
 

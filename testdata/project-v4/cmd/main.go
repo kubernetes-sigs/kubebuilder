@@ -58,8 +58,8 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
-// nolint:gocyclo
-func main() {
+// newManager parses the command-line flags and configures the manager.
+func newManager() ctrl.Manager {
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var webhookCertPath, webhookCertName, webhookCertKey string
@@ -188,6 +188,12 @@ func main() {
 		setupLog.Error(err, "Failed to start manager")
 		os.Exit(1)
 	}
+
+	return mgr
+}
+
+func main() {
+	mgr := newManager()
 
 	if err := (&controller.CaptainReconciler{
 		Client: mgr.GetClient(),

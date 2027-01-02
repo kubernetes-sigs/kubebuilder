@@ -75,33 +75,33 @@ import (
 )
 
 // ConvertTo converts this {{ .Resource.Kind }} ({{ .SpokeVersion }}) to the Hub version ({{ .Resource.Version }}).
-func (src *{{ .Resource.Kind }}) ConvertTo(dstRaw conversion.Hub) error {
+func (spoke *{{ .Resource.Kind }}) ConvertTo(dstRaw conversion.Hub) error {
 	dst := dstRaw.(*{{ .Resource.ImportAlias }}.{{ .Resource.Kind }})
 	log.Printf("ConvertTo: Converting {{ .Resource.Kind }} from Spoke version {{ .SpokeVersion }} to Hub version {{ .Resource.Version }};" +
-		"source: %s/%s, target: %s/%s", src.Namespace, src.Name, dst.Namespace, dst.Name)
+		"source: %s/%s, target: %s/%s", spoke.Namespace, spoke.Name, dst.Namespace, dst.Name)
 	
 	// TODO(user): Implement conversion logic from {{ .SpokeVersion }} to {{ .Resource.Version }}
 	// Example: Copying Spec fields
-	// dst.Spec.Size = src.Spec.Replicas
+	// dst.Spec.Size = spoke.Spec.Replicas
 
 	// Copy ObjectMeta to preserve name, namespace, labels, etc.
-	dst.ObjectMeta = src.ObjectMeta
+	dst.ObjectMeta = spoke.ObjectMeta
 
 	return nil
 }
 
 // ConvertFrom converts the Hub version ({{ .Resource.Version }}) to this {{ .Resource.Kind }} ({{ .SpokeVersion }}).
-func (dst *{{ .Resource.Kind }}) ConvertFrom(srcRaw conversion.Hub) error {
+func (spoke *{{ .Resource.Kind }}) ConvertFrom(srcRaw conversion.Hub) error {
 	src := srcRaw.(*{{ .Resource.ImportAlias }}.{{ .Resource.Kind }})
 	log.Printf("ConvertFrom: Converting {{ .Resource.Kind }} from Hub version {{ .Resource.Version }} to Spoke version {{ .SpokeVersion }};" +
-		"source: %s/%s, target: %s/%s", src.Namespace, src.Name, dst.Namespace, dst.Name)
+		"source: %s/%s, target: %s/%s", src.Namespace, src.Name, spoke.Namespace, spoke.Name)
 
 	// TODO(user): Implement conversion logic from {{ .Resource.Version }} to {{ .SpokeVersion }}
 	// Example: Copying Spec fields
-	// dst.Spec.Replicas = src.Spec.Size
+	// spoke.Spec.Replicas = src.Spec.Size
 
 	// Copy ObjectMeta to preserve name, namespace, labels, etc.
-	dst.ObjectMeta = src.ObjectMeta
+	spoke.ObjectMeta = src.ObjectMeta
 
 	return nil
 }

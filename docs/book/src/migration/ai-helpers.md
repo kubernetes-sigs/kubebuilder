@@ -32,6 +32,8 @@ See [Step 3: Port Custom Code](./port-code.md)
 
 **Step 4: Validate**
 
-Run `make generate && make manifests && make build`, then `make test` to verify all tests pass. Deploy to a test cluster and verify your solution still does the same thing.
+Review the [lint migration steps](./manual-process.md#47-adapt-your-code-to-the-current-lint-rules) before applying automatic fixes.
+Run `make generate manifests`, review the diff, then run `make build lint test`.
+Verify the behavior of your operator in a test cluster.
 
 See the [Manual Migration Process](./manual-process.md) for complete details.
